@@ -19,17 +19,17 @@ Enter the HTTPS address of your Slopify server. Local Compose uses `http://127.0
 
 On a fresh server the app asks for a username, password and one-time setup code. Retrieve the code using the command in the [server setup instructions](../server/README.md#регистрация-первого-администратора).
 
-After signing in, open an album and select a track to play it. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
+After signing in, open an album in **Библиотека** and select a track to play it. The mini-player stays available across tabs. Open it to see the artwork and seek. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
 
-Select **Поиск** in the library to find a track on YouTube. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. YouTube search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube)
+Open the **Поиск** tab to find a track on YouTube. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. YouTube search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube)
 
 ### Invitations and offline listening
 
-As an administrator, select **Пригласить** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
+As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
 
-Select **Скачать** beside a track to keep it on the device. Open **Скачанные треки** from the main screen to play or remove saved audio without connecting to a server. The app also caches streamed tracks automatically up to 256 MiB.
+Select **Скачать** beside a track to keep it on the device. Open **Скачанные треки** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. The app also caches streamed tracks automatically up to 256 MiB.
 
-Use **Цвета** to set the background and accent colors in `#RRGGBB` format. The app keeps these settings between launches.
+Use **Цвета интерфейса** in **Настройки** to set the background and accent colors in `#RRGGBB` format. The app keeps these settings between launches.
 
 ### Linux Desktop playback
 

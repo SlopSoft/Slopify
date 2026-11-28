@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -25,8 +27,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,37 +36,41 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
 import slopsoft.slopify.resources.ic_play
 
+internal class SearchState(val scope: CoroutineScope) {
+    var query by mutableStateOf("")
+    var searching by mutableStateOf(false)
+    var adding by mutableStateOf<String?>(null)
+    var results by mutableStateOf<List<SearchTrack>?>(null)
+    var added by mutableStateOf(emptyMap<String, LibraryAlbum>())
+    var error by mutableStateOf<String?>(null)
+}
+
 @Composable
 internal fun Search(
+    state: SearchState,
     search: suspend (String) -> List<SearchTrack>,
     add: suspend (String) -> LibraryAlbum,
     loadCover: suspend (String) -> ByteArray?,
-    playingId: String?,
+    selectedPreview: String?,
     onPlay: (SearchTrack) -> Unit,
     onOpen: (LibraryAlbum) -> Unit,
-    onBack: () -> Unit,
     onSessionExpired: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<SearchTrack>?>(null) }
-    var added by remember { mutableStateOf(emptyMap<String, LibraryAlbum>()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val canSearch = query.isNotBlank() && !searching && adding == null
+    val canSearch = state.query.isNotBlank() && !state.searching && state.adding == null
 
     suspend fun runRequest(action: suspend () -> Unit) {
-        error = null
+        state.error = null
         try {
             action()
         } catch (cancelled: CancellationException) {
@@ -74,37 +78,37 @@ internal fun Search(
         } catch (_: SessionExpired) {
             onSessionExpired()
         } catch (failure: SetupError) {
-            error = failure.message
+            state.error = failure.message
         } catch (_: Exception) {
-            error = "Не удалось связаться с сервером. Попробуйте ещё раз."
+            state.error = "Не удалось связаться с сервером. Попробуйте ещё раз."
         }
     }
 
     fun submit() {
         if (!canSearch) return
-        val submitted = query.trim()
+        val submitted = state.query.trim()
         focus.clearFocus()
-        searching = true
-        results = null
-        scope.launch {
+        state.searching = true
+        state.results = null
+        state.scope.launch {
             try {
-                runRequest { results = search(submitted) }
+                runRequest { state.results = search(submitted) }
             } finally {
-                searching = false
+                state.searching = false
             }
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onBack) { Text("Библиотека") }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScreenTitle("Поиск")
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
-                value = query,
-                onValueChange = { if (it.length <= 150) query = it },
+                value = state.query,
+                onValueChange = { if (it.length <= 150) state.query = it },
                 label = { Text("Поиск на YouTube") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -113,39 +117,41 @@ internal fun Search(
             )
             Button(enabled = canSearch, onClick = ::submit) { Text("Найти") }
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (searching) {
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (state.searching) {
             CircularProgressIndicator()
         }
-        results?.let { tracks ->
+        state.results?.let { tracks ->
             if (tracks.isEmpty()) {
                 Text("Подходящих треков не найдено.")
             }
-            LazyColumn {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(tracks, key = SearchTrack::id) { track ->
                     ListItem(
-                        headlineContent = { Text(track.title) },
-                        supportingContent = { Text("${track.artist} · ${track.source}") },
+                        headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${track.artist} · ${track.source}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)),
                         leadingContent = {
                             val cover = rememberCover(track.id, { loadCover(track.id) }, onSessionExpired)
-                            SearchPlayButton(track.title, cover, enabled = playingId != track.id) { onPlay(track) }
+                            SearchPlayButton(track.title, cover, enabled = selectedPreview != track.id) { onPlay(track) }
                         },
                         trailingContent = {
-                            val album = added[track.id]
+                            val album = state.added[track.id]
                             if (album != null) {
                                 TextButton(onClick = { onOpen(album) }) { Text("Открыть") }
                             } else {
-                                IconButton(enabled = adding == null, onClick = {
-                                    adding = track.id
-                                    scope.launch {
+                                IconButton(enabled = state.adding == null, onClick = {
+                                    state.adding = track.id
+                                    state.scope.launch {
                                         try {
-                                            runRequest { added = added + (track.id to add(track.id)) }
+                                            runRequest { state.added = state.added + (track.id to add(track.id)) }
                                         } finally {
-                                            adding = null
+                                            state.adding = null
                                         }
                                     }
                                 }) {
-                                    if (adding == track.id) {
+                                    if (state.adding == track.id) {
                                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                                     } else {
                                         Icon(
@@ -172,7 +178,7 @@ private fun SearchPlayButton(
 ) {
     val play = painterResource(Res.drawable.ic_play)
     val description = "Воспроизвести $title"
-    IconButton(enabled = enabled, onClick = onClick) {
+    IconButton(onClick = onClick, enabled = enabled) {
         if (cover == null) {
             Icon(play, contentDescription = description)
         } else {
@@ -182,7 +188,7 @@ private fun SearchPlayButton(
             ) {
                 Image(cover, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)))
-                Icon(play, contentDescription = description, tint = Color.White.copy(alpha = if (enabled) 1f else 0.6f))
+                Icon(play, contentDescription = description, tint = Color.White.copy(alpha = if (enabled) 1f else 0.65f))
             }
         }
     }

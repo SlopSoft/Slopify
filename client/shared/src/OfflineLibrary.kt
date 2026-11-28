@@ -1,7 +1,9 @@
 package slopsoft.slopify
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ListItem
@@ -10,34 +12,53 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+internal class DownloadRemoval(
+    private val scope: CoroutineScope,
+    private val storage: AppStorage,
+) {
+    var removing by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun remove(id: String, onChange: (List<DownloadedTrack>) -> Unit) {
+        if (removing) return
+        removing = true
+        error = null
+        scope.launch {
+            try {
+                storage.removeDownload(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "Не удалось удалить скачанный трек."
+            } finally {
+                removing = false
+            }
+            onChange(storage.downloads())
+        }
+    }
+}
 
 @Composable
 internal fun OfflineLibrary(
     downloads: List<DownloadedTrack>,
-    storage: AppStorage,
+    removal: DownloadRemoval,
     onChange: (List<DownloadedTrack>) -> Unit,
-    modifier: Modifier = Modifier,
+    onPlay: (DownloadedTrack) -> Unit,
+    onRemove: (String) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var playing by remember { mutableStateOf<DownloadedTrack?>(null) }
-    var removing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    Column(modifier) {
-        Text("Скачанные треки", style = MaterialTheme.typography.titleLarge)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        playing?.let { entry ->
-            key(entry.id) {
-                TrackControls(entry.track.title, load = { entry.audio }, onSessionExpired = {}, onClose = { playing = null })
-            }
-        }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScreenTitle("Скачанные треки")
+        removal.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (downloads.isEmpty()) {
             Text("Скачанных треков пока нет.")
         }
@@ -47,25 +68,12 @@ internal fun OfflineLibrary(
                     headlineContent = { Text(entry.track.title) },
                     supportingContent = { Text("${entry.artist} · ${entry.album}") },
                     trailingContent = {
-                        TextButton(enabled = !removing, onClick = {
-                            removing = true
-                            error = null
-                            if (playing?.id == entry.id) playing = null
-                            scope.launch {
-                                try {
-                                    storage.removeDownload(entry.id)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    error = "Не удалось удалить скачанный трек."
-                                } finally {
-                                    removing = false
-                                }
-                                onChange(storage.downloads())
-                            }
+                        TextButton(enabled = !removal.removing, onClick = {
+                            onRemove(entry.id)
+                            removal.remove(entry.id, onChange)
                         }) { Text("Удалить") }
                     },
-                    modifier = Modifier.clickable { playing = entry },
+                    modifier = Modifier.clickable(onClickLabel = "Воспроизвести") { onPlay(entry) },
                 )
             }
         }

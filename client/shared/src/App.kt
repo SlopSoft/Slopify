@@ -21,9 +21,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,7 +44,10 @@ private enum class SetupStep { Connect, Register, Invited, Created, Configured, 
 
 @Composable
 @DevelopmentEntryPoint
-fun App() {
+fun App(
+    desktop: Boolean = false,
+    backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
+) {
     val api = remember { SetupApi() }
     val storage = rememberAppStorage()
     DisposableEffect(api) { onDispose { api.close() } }
@@ -60,6 +65,31 @@ fun App() {
     var downloads by remember { mutableStateOf(emptyList<DownloadedTrack>()) }
     var colors by remember { mutableStateOf(ThemeColors()) }
     var editingTheme by remember { mutableStateOf(false) }
+    var savingTheme by remember { mutableStateOf(false) }
+    var themeSaveError by remember { mutableStateOf(false) }
+
+    fun saveTheme(updated: ThemeColors) {
+        if (savingTheme) return
+        savingTheme = true
+        themeSaveError = false
+        scope.launch {
+            try {
+                storage.saveTheme(updated)
+                colors = updated
+                editingTheme = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                themeSaveError = true
+            } finally {
+                savingTheme = false
+            }
+        }
+    }
+
+    val themeFields: @Composable () -> Unit = {
+        key(colors) { ThemeColorFields(colors, savingTheme, themeSaveError, ::saveTheme) }
+    }
 
     LaunchedEffect(storage) {
         colors = storage.theme()
@@ -99,10 +129,14 @@ fun App() {
 
     MaterialTheme(colorScheme = colors.scheme()) {
         if (editingTheme) {
-            ThemeDialog(colors, storage, onClose = { editingTheme = false }) {
-                colors = it
-                editingTheme = false
-            }
+            AlertDialog(
+                onDismissRequest = { if (!savingTheme) editingTheme = false },
+                title = { Text("Цвета интерфейса") },
+                text = themeFields,
+                confirmButton = {
+                    TextButton(enabled = !savingTheme, onClick = { editingTheme = false }) { Text("Закрыть") }
+                },
+            )
         }
         inviteCode?.let { code ->
             AlertDialog(
@@ -118,24 +152,56 @@ fun App() {
             )
         }
         Surface(modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.safeContentPadding(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().safeContentPadding(), contentAlignment = Alignment.Center) {
+                if (offline || step == SetupStep.SignedIn) {
+                    CompositionLocalProvider(LocalBackHandler provides backHandler) {
+                        if (offline) {
+                            GuestDownloads(desktop, downloads, storage, { downloads = it }) { offline = false }
+                        } else {
+                            val account = checkNotNull(session)
+                            val target = checkNotNull(endpoint)
+                            key(target, account.token) {
+                                SignedIn(
+                                    desktop = desktop,
+                                    api = api,
+                                    endpoint = target,
+                                    account = account,
+                                    username = signedInAs,
+                                    storage = storage,
+                                    downloads = downloads,
+                                    onDownloadsChanged = { downloads = it },
+                                    onSessionExpired = {
+                                        finishSession()
+                                        error = "Сессия истекла. Войдите снова."
+                                    },
+                                    busy = busy,
+                                    error = error,
+                                    themeFields = themeFields,
+                                    onInvite = { request { inviteCode = api.invite(target, account.token) } },
+                                    onLogout = {
+                                        request {
+                                            api.logout(target, account.token)
+                                            finishSession()
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    return@Box
+                }
                 Column(
                     modifier =
                         Modifier
                             .widthIn(max = 460.dp)
                             .fillMaxWidth()
-                            .then(if (step == SetupStep.SignedIn || offline) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Slopify", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+                        Brand(Modifier.weight(1f))
                         TextButton(enabled = !busy, onClick = { editingTheme = true }) { Text("Цвета") }
-                    }
-                    if (offline) {
-                        TextButton(onClick = { offline = false }) { Text("Назад") }
-                        OfflineLibrary(downloads, storage, onChange = { downloads = it }, modifier = Modifier.weight(1f))
-                        return@Column
                     }
                     when (step) {
                         SetupStep.Connect -> {
@@ -197,44 +263,13 @@ fun App() {
                             }) { Text("Регистрация по приглашению") }
                         }
 
-                        SetupStep.SignedIn -> {
-                            val account = checkNotNull(session)
-                            val target = checkNotNull(endpoint)
-                            Text("Вы вошли как $signedInAs")
-                            Library(
-                                api = api,
-                                endpoint = target,
-                                token = account.token,
-                                username = signedInAs,
-                                storage = storage,
-                                downloads = downloads,
-                                onDownloadsChanged = { downloads = it },
-                                onSessionExpired = {
-                                    finishSession()
-                                    error = "Сессия истекла. Войдите снова."
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            Row {
-                                if (account.isAdmin) {
-                                    TextButton(enabled = !busy, onClick = {
-                                        request { inviteCode = api.invite(target, account.token) }
-                                    }) { Text("Пригласить") }
-                                }
-                                TextButton(enabled = !busy, onClick = {
-                                    request {
-                                        api.logout(target, account.token)
-                                        finishSession()
-                                    }
-                                }) { Text("Выйти") }
-                            }
-                        }
+                        SetupStep.SignedIn -> Unit
                     }
                     if (downloads.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (step != SetupStep.Connect && step != SetupStep.SignedIn) {
+                    if (step != SetupStep.Connect) {
                         Text(address, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = {
                             step = SetupStep.Connect

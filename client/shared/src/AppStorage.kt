@@ -217,7 +217,7 @@ internal data class DownloadedTrack(
 )
 
 internal data class ThemeColors(
-    val background: Int = 0x101010,
+    val background: Int = 0x000000,
     val accent: Int = 0xFF963F,
 )
 

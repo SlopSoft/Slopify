@@ -13,6 +13,6 @@ fun main() =
             title = "Slopify",
             icon = painterResource(Res.drawable.slopify_icon),
         ) {
-            App()
+            App(desktop = true)
         }
     }

@@ -1,0 +1,320 @@
+package slopsoft.slopify
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.painterResource
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_collapse
+import slopsoft.slopify.resources.ic_note
+import slopsoft.slopify.resources.ic_pause
+import slopsoft.slopify.resources.ic_play
+import slopsoft.slopify.resources.ic_replay
+import slopsoft.slopify.resources.ic_up
+
+@Composable
+internal fun MiniPlayer(
+    track: PlayerTrack,
+    cover: ImageBitmap?,
+    controls: PlayerControls,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val progress = controls.progress
+    val fraction = if (progress.durationMillis > 0) {
+        (progress.positionMillis.toFloat() / progress.durationMillis).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerHigh,
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f)
+                        .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = onExpand)
+                        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TrackArtwork(cover, Modifier.size(46.dp), 10)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            controls.message() ?: track.artist,
+                            color = if (controls.error == null) colors.onSurfaceVariant else colors.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(painterResource(Res.drawable.ic_up), contentDescription = null, tint = colors.onSurfaceVariant)
+                }
+                PlayerToggle(controls, expanded = false)
+            }
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlayerScreen(
+    track: PlayerTrack,
+    cover: ImageBitmap?,
+    controls: PlayerControls,
+    desktop: Boolean,
+    onCollapse: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(
+                listOf(colors.primary.copy(alpha = 0.16f), colors.surface.copy(alpha = 0f)),
+            ),
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onCollapse) {
+                Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
+            }
+            Text(
+                "Плеер",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).padding(end = 48.dp),
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val sideBySide = desktop && maxWidth >= 660.dp
+            val artworkSize = if (sideBySide) {
+                minOf((maxHeight - 40.dp).coerceIn(240.dp, 380.dp), maxWidth * 0.48f)
+            } else {
+                minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
+            }
+            val minContentHeight = maxHeight
+            val scroll = rememberScrollState()
+            if (sideBySide) {
+                Row(
+                    Modifier.widthIn(max = 900.dp).fillMaxWidth().verticalScroll(scroll)
+                        .heightIn(min = minContentHeight).padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrackArtwork(cover, Modifier.size(artworkSize))
+                    PlayerDetails(track, controls, Modifier.widthIn(max = 420.dp).weight(1f))
+                }
+            } else {
+                Column(
+                    Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(scroll).padding(top = 16.dp, bottom = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    TrackArtwork(cover, Modifier.size(artworkSize))
+                    PlayerDetails(track, controls, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TrackArtwork(
+    cover: ImageBitmap?,
+    modifier: Modifier,
+    cornerRadius: Int = 20,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(cornerRadius.dp)).background(
+            Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainerHigh)),
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (cover != null) {
+            Image(cover, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        } else {
+            Icon(
+                painterResource(Res.drawable.ic_note),
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.fillMaxSize(0.44f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerDetails(
+    track: PlayerTrack,
+    controls: PlayerControls,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val progress = controls.progress
+    val duration = progress.durationMillis
+    var dragPosition by remember(track) { mutableStateOf<Float?>(null) }
+    val position = dragPosition?.toLong() ?: progress.positionMillis.coerceIn(0L, duration)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(track.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                listOf(track.artist, track.collection).filter(String::isNotBlank).distinct().joinToString(" · "),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        Column {
+            Slider(
+                value = position.toFloat(),
+                onValueChange = { dragPosition = it },
+                onValueChangeFinished = {
+                    dragPosition?.let { controls.seek(it.toLong()) }
+                    dragPosition = null
+                },
+                enabled = controls.canSeek,
+                valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(playbackTime(position), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(if (duration > 0) playbackTime(duration) else "–:––", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = { controls.seek(position - 10_000) },
+                enabled = controls.canSeek,
+                modifier = Modifier.semantics { contentDescription = "Назад на 10 секунд" },
+            ) { Text("−10 с") }
+            PlayerToggle(controls, expanded = true)
+            TextButton(
+                onClick = { controls.seek(position + 10_000) },
+                enabled = controls.canSeek,
+                modifier = Modifier.semantics { contentDescription = "Вперёд на 10 секунд" },
+            ) { Text("+10 с") }
+        }
+        controls.message()?.let {
+            Text(
+                it,
+                color = if (controls.error == null) colors.onSurfaceVariant else colors.error,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerToggle(controls: PlayerControls, expanded: Boolean) {
+    val loading = controls.status == PlaybackStatus.Loading && controls.error == null
+    val playing = controls.status == PlaybackStatus.Playing
+    val replay = controls.error != null || controls.status == PlaybackStatus.Ended
+    val icon = when {
+        playing -> Res.drawable.ic_pause
+        replay -> Res.drawable.ic_replay
+        else -> Res.drawable.ic_play
+    }
+    val description = when {
+        playing -> "Пауза"
+        controls.error != null -> "Повторить попытку"
+        replay -> "Воспроизвести снова"
+        controls.status == PlaybackStatus.Paused -> "Продолжить"
+        else -> "Воспроизвести"
+    }
+    val content: @Composable () -> Unit = {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(if (expanded) 32.dp else 24.dp))
+        }
+    }
+    if (expanded) {
+        FilledIconButton(onClick = controls.toggle, enabled = !loading, modifier = Modifier.size(68.dp), content = content)
+    } else {
+        IconButton(onClick = controls.toggle, enabled = !loading, content = content)
+    }
+}
+
+private fun PlayerControls.message(): String? =
+    error ?: when (status) {
+        null -> "Готов к воспроизведению"
+        PlaybackStatus.Loading -> "Загрузка аудио…"
+        else -> null
+    }
+
+private fun playbackTime(milliseconds: Long): String {
+    val seconds = milliseconds / 1000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}

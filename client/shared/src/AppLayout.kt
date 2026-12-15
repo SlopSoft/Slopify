@@ -52,7 +52,10 @@ import slopsoft.slopify.resources.slopify_icon
 
 internal val LocalBackHandler = staticCompositionLocalOf<@Composable (Boolean, () -> Unit) -> Unit> { { _, _ -> } }
 
-internal enum class AppTab(val label: String, val icon: DrawableResource) {
+internal enum class AppTab(
+    val label: String,
+    val icon: DrawableResource,
+) {
     Search("Поиск", Res.drawable.ic_search),
     Library("Библиотека", Res.drawable.ic_library),
     Settings("Настройки", Res.drawable.ic_settings),
@@ -115,9 +118,7 @@ internal fun AppLayout(
 }
 
 @Composable
-internal fun Brand(
-    modifier: Modifier = Modifier,
-) {
+internal fun Brand(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -146,18 +147,28 @@ private fun BrandBar(onBack: (() -> Unit)?) {
 }
 
 @Composable
-private fun DesktopNav(tab: AppTab, onTab: (AppTab) -> Unit) {
+private fun DesktopNav(
+    tab: AppTab,
+    onTab: (AppTab) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.width(196.dp).fillMaxHeight().background(colors.surfaceContainerLow)
-            .verticalScroll(rememberScrollState()).padding(12.dp).selectableGroup(),
+        Modifier
+            .width(196.dp)
+            .fillMaxHeight()
+            .background(colors.surfaceContainerLow)
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp)
+            .selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         AppTab.entries.forEach { item ->
             val selected = tab == item
             val tint = if (selected) colors.primary else colors.onSurfaceVariant
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) colors.surfaceContainerHigh else Color.Transparent)
                     .selectable(selected = selected, role = Role.Tab, onClick = { onTab(item) })
                     .padding(horizontal = 12.dp, vertical = 13.dp),
@@ -172,7 +183,10 @@ private fun DesktopNav(tab: AppTab, onTab: (AppTab) -> Unit) {
 }
 
 @Composable
-private fun MobileNav(tab: AppTab, onTab: (AppTab) -> Unit) {
+private fun MobileNav(
+    tab: AppTab,
+    onTab: (AppTab) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     NavigationBar(
         modifier = Modifier.fillMaxWidth(),
@@ -184,11 +198,12 @@ private fun MobileNav(tab: AppTab, onTab: (AppTab) -> Unit) {
                 onClick = { onTab(item) },
                 icon = { Icon(painterResource(item.icon), contentDescription = null) },
                 label = { Text(item.label) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.primary,
-                    selectedTextColor = colors.onSurface,
-                    indicatorColor = colors.surfaceContainerHigh,
-                ),
+                colors =
+                    NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.onSurface,
+                        indicatorColor = colors.surfaceContainerHigh,
+                    ),
             )
         }
     }

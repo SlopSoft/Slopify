@@ -29,7 +29,10 @@ internal class DownloadRemoval(
     var error by mutableStateOf<String?>(null)
         private set
 
-    fun remove(id: String, onChange: (List<DownloadedTrack>) -> Unit) {
+    fun remove(
+        id: String,
+        onChange: (List<DownloadedTrack>) -> Unit,
+    ) {
         if (removing) return
         removing = true
         error = null

@@ -46,7 +46,9 @@ import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
 import slopsoft.slopify.resources.ic_play
 
-internal class SearchState(val scope: CoroutineScope) {
+internal class SearchState(
+    val scope: CoroutineScope,
+) {
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var adding by mutableStateOf<String?>(null)

@@ -14,3 +14,4 @@ Slopify is a self-hosted music streaming project. Prioritize security, performan
 - Use the simplest implementation that meets the task requirements. Reuse existing code and approved dependencies where they fit.
 - Specify versions in Docker Compose files and files under `.github/`. Use the least specific supported version reference. Prefer `7`, then `7.0`, then `7.0.2` if needed.
 - Verify changes with the relevant checks for each affected component. For client changes, check Android and Linux desktop when the behavior is shared or the change affects both targets.
+- After completing and verifying each meaningful change, commit it automatically without waiting for a separate request. Follow Conventional Commits (e.g. `feat(client): add playlist controls`) and include only changes related to that commit.

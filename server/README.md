@@ -12,7 +12,7 @@ PostgreSQL устанавливает пароль при первой иниц�
 
 ## Production
 
-Для режимов `prod` и `public` нужна существующая сеть Docker `slopify_proxy`. Соберите и запустите API, PostgreSQL и загрузчик. Сервер применяет миграции при запуске.
+Для режима `prod` нужна существующая сеть Docker `slopify_proxy`. Соберите и запустите API, PostgreSQL и загрузчик. Сервер применяет миграции при запуске.
 
 ```sh
 make up
@@ -32,18 +32,32 @@ make down
 
 ### Публичный HTTPS
 
-Добавьте в `config/postgres.env` переменную `SLOPIFY_PUBLIC_IP` с публичным IP сервера. Укажите адрес без схемы, порта и скобок. Для IPv6 используйте сокращённую запись в нижнем регистре.
+Настройте TLS и перенаправление HTTP на HTTPS на внешнем обратном прокси. Храните его конфигурацию и сертификаты вне репозитория.
 
-Compose публикует HTTP на порту `8080` хоста и HTTPS на порту `8443`. Для публичного доступа настройте перенаправление внешних TCP-портов `80 → 8080` и `443 → 8443`. Let's Encrypt проверяет IP по HTTP на внешнем порту `80`. Caddy перенаправляет обычные HTTP-запросы на HTTPS и передаёт запросы приложений в Rust API через сеть Compose.
+Если прокси работает на хосте, направьте запросы на `http://127.0.0.1:8067`. Если задан `SLOPIFY_PORT`, используйте этот порт вместо `8067`.
 
-```sh
-make up MODE=public
-docker compose --env-file config/postgres.env -f server/compose.prod.yaml -f server/compose.public.yaml logs caddy
+Если прокси работает в Docker, подключите API к сети прокси. Например, для существующей сети `slopify_https` создайте на хосте файл `/etc/slopify/https.yaml` со следующим содержимым.
+
+```yaml
+services:
+  api:
+    networks:
+      slopify_https:
+        aliases: [slopify-api]
+
+networks:
+  slopify_https:
+    external: true
 ```
 
-Caddy получает и автоматически продлевает сертификат Let's Encrypt с профилем `shortlived`. Первый выпуск происходит после запуска контейнера. После выпуска проверьте `https://<публичный IP>/health` с внешней сети и введите этот адрес без `/health` в клиенте. В URL заключайте IPv6 в квадратные скобки.
+Направьте запросы прокси на `http://slopify-api:8067`. При запуске и остановке указывайте оба файла Compose.
 
-`make down MODE=public` останавливает стек и сохраняет тома PostgreSQL и Caddy. Ключи и сертификаты Caddy хранятся в томе `slopify_caddy_data`.
+```sh
+make up COMPOSE_FILES="-f server/compose.prod.yaml -f /etc/slopify/https.yaml"
+make down COMPOSE_FILES="-f server/compose.prod.yaml -f /etc/slopify/https.yaml"
+```
+
+Проверьте `/health` по публичному HTTPS-адресу из внешней сети. В клиенте введите базовый адрес, например `https://slopify.example.org`. Для IPv6 заключайте адрес в квадратные скобки.
 
 ## Development
 
@@ -97,7 +111,7 @@ Docker Compose подключает каталог `library/` из корня п
 
 Задайте `SLOPIFY_YOUTUBE_PROXY` в `config/postgres.env` и запустите стек. Поддерживаются `http://proxy.example.org:3128`, `socks5h://proxy.example.org:1080`, `socks5://` с разрешением имён на стороне прокси и `socks4a://`. Для авторизации добавьте `user:password@` перед именем хоста и закодируйте специальные символы в учётных данных процентами. Если прокси запущен на хосте Docker, используйте `host.docker.internal` и адрес прослушивания, доступный из контейнера.
 
-В режимах `prod` и `public` Compose подключает загрузчик к существующей сети Docker `slopify_proxy`. Если Xray доступен в этой сети под именем `slopify-xray`, задайте `SLOPIFY_YOUTUBE_PROXY=socks5h://slopify-xray:10808`.
+В режиме `prod` Compose подключает загрузчик к существующей сети Docker `slopify_proxy`. Если Xray доступен в этой сети под именем `slopify-xray`, задайте `SLOPIFY_YOUTUBE_PROXY=socks5h://slopify-xray:10808`.
 
 Прокси используется только для запросов yt-dlp, включая загрузку аудио и обложек. Без корректной настройки прокси загрузчик возвращает `503` через API. Локальная библиотека остаётся доступной.
 

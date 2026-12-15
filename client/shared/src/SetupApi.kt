@@ -141,6 +141,76 @@ internal class SetupApi {
             fields.getValue("has_cover").jsonPrimitive.boolean,
         )
 
+    suspend fun playlists(
+        endpoint: Url,
+        token: String,
+    ): List<Playlist> =
+        libraryResponse(endpoint, token, "/playlists").map {
+            val fields = it.jsonObject
+            Playlist(
+                fields.getValue("id").jsonPrimitive.long,
+                fields.getValue("name").jsonPrimitive.content,
+                fields.getValue("owner").jsonPrimitive.content,
+                fields.getValue("members").jsonArray.map { member -> member.jsonPrimitive.content },
+            )
+        }
+
+    suspend fun songs(
+        endpoint: Url,
+        token: String,
+        playlist: Long? = null,
+    ): List<Song> =
+        libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map {
+            Song(album(it.jsonObject.getValue("album").jsonObject), libraryTrack(it.jsonObject))
+        }
+
+    suspend fun changePlaylist(
+        endpoint: Url,
+        token: String,
+        id: Long?,
+        action: String,
+        value: String,
+    ): Long {
+        val path = if (id == null) "/playlists" else "/playlists/$id"
+        val response =
+            client.post(apiEndpoint(endpoint, path)) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put(action, value) }.toString())
+            }
+        return when (response.status) {
+            HttpStatusCode.OK -> {
+                response.bodyAsText().toLong()
+            }
+
+            HttpStatusCode.NoContent -> {
+                checkNotNull(id)
+            }
+
+            HttpStatusCode.Unauthorized -> {
+                throw SessionExpired()
+            }
+
+            HttpStatusCode.Conflict -> {
+                throw SetupError(
+                    when (action) {
+                        "invite" -> "Пользователь не найден или уже имеет доступ."
+                        "add" -> "Трек уже добавлен или недоступен."
+                        else -> "Плейлист изменился. Обновите список."
+                    },
+                )
+            }
+
+            HttpStatusCode.NotFound, HttpStatusCode.Forbidden -> {
+                throw SetupError("Плейлист недоступен.")
+            }
+
+            else -> {
+                throw SetupError("Не удалось изменить плейлист. HTTP ${response.status.value}.")
+            }
+        }
+    }
+
     suspend fun search(
         endpoint: Url,
         token: String,
@@ -332,13 +402,15 @@ internal class SetupApi {
         albumId: Long,
     ): List<LibraryTrack> =
         libraryResponse(endpoint, token, "/library/albums/$albumId/tracks").map {
-            val track = it.jsonObject
-            LibraryTrack(
-                track.getValue("id").jsonPrimitive.long,
-                track.getValue("title").jsonPrimitive.content,
-                track.getValue("track_number").jsonPrimitive.int,
-            )
+            libraryTrack(it.jsonObject)
         }
+
+    private fun libraryTrack(track: JsonObject) =
+        LibraryTrack(
+            track.getValue("id").jsonPrimitive.long,
+            track.getValue("title").jsonPrimitive.content,
+            track.getValue("track_number").jsonPrimitive.int,
+        )
 
     private suspend fun libraryResponse(
         endpoint: Url,
@@ -348,7 +420,7 @@ internal class SetupApi {
         when (response.status) {
             HttpStatusCode.OK -> Json.parseToJsonElement(response.bodyAsText()).jsonArray
             HttpStatusCode.Unauthorized -> throw SessionExpired()
-            HttpStatusCode.NotFound -> throw SetupError("Альбом больше не доступен.")
+            HttpStatusCode.NotFound -> throw SetupError("Запрошенный раздел больше недоступен.")
             else -> throw SetupError("Не удалось загрузить библиотеку. HTTP ${response.status.value}.")
         }
     }

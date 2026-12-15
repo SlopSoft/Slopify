@@ -41,19 +41,34 @@ internal fun Library(
     onSessionExpired: () -> Unit,
     onRetry: () -> Unit,
     onAlbum: (LibraryAlbum) -> Unit,
+    onPlaylists: () -> Unit,
+    onWave: () -> Unit,
+    waveLoading: Boolean,
+    waveError: String?,
     onDownloads: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenTitle("Библиотека")
-        TextButton(onClick = onDownloads) { Text("Скачанные треки") }
+        Row {
+            TextButton(onClick = onWave, enabled = !waveLoading) { Text(if (waveLoading) "Запуск…" else "Волна") }
+            TextButton(onClick = onPlaylists) { Text("Плейлисты") }
+            TextButton(onClick = onDownloads) { Text("Скачанные") }
+        }
+        waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = onRetry) { Text("Повторить") }
             }
 
-            albums == null -> CircularProgressIndicator()
-            albums.isEmpty() -> Text("В библиотеке пока нет альбомов.")
+            albums == null -> {
+                CircularProgressIndicator()
+            }
+
+            albums.isEmpty() -> {
+                Text("В библиотеке пока нет альбомов.")
+            }
+
             else -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(albums, key = LibraryAlbum::id) { album ->
@@ -65,8 +80,10 @@ internal fun Library(
                                 TrackArtwork(cover, Modifier.size(48.dp), 10)
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                .clickable(onClickLabel = "Открыть альбом") { onAlbum(album) },
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "Открыть альбом") { onAlbum(album) },
                         )
                     }
                 }
@@ -83,8 +100,9 @@ internal fun AlbumScreen(
     isSaved: (LibraryTrack) -> Boolean,
     saving: Long?,
     downloadError: String?,
-    onSave: (LibraryTrack) -> Unit,
-    onPlay: (LibraryTrack) -> Unit,
+    onSave: (List<Song>) -> Unit,
+    onAdd: (LibraryTrack) -> Unit,
+    onPlay: (List<LibraryTrack>, Int) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val cover = rememberCover(album.id, loadCover, onSessionExpired)
@@ -123,26 +141,42 @@ internal fun AlbumScreen(
                 TextButton(onClick = { retry++ }) { Text("Повторить") }
             }
 
-            tracks == null -> CircularProgressIndicator()
-            tracks.isEmpty() -> Text("В этом альбоме пока нет треков.")
+            tracks == null -> {
+                CircularProgressIndicator()
+            }
+
+            tracks.isEmpty() -> {
+                Text("В этом альбоме пока нет треков.")
+            }
+
             else -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    item {
+                        TextButton(enabled = saving == null && !tracks.all(isSaved), onClick = { onSave(tracks.map { Song(album, it) }) }) {
+                            Text(if (tracks.all(isSaved)) "Альбом скачан" else "Скачать альбом")
+                        }
+                    }
                     items(tracks, key = LibraryTrack::id) { track ->
                         ListItem(
                             headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { Text(track.number.toString()) },
+                            supportingContent = {
+                                TextButton(onClick = { onAdd(track) }) { Text("В плейлист") }
+                            },
                             trailingContent = {
                                 if (isSaved(track)) {
                                     Text("Скачан", style = MaterialTheme.typography.bodySmall)
                                 } else {
-                                    TextButton(enabled = saving == null, onClick = { onSave(track) }) {
+                                    TextButton(enabled = saving == null, onClick = { onSave(listOf(Song(album, track))) }) {
                                         Text(if (saving == track.id) "Скачивается…" else "Скачать")
                                     }
                                 }
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                .clickable(onClickLabel = "Воспроизвести") { onPlay(track) },
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "Воспроизвести") { onPlay(tracks, tracks.indexOf(track)) },
                         )
                     }
                 }

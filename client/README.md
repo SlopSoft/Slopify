@@ -27,9 +27,17 @@ Open the **Поиск** tab to find a track on YouTube. Use the play button over
 
 As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
 
-Select **Скачать** beside a track to keep it on the device. Open **Скачанные треки** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. The app also caches streamed tracks automatically up to 256 MiB.
+Select **Скачать** beside a track to keep it on the device. Open **Скачанные** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. The app also caches streamed tracks automatically up to 256 MiB.
 
 Use **Цвета интерфейса** in **Настройки** to set the background and accent colors in `#RRGGBB` format. The app keeps these settings between launches.
+
+### Playlists and playback
+
+Open **Библиотека → Плейлисты** to create a private playlist. In an album, select **В плейлист** to add a track once. The owner can rename or delete the playlist and grant edit access immediately by entering an existing username under **Пригласить**. Members can add, remove and reorder tracks. Select **Обновить** to see changes by other users.
+
+Select a track to play from that point in the album, playlist or downloaded tracks. Expand the player to skip tracks, shuffle or repeat one track or the queue. **Волна** starts a repeating sample of up to 100 random library tracks. Tap it again for a new selection.
+
+**Скачать плейлист** and **Скачать альбом** save individual tracks under **Скачанные**. Later playlist edits do not change saved files.
 
 ### Linux Desktop playback
 

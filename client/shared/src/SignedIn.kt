@@ -55,6 +55,11 @@ internal fun SignedIn(
     val screenState = rememberSaveableStateHolder()
     var tab by remember { mutableStateOf(AppTab.Library) }
     var album by remember { mutableStateOf<LibraryAlbum?>(null) }
+    var playlists by remember { mutableStateOf(false) }
+    var selectedList by remember { mutableStateOf<Long?>(null) }
+    var adding by remember { mutableStateOf<LibraryTrack?>(null) }
+    var waveLoading by remember { mutableStateOf(false) }
+    var waveError by remember { mutableStateOf<String?>(null) }
     var showDownloads by remember { mutableStateOf(false) }
     var albums by remember { mutableStateOf<List<LibraryAlbum>?>(null) }
     var libraryError by remember { mutableStateOf<String?>(null) }
@@ -62,11 +67,14 @@ internal fun SignedIn(
     var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
     var saving by remember { mutableStateOf<Long?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
+    val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
 
-    suspend fun albumCover(release: LibraryAlbum): ByteArray? =
-        if (release.hasCover) api.cover(endpoint, token, release.id) else null
+    suspend fun albumCover(release: LibraryAlbum): ByteArray? = if (release.hasCover) api.cover(endpoint, token, release.id) else null
 
-    fun albumTrack(release: LibraryAlbum, track: LibraryTrack): PlayerTrack {
+    fun albumTrack(
+        release: LibraryAlbum,
+        track: LibraryTrack,
+    ): PlayerTrack {
         val id = storage.trackId(endpoint, username, track.id)
         return PlayerTrack(
             title = track.title,
@@ -81,16 +89,58 @@ internal fun SignedIn(
         )
     }
 
-    fun save(release: LibraryAlbum, track: LibraryTrack) {
+    fun playSongs(
+        songs: List<Song>,
+        index: Int,
+        wave: Boolean = false,
+    ) {
+        player.start(songs.map { albumTrack(it.album, it.track) }, index, wave)
+    }
+
+    fun wave() {
+        waveLoading = true
+        waveError = null
+        val previous = player.request
+        scope.launch {
+            try {
+                val songs = api.songs(endpoint, token)
+                if (songs.isEmpty()) waveError = "В библиотеке пока нет треков."
+                if (player.request === previous) playSongs(songs, 0, true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SessionExpired) {
+                onSessionExpired()
+            } catch (_: Exception) {
+                waveError = "Не удалось запустить Волну."
+            } finally {
+                waveLoading = false
+            }
+        }
+    }
+
+    fun closePlaylists() {
+        playlists = false
+        selectedList = null
+        adding = null
+    }
+
+    fun save(songs: List<Song>) {
         if (saving != null) return
-        saving = track.id
+        saving = songs.firstOrNull()?.track?.id ?: return
         downloadError = null
         scope.launch {
             try {
-                val id = storage.trackId(endpoint, username, track.id)
-                val audio = api.audio(endpoint, token, track.id)
-                storage.save(id, release, track, audio, api)
-                onDownloadsChanged(storage.downloads())
+                try {
+                    for ((release, track) in songs) {
+                        val id = storage.trackId(endpoint, username, track.id)
+                        if (id in savedIds) continue
+                        saving = track.id
+                        val audio = api.audio(endpoint, token, track.id)
+                        storage.save(id, release, track, audio, api)
+                    }
+                } finally {
+                    onDownloadsChanged(storage.downloads())
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -107,33 +157,35 @@ internal fun SignedIn(
 
     LaunchedEffect(refresh) {
         libraryError = null
-        val loaded = try {
-            api.albums(endpoint, token)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: SessionExpired) {
-            onSessionExpired()
-            return@LaunchedEffect
-        } catch (failure: SetupError) {
-            libraryError = failure.message
-            return@LaunchedEffect
-        } catch (_: Exception) {
-            libraryError = "Не удалось загрузить библиотеку."
-            return@LaunchedEffect
-        }
+        val loaded =
+            try {
+                api.albums(endpoint, token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            } catch (failure: SetupError) {
+                libraryError = failure.message
+                return@LaunchedEffect
+            } catch (_: Exception) {
+                libraryError = "Не удалось загрузить библиотеку."
+                return@LaunchedEffect
+            }
         albums = loaded
         if (librarySuggestion == null && player.request == null) {
             for (release in loaded.shuffled()) {
-                val tracks = try {
-                    api.tracks(endpoint, token, release.id)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: SessionExpired) {
-                    onSessionExpired()
-                    break
-                } catch (_: Exception) {
-                    continue
-                }
+                val tracks =
+                    try {
+                        api.tracks(endpoint, token, release.id)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: SessionExpired) {
+                        onSessionExpired()
+                        break
+                    } catch (_: Exception) {
+                        continue
+                    }
                 val track = tracks.randomOrNull() ?: continue
                 librarySuggestion = albumTrack(release, track)
                 break
@@ -144,11 +196,28 @@ internal fun SignedIn(
     val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack() }
     val selectedAlbum = album
     val inLibrary = tab == AppTab.Library
-    val back: (() -> Unit)? = when {
-        inLibrary && showDownloads -> { { showDownloads = false } }
-        inLibrary && selectedAlbum != null -> { { album = null } }
-        else -> null
-    }
+    val back: (() -> Unit)? =
+        when {
+            inLibrary && selectedList != null -> {
+                { selectedList = null }
+            }
+
+            inLibrary && playlists -> {
+                ::closePlaylists
+            }
+
+            inLibrary && showDownloads -> {
+                { showDownloads = false }
+            }
+
+            inLibrary && selectedAlbum != null -> {
+                { album = null }
+            }
+
+            else -> {
+                null
+            }
+        }
     AppLayout(
         desktop = desktop,
         storage = storage,
@@ -159,6 +228,7 @@ internal fun SignedIn(
         onTab = { next ->
             if (next == AppTab.Library && tab == next) {
                 album = null
+                closePlaylists()
                 showDownloads = false
             }
             tab = next
@@ -166,76 +236,128 @@ internal fun SignedIn(
         onBack = back,
     ) {
         ScreenBody(desktop) {
-            val screenKey = when {
-                inLibrary && showDownloads -> "downloads"
-                inLibrary && selectedAlbum != null -> "album-${selectedAlbum.id}"
-                else -> tab.name
-            }
+            val screenKey =
+                when {
+                    inLibrary && playlists -> "playlists-$selectedList"
+                    inLibrary && showDownloads -> "downloads"
+                    inLibrary && selectedAlbum != null -> "album-${selectedAlbum.id}"
+                    else -> tab.name
+                }
             screenState.SaveableStateProvider(screenKey) {
                 when (tab) {
-                    AppTab.Search -> Search(
-                        state = search,
-                        search = { api.search(endpoint, token, it) },
-                        add = { api.importYouTubeTrack(endpoint, token, it).also { refresh++ } },
-                        loadCover = { api.searchCover(endpoint, token, it) },
-                        selectedPreview = player.request?.track?.previewId,
-                        onPlay = { track ->
-                            player.play(
-                                PlayerTrack(
-                                    title = track.title,
-                                    artist = track.artist,
-                                    collection = track.source,
-                                    previewId = track.id,
-                                    cover = { api.searchCover(endpoint, token, track.id) },
-                                    load = { file ->
-                                        storage.loadPreview(checkNotNull(file)) { write ->
-                                            api.downloadYouTubeAudio(endpoint, token, track.id, write)
-                                        }
-                                    },
-                                ),
-                            )
-                        },
-                        onOpen = {
-                            album = it
-                            showDownloads = false
-                            tab = AppTab.Library
-                        },
-                        onSessionExpired = onSessionExpired,
-                    )
-                    AppTab.Library -> when {
-                        showDownloads -> OfflineLibrary(
-                            downloads, removal, onDownloadsChanged,
-                            onPlay = { player.play(it.playerTrack()) },
-                            onRemove = player::removeDownload,
-                        )
-                        selectedAlbum != null -> AlbumScreen(
-                            album = selectedAlbum,
-                            loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
-                            loadCover = { albumCover(selectedAlbum) },
-                            isSaved = { track ->
-                                val id = storage.trackId(endpoint, username, track.id)
-                                downloads.any { it.id == id }
+                    AppTab.Search -> {
+                        Search(
+                            state = search,
+                            search = { api.search(endpoint, token, it) },
+                            add = { api.importYouTubeTrack(endpoint, token, it).also { refresh++ } },
+                            loadCover = { api.searchCover(endpoint, token, it) },
+                            selectedPreview = player.request?.track?.previewId,
+                            onPlay = { track ->
+                                player.play(
+                                    PlayerTrack(
+                                        title = track.title,
+                                        artist = track.artist,
+                                        collection = track.source,
+                                        previewId = track.id,
+                                        cover = { api.searchCover(endpoint, token, track.id) },
+                                        load = { file ->
+                                            storage.loadPreview(checkNotNull(file)) { write ->
+                                                api.downloadYouTubeAudio(endpoint, token, track.id, write)
+                                            }
+                                        },
+                                    ),
+                                )
                             },
-                            saving = saving,
-                            downloadError = downloadError,
-                            onSave = { save(selectedAlbum, it) },
-                            onPlay = { player.play(albumTrack(selectedAlbum, it)) },
+                            onOpen = {
+                                closePlaylists()
+                                album = it
+                                showDownloads = false
+                                tab = AppTab.Library
+                            },
                             onSessionExpired = onSessionExpired,
-                        )
-                        else -> Library(
-                            albums, libraryError,
-                            loadCover = ::albumCover,
-                            onSessionExpired = onSessionExpired,
-                            onRetry = { refresh++ },
-                            onAlbum = { album = it },
-                            onDownloads = { showDownloads = true },
                         )
                     }
-                    AppTab.Settings -> Settings(
-                        username, endpoint, busy, error, themeFields,
-                        onInvite = onInvite.takeIf { account.isAdmin },
-                        onLogout = onLogout,
-                    )
+
+                    AppTab.Library -> {
+                        when {
+                            playlists -> {
+                                Playlists(
+                                    api,
+                                    endpoint,
+                                    token,
+                                    username,
+                                    selectedList,
+                                    adding,
+                                    onSelect = { selectedList = it },
+                                    onAdded = ::closePlaylists,
+                                    onPlay = { songs, index -> playSongs(songs, index) },
+                                    onSave = ::save,
+                                    saving = saving != null,
+                                    downloadError = downloadError,
+                                    onSessionExpired = onSessionExpired,
+                                )
+                            }
+
+                            showDownloads -> {
+                                OfflineLibrary(
+                                    downloads,
+                                    removal,
+                                    onDownloadsChanged,
+                                    onPlay = { player.start(downloads.map { item -> item.playerTrack() }, downloads.indexOf(it)) },
+                                    onRemove = player::removeDownload,
+                                )
+                            }
+
+                            selectedAlbum != null -> {
+                                AlbumScreen(
+                                    album = selectedAlbum,
+                                    loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
+                                    loadCover = { albumCover(selectedAlbum) },
+                                    isSaved = { track ->
+                                        val id = storage.trackId(endpoint, username, track.id)
+                                        id in savedIds
+                                    },
+                                    saving = saving,
+                                    downloadError = downloadError,
+                                    onSave = ::save,
+                                    onAdd = {
+                                        adding = it
+                                        playlists = true
+                                    },
+                                    onPlay = { tracks, index -> player.start(tracks.map { albumTrack(selectedAlbum, it) }, index) },
+                                    onSessionExpired = onSessionExpired,
+                                )
+                            }
+
+                            else -> {
+                                Library(
+                                    albums,
+                                    libraryError,
+                                    loadCover = ::albumCover,
+                                    onSessionExpired = onSessionExpired,
+                                    onRetry = { refresh++ },
+                                    onAlbum = { album = it },
+                                    onPlaylists = { playlists = true },
+                                    onWave = ::wave,
+                                    waveLoading = waveLoading,
+                                    waveError = waveError,
+                                    onDownloads = { showDownloads = true },
+                                )
+                            }
+                        }
+                    }
+
+                    AppTab.Settings -> {
+                        Settings(
+                            username,
+                            endpoint,
+                            busy,
+                            error,
+                            themeFields,
+                            onInvite = onInvite.takeIf { account.isAdmin },
+                            onLogout = onLogout,
+                        )
+                    }
                 }
             }
         }
@@ -257,21 +379,27 @@ internal fun GuestDownloads(
     AppLayout(desktop, storage, player, suggestion, onBack = onBack) {
         ScreenBody(desktop) {
             OfflineLibrary(
-                downloads, removal, onChange,
-                onPlay = { player.play(it.playerTrack()) },
+                downloads,
+                removal,
+                onChange,
+                onPlay = { player.start(downloads.map { item -> item.playerTrack() }, downloads.indexOf(it)) },
                 onRemove = player::removeDownload,
             )
         }
     }
 }
 
-private fun DownloadedTrack.playerTrack(): PlayerTrack =
-    PlayerTrack(track.title, artist, album, load = { audio }, downloadId = id)
+private fun DownloadedTrack.playerTrack(): PlayerTrack = PlayerTrack(track.title, artist, album, load = { audio }, downloadId = id)
 
 @Composable
-private fun ScreenBody(desktop: Boolean, content: @Composable () -> Unit) {
+private fun ScreenBody(
+    desktop: Boolean,
+    content: @Composable () -> Unit,
+) {
     Box(
-        Modifier.widthIn(max = 1000.dp).fillMaxSize()
+        Modifier
+            .widthIn(max = 1000.dp)
+            .fillMaxSize()
             .padding(horizontal = if (desktop) 28.dp else 16.dp, vertical = 14.dp),
     ) {
         content()
@@ -303,7 +431,11 @@ private fun Settings(
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Учётная запись", style = MaterialTheme.typography.titleMedium)
                 Text(username)
-                Text(endpoint.toString().removeSuffix("/setup"), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    endpoint.toString().removeSuffix("/setup"),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
             }
         }

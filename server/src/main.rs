@@ -15,6 +15,7 @@ mod swagger;
 
 mod invitations;
 mod library;
+mod playlists;
 mod session;
 mod setup;
 
@@ -62,6 +63,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/health", get(health))
         .merge(setup::routes())
         .merge(session::routes())
+        .merge(playlists::routes())
         .merge(invitations::routes())
         .merge(library::routes(roots))
         .merge(imports)

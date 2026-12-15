@@ -7,6 +7,52 @@
   "components": {
     "securitySchemes": { "sessionToken": { "type": "http", "scheme": "bearer" } },
     "schemas": {
+      "Playlist": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "members"
+        ]
+      },
+      "Song": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LibraryTrack"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "album": {
+                "$ref": "#/components/schemas/LibraryAlbum"
+              }
+            },
+            "required": [
+              "album"
+            ]
+          }
+        ]
+      },
       "LibraryAlbum": {
         "type": "object",
         "required": [
@@ -62,6 +108,231 @@
     }
   },
   "paths": {
+    "/library/wave": {
+      "get": {
+        "operationId": "wave",
+        "summary": "Sample up to 100 random library tracks",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Song"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists": {
+      "get": {
+        "operationId": "listPlaylists",
+        "summary": "List owned and shared playlists",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Playlist"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPlaylist",
+        "summary": "Create a private playlist and return its ID",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        }
+      }
+    },
+    "/playlists/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "playlistTracks",
+        "summary": "List tracks in playback order",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Song"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Playlist unavailable."
+          }
+        }
+      },
+      "post": {
+        "operationId": "editPlaylist",
+        "summary": "Send one action. Members can add, remove or move a track by ID. Owners can also rename, delete, invite or revoke by username.",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "rename": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "delete": {
+                    "const": ""
+                  },
+                  "invite": {
+                    "type": "string"
+                  },
+                  "revoke": {
+                    "type": "string"
+                  },
+                  "add": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "remove": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "up": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "down": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "204": {
+            "description": "Updated."
+          },
+          "403": {
+            "description": "Owner access required."
+          },
+          "409": {
+            "description": "Duplicate, missing item or invalid move."
+          },
+          "422": {
+            "description": "Invalid request."
+          },
+          "404": {
+            "description": "Playlist unavailable."
+          }
+        }
+      }
+    },
     "/search": {
       "post": {
         "operationId": "searchTracks",

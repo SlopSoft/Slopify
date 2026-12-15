@@ -65,11 +65,12 @@ internal fun MiniPlayer(
 ) {
     val colors = MaterialTheme.colorScheme
     val progress = controls.progress
-    val fraction = if (progress.durationMillis > 0) {
-        (progress.positionMillis.toFloat() / progress.durationMillis).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val fraction =
+        if (progress.durationMillis > 0) {
+            (progress.positionMillis.toFloat() / progress.durationMillis).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
@@ -81,9 +82,11 @@ internal fun MiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f)
-                        .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = onExpand)
-                        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = onExpand)
+                            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -153,17 +156,22 @@ internal fun PlayerScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             val sideBySide = desktop && maxWidth >= 660.dp
-            val artworkSize = if (sideBySide) {
-                minOf((maxHeight - 40.dp).coerceIn(240.dp, 380.dp), maxWidth * 0.48f)
-            } else {
-                minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
-            }
+            val artworkSize =
+                if (sideBySide) {
+                    minOf((maxHeight - 40.dp).coerceIn(240.dp, 380.dp), maxWidth * 0.48f)
+                } else {
+                    minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
+                }
             val minContentHeight = maxHeight
             val scroll = rememberScrollState()
             if (sideBySide) {
                 Row(
-                    Modifier.widthIn(max = 900.dp).fillMaxWidth().verticalScroll(scroll)
-                        .heightIn(min = minContentHeight).padding(vertical = 20.dp),
+                    Modifier
+                        .widthIn(max = 900.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .heightIn(min = minContentHeight)
+                        .padding(vertical = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -172,7 +180,11 @@ internal fun PlayerScreen(
                 }
             } else {
                 Column(
-                    Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(scroll).padding(top = 16.dp, bottom = 20.dp),
+                    Modifier
+                        .widthIn(max = 460.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .padding(top = 16.dp, bottom = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
@@ -192,9 +204,10 @@ internal fun TrackArtwork(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
-        modifier = modifier.clip(RoundedCornerShape(cornerRadius.dp)).background(
-            Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainerHigh)),
-        ),
+        modifier =
+            modifier.clip(RoundedCornerShape(cornerRadius.dp)).background(
+                Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainerHigh)),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (cover != null) {
@@ -244,7 +257,11 @@ private fun PlayerDetails(
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(playbackTime(position), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                Text(if (duration > 0) playbackTime(duration) else "–:––", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(
+                    if (duration > 0) playbackTime(duration) else "–:––",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                )
             }
         }
         Row(
@@ -264,6 +281,17 @@ private fun PlayerDetails(
                 modifier = Modifier.semantics { contentDescription = "Вперёд на 10 секунд" },
             ) { Text("+10 с") }
         }
+        controls.player?.let { player ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { player.move(-1) }, enabled = player.canPrevious) { Text("Назад") }
+                Text(player.position, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = { player.move(1) }, enabled = player.canNext) { Text("Далее") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = player::shuffle) { Text(if (player.shuffled) "По порядку" else "Перемешать") }
+                TextButton(onClick = player::cycleRepeat) { Text("Повтор · ${player.repeatMode.label}") }
+            }
+        }
         controls.message()?.let {
             Text(
                 it,
@@ -277,22 +305,27 @@ private fun PlayerDetails(
 }
 
 @Composable
-private fun PlayerToggle(controls: PlayerControls, expanded: Boolean) {
+private fun PlayerToggle(
+    controls: PlayerControls,
+    expanded: Boolean,
+) {
     val loading = controls.status == PlaybackStatus.Loading && controls.error == null
     val playing = controls.status == PlaybackStatus.Playing
     val replay = controls.error != null || controls.status == PlaybackStatus.Ended
-    val icon = when {
-        playing -> Res.drawable.ic_pause
-        replay -> Res.drawable.ic_replay
-        else -> Res.drawable.ic_play
-    }
-    val description = when {
-        playing -> "Пауза"
-        controls.error != null -> "Повторить попытку"
-        replay -> "Воспроизвести снова"
-        controls.status == PlaybackStatus.Paused -> "Продолжить"
-        else -> "Воспроизвести"
-    }
+    val icon =
+        when {
+            playing -> Res.drawable.ic_pause
+            replay -> Res.drawable.ic_replay
+            else -> Res.drawable.ic_play
+        }
+    val description =
+        when {
+            playing -> "Пауза"
+            controls.error != null -> "Повторить попытку"
+            replay -> "Воспроизвести снова"
+            controls.status == PlaybackStatus.Paused -> "Продолжить"
+            else -> "Воспроизвести"
+        }
     val content: @Composable () -> Unit = {
         if (loading) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

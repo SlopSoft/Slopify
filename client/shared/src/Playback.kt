@@ -59,18 +59,86 @@ internal class PlayerTrack(
     val downloadId: String? = null,
 )
 
-internal class PlaybackRequest(val track: PlayerTrack)
+internal class PlaybackRequest(
+    val track: PlayerTrack,
+)
+
+internal enum class RepeatMode(
+    val label: String,
+) {
+    Off("Выкл."),
+    All("Все"),
+    One("Один"),
+}
 
 internal class PlayerState {
     var request by mutableStateOf<PlaybackRequest?>(null)
         private set
+    private var original = emptyList<PlayerTrack>()
+    private var queue by mutableStateOf(original)
+    private var index by mutableStateOf(0)
+    var shuffled by mutableStateOf(false)
+        private set
+    var repeatMode by mutableStateOf(RepeatMode.Off)
+        private set
 
-    fun play(track: PlayerTrack) {
-        request = PlaybackRequest(track)
+    val position get() = "${index + 1} из ${queue.size}"
+    val canNext get() = index < queue.lastIndex || repeatMode == RepeatMode.All
+    val canPrevious get() = index > 0 || repeatMode == RepeatMode.All
+
+    fun play(track: PlayerTrack) = start(listOf(track))
+
+    fun start(
+        tracks: List<PlayerTrack>,
+        at: Int = 0,
+        wave: Boolean = false,
+    ) {
+        if (at !in tracks.indices) return
+        original = tracks
+        queue = tracks
+        shuffled = false
+        repeatMode = if (wave) RepeatMode.All else RepeatMode.Off
+        select(at)
+    }
+
+    private fun select(at: Int) {
+        index = at
+        request = PlaybackRequest(queue[at])
+    }
+
+    fun move(step: Int) {
+        val target = index + step
+        if (target in queue.indices || repeatMode == RepeatMode.All) select(target.mod(queue.size))
+    }
+
+    fun ended(finished: PlaybackRequest) {
+        if (request !== finished) return
+        if (repeatMode == RepeatMode.One) select(index) else move(1)
+    }
+
+    fun cycleRepeat() {
+        val modes = RepeatMode.entries
+        repeatMode = modes[(repeatMode.ordinal + 1) % modes.size]
+    }
+
+    fun shuffle() {
+        val current = request?.track ?: return
+        shuffled = !shuffled
+        queue = if (shuffled) listOf(current) + (original - current).shuffled() else original
+        index = queue.indexOf(current)
     }
 
     fun removeDownload(id: String) {
-        if (request?.track?.downloadId == id) request = null
+        val current = request?.track ?: return
+        if (current.downloadId == id) {
+            request = null
+            original = emptyList()
+            queue = original
+        } else {
+            original = original.filterNot { it.downloadId == id }
+            queue = queue.filterNot { it.downloadId == id }
+            index = queue.indexOf(current)
+        }
     }
 }
 
@@ -80,6 +148,7 @@ internal data class PlayerControls(
     val error: String?,
     val toggle: () -> Unit,
     val seek: (Long) -> Unit,
+    val player: PlayerState? = null,
 ) {
     val canSeek: Boolean
         get() = progress.durationMillis > 0 && (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused)
@@ -97,7 +166,8 @@ internal fun rememberPlayerControls(
         PlayerControls(null, PlaybackProgress(), null, { player.play(track) }, {})
     } else {
         key(request) {
-            activePlayerControls(request.track, storage, onSessionExpired) { player.play(request.track) }
+            activePlayerControls(request.track, storage, onSessionExpired, { player.ended(request) }) { player.move(0) }
+                .copy(player = player)
         }
     }
 }
@@ -107,6 +177,7 @@ private fun activePlayerControls(
     track: PlayerTrack,
     storage: AppStorage,
     onSessionExpired: () -> Unit,
+    onEnded: () -> Unit,
     onReplay: () -> Unit,
 ): PlayerControls {
     val playback = remember { createPlayback() }
@@ -149,15 +220,23 @@ private fun activePlayerControls(
 
     LaunchedEffect(status) {
         when (status) {
-            PlaybackStatus.Expired -> expireSession()
-            PlaybackStatus.Ended -> progress = progress.copy(positionMillis = progress.durationMillis)
+            PlaybackStatus.Expired -> {
+                expireSession()
+            }
+
+            PlaybackStatus.Ended -> {
+                progress = progress.copy(positionMillis = progress.durationMillis)
+                onEnded()
+            }
+
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {
                 while (isActive) {
                     progress = playback.progress()
                     delay(350)
                 }
             }
-            else -> Unit
+
+            else -> {}
         }
     }
 
@@ -171,12 +250,13 @@ private fun activePlayerControls(
         status = status,
         progress = progress,
         error = failure,
-        toggle = when {
-            failure != null || status == PlaybackStatus.Ended -> onReplay
-            status == PlaybackStatus.Playing -> playback::pause
-            status == PlaybackStatus.Paused -> playback::resume
-            else -> ({})
-        },
+        toggle =
+            when {
+                failure != null || status == PlaybackStatus.Ended -> onReplay
+                status == PlaybackStatus.Playing -> playback::pause
+                status == PlaybackStatus.Paused -> playback::resume
+                else -> ({})
+            },
         seek = { position ->
             val target = position.coerceIn(0, progress.durationMillis)
             playback.seek(target)

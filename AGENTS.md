@@ -10,6 +10,8 @@ Slopify is a self-hosted music streaming project. Prioritize security, performan
 
 ## Working on the project
 
+- Leave legal assessments to the maintainer. Do not review terms of service, licensing, or other legal matters or use them as implementation criteria unless the maintainer explicitly requests a legal review.
+- Keep Slopify independent of any music provider. Use stable Slopify IDs for catalog entries and playlist references. Map external IDs separately and allow metadata and audio to come from different providers.
 - Get the maintainer's approval before adding a dependency or choosing or changing any part of the technology stack. When proposing a choice, explain the need and the relevant trade-offs in security, performance, maintainability, and complexity.
 - Use the simplest implementation that meets the task requirements. Reuse existing code and approved dependencies where they fit.
 - Specify versions in Docker Compose files and files under `.github/`. Use the least specific supported version reference. Prefer `7`, then `7.0`, then `7.0.2` if needed.

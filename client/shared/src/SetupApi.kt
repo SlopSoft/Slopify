@@ -35,7 +35,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
-private const val MAX_COVER_BYTES = 5 * 1024 * 1024
+internal const val MAX_COVER_BYTES = 5 * 1024 * 1024
 private const val MAX_PREVIEW_BYTES = 32 * 1024 * 1024
 
 internal class SetupError(

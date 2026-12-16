@@ -27,6 +27,8 @@ internal class JvmAppFile(
 
     fun readText(): String = file.readText()
 
+    fun readBytes(): ByteArray = file.readBytes()
+
     suspend fun writeText(value: String) = writeAtomically { it.writeText(value) }
 
     suspend fun copyFrom(source: JvmAppFile) {

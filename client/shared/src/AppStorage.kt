@@ -2,8 +2,12 @@ package slopsoft.slopify
 
 import androidx.compose.runtime.Composable
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,17 +19,127 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlin.random.Random
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 
 private const val CACHE_LIMIT = 256L * 1024 * 1024
 
+private const val COVER_CACHE_LIMIT = 64L * 1024 * 1024
+
+internal data class CacheSize(
+    val audio: Long,
+    val covers: Long,
+) {
+    val total get() = audio + covers
+}
+
 internal class AppStorage(
     private val dataDir: AppFile,
-    private val cacheDir: AppFile,
+    cacheDir: AppFile,
     vault: SessionVault,
 ) {
     val sessions = SessionStore(dataDir.resolve("connection.json"), vault)
     private val downloadDir = dataDir.resolve("downloads")
+    private val audioDir = cacheDir.resolve("audio")
+    private val coverDir = cacheDir.resolve("covers")
     private val mutex = Mutex()
+    private val coverMutex = Mutex()
+    private var coverBytes: Long? = null
+    private var coverGeneration = 0L
+    private val cacheChanges = MutableStateFlow(0L)
+
+    private fun audioFiles() = audioDir.children().filter { it.name.endsWith(".mp3") && !it.name.startsWith("preview-") }
+
+    private fun coverFiles() = coverDir.children().filter { it.name.endsWith(".cover") }
+
+    val cacheSize =
+        cacheChanges.map {
+            withContext(Dispatchers.IO) {
+                CacheSize(audioFiles().sumOf(AppFile::size), coverFiles().sumOf(AppFile::size))
+            }
+        }
+
+    suspend fun clearCache() =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                coverMutex.withLock {
+                    coverGeneration++
+                    coverBytes = null
+                    try {
+                        var failed = false
+                        for (file in audioFiles() + coverFiles()) {
+                            if (!file.delete() && file.exists) failed = true
+                        }
+                        check(!failed) { "Could not clear cache" }
+                    } finally {
+                        cacheChanges.update { it + 1 }
+                    }
+                }
+            }
+        }
+
+    suspend fun albumCover(
+        endpoint: Url,
+        username: String,
+        albumId: Long,
+        load: suspend () -> ByteArray?,
+    ): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val key = coverDir.hash("$endpoint\n$username\n$albumId")
+            val file = coverDir.resolve("$key.cover")
+            val generation =
+                coverMutex.withLock {
+                    if (file.size in 1..MAX_COVER_BYTES.toLong() &&
+                        Clock.System.now().toEpochMilliseconds() - file.modified < 7.days.inWholeMilliseconds
+                    ) {
+                        runCatching { file.readBytes() }.getOrNull()?.let { return@withContext it }
+                    }
+                    coverGeneration
+                }
+            val bytes = load() ?: return@withContext null
+            if (bytes.size !in 1..MAX_COVER_BYTES) return@withContext bytes
+            coverMutex.withLock {
+                // A request started before a manual clear must not repopulate the cache.
+                if (generation != coverGeneration) return@withLock
+                try {
+                    val used = makeRoomForCover(file, bytes.size)
+                    if (used + bytes.size <= COVER_CACHE_LIMIT) {
+                        file.write { write -> write(bytes, bytes.size) }
+                        coverBytes = used + bytes.size
+                    } else {
+                        coverBytes = null
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed cache write must not hide a downloaded cover.
+                    coverBytes = null
+                } finally {
+                    cacheChanges.update { it + 1 }
+                }
+            }
+            bytes
+        }
+
+    private fun makeRoomForCover(
+        file: AppFile,
+        size: Int,
+    ): Long {
+        val estimate = coverBytes?.minus(file.size)
+        if (estimate != null && estimate + size <= COVER_CACHE_LIMIT) return estimate
+
+        // Recount before eviction because the OS can remove cached files independently.
+        val others = coverFiles().filterNot { it.name == file.name }
+        var used = others.sumOf(AppFile::size)
+        if (used + size > COVER_CACHE_LIMIT) {
+            for (old in others.sortedBy(AppFile::modified)) {
+                val removed = old.size
+                if (old.delete()) used -= removed
+                if (used + size <= COVER_CACHE_LIMIT * 9 / 10) break
+            }
+        }
+        return used
+    }
 
     fun trackId(
         endpoint: Url,
@@ -33,7 +147,7 @@ internal class AppStorage(
         trackId: Long,
     ): String = dataDir.hash("$endpoint\n$username\n$trackId")
 
-    fun previewFile(): AppFile = cacheDir.resolve("preview-${Random.nextLong().toString(16)}.mp3")
+    fun previewFile(): AppFile = audioDir.resolve("preview-${Random.nextLong().toString(16)}.mp3")
 
     suspend fun loadPreview(
         file: AppFile,
@@ -67,15 +181,18 @@ internal class AppStorage(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 if (findCache(id, audio) != null || findSavedAudio(id, audio) != null) return@withLock
-                val files = cacheDir.children().filter { it.name.endsWith(".mp3") }
-                var used = files.sumOf(AppFile::size)
+                val files = audioFiles()
+                val initialSize = files.sumOf(AppFile::size)
+                var used = initialSize
                 for (file in files.sortedBy(AppFile::modified)) {
                     if (used + audio.size <= CACHE_LIMIT) break
                     val size = file.size
                     if (file.delete()) used -= size
                 }
+                if (used != initialSize) cacheChanges.update { it + 1 }
                 if (used + audio.size <= CACHE_LIMIT) {
                     cacheFile(id, audio).write { write -> api.download(audio, write) }
+                    cacheChanges.update { it + 1 }
                 }
             }
         }
@@ -172,7 +289,7 @@ internal class AppStorage(
     private fun cacheFile(
         id: String,
         audio: TrackAudio.Remote,
-    ): AppFile = cacheDir.resolve("$id-${cacheDir.hash(audio.revision.orEmpty())}.mp3")
+    ): AppFile = audioDir.resolve("$id-${audioDir.hash(audio.revision.orEmpty())}.mp3")
 
     private fun findSavedAudio(
         id: String,
@@ -245,6 +362,8 @@ internal expect class AppFile {
     fun hash(value: String): String
 
     fun readText(): String
+
+    fun readBytes(): ByteArray
 
     suspend fun writeText(value: String)
 

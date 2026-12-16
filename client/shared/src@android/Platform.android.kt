@@ -17,6 +17,6 @@ internal actual typealias AppFile = JvmAppFile
 internal actual fun rememberAppStorage(): AppStorage {
     val context = LocalContext.current.applicationContext
     return remember(context) {
-        AppStorage(AppFile(context.noBackupFilesDir), AppFile(context.cacheDir.resolve("audio")), AndroidSessionVault)
+        AppStorage(AppFile(context.noBackupFilesDir), AppFile(context.cacheDir), AndroidSessionVault)
     }
 }

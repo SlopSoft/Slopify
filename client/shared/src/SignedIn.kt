@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -82,7 +83,10 @@ internal fun SignedIn(
         if (selectedList == null) playlists = false
     }
 
-    suspend fun albumCover(release: LibraryAlbum): ByteArray? = if (release.hasCover) api.cover(endpoint, token, release.id) else null
+    suspend fun albumCover(release: LibraryAlbum): ByteArray? {
+        if (!release.hasCover) return null
+        return storage.albumCover(endpoint, username, release.id) { api.cover(endpoint, token, release.id) }
+    }
 
     fun albumTrack(
         release: LibraryAlbum,
@@ -398,6 +402,7 @@ internal fun SignedIn(
 
                     AppTab.Settings -> {
                         Settings(
+                            storage,
                             username,
                             endpoint,
                             busy,
@@ -485,6 +490,7 @@ internal fun ScreenTitle(title: String) {
 
 @Composable
 private fun Settings(
+    storage: AppStorage,
     username: String,
     endpoint: Url,
     busy: Boolean,
@@ -513,6 +519,7 @@ private fun Settings(
             }
         }
         musicLogin()
+        CacheSettings(storage)
         Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Цвета интерфейса", style = MaterialTheme.typography.titleMedium)
@@ -521,5 +528,59 @@ private fun Settings(
         }
         Button(onClick = onLogout, enabled = !busy) { Text("Выйти") }
         error?.let { Text(it, color = colors.error) }
+    }
+}
+
+private fun cacheSizeLabel(bytes: Long): String {
+    if (bytes < 1024) return "$bytes Б"
+    if (bytes < 1024 * 1024) return "${bytes / 1024} КиБ"
+    val tenths = bytes * 10 / (1024 * 1024)
+    return "${tenths / 10},${tenths % 10} МиБ"
+}
+
+@Composable
+private fun CacheSettings(storage: AppStorage) {
+    val size by storage.cacheSize.collectAsState(initial = null)
+    val scope = rememberCoroutineScope()
+    var clearing by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Кеш", style = MaterialTheme.typography.titleMedium)
+            val usage = size
+            if (usage == null) {
+                Text("Подсчёт размера…")
+            } else {
+                Text("Занято ${cacheSizeLabel(usage.total)}")
+                Text(
+                    "Аудио — ${cacheSizeLabel(usage.audio)} · Обложки — ${cacheSizeLabel(usage.covers)}",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text("Скачанные треки останутся на устройстве.", style = MaterialTheme.typography.bodySmall)
+            TextButton(
+                enabled = !clearing && (usage?.total ?: 0L) > 0L,
+                onClick = {
+                    clearing = true
+                    failed = false
+                    scope.launch {
+                        try {
+                            storage.clearCache()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            failed = true
+                        } finally {
+                            clearing = false
+                        }
+                    }
+                },
+            ) {
+                Text(if (clearing) "Очистка…" else "Очистить кеш")
+            }
+            if (failed) Text("Не удалось полностью очистить кеш.", color = colors.error)
+        }
     }
 }

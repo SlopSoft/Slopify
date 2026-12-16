@@ -427,12 +427,7 @@ private fun PlayerToggle(
     }
 }
 
-private fun PlayerControls.message(): String? =
-    error ?: when (status) {
-        null -> "Готов к воспроизведению"
-        PlaybackStatus.Loading -> "Загрузка аудио…"
-        else -> null
-    }
+private fun PlayerControls.message(): String? = error ?: if (status == PlaybackStatus.Loading) "Загрузка аудио…" else null
 
 private fun playbackTime(milliseconds: Long): String {
     val seconds = milliseconds / 1000

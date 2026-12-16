@@ -260,10 +260,7 @@ fn search_request(
     fields: &HashMap<String, String>,
     account_id: i64,
 ) -> Result<Request<SearchRequest>, StatusCode> {
-    let query = fields.get("query").map(|query| query.trim()).unwrap_or("");
-    if !(1..=150).contains(&query.chars().count()) || query.chars().any(char::is_control) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let query = super::search_query(fields)?;
     let mut request = Request::new(SearchRequest {
         query: query.to_owned(),
         credential: None,

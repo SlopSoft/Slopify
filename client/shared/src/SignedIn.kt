@@ -261,6 +261,8 @@ internal fun SignedIn(
                     AppTab.Search -> {
                         Search(
                             state = search,
+                            searchLibrary = { api.searchLibrary(endpoint, token, it) },
+                            playSongs = { songs, index -> playSongs(songs, index) },
                             search = { api.search(endpoint, token, it) },
                             add = { api.importYouTubeTrack(endpoint, token, it).also { refresh++ } },
                             loadCover = { api.searchCover(endpoint, token, it) },
@@ -319,7 +321,7 @@ internal fun SignedIn(
                                     downloads,
                                     removal,
                                     onDownloadsChanged,
-                                    onPlay = { player.start(downloads.map { item -> item.playerTrack() }, downloads.indexOf(it)) },
+                                    onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
                                     onRemove = player::removeDownload,
                                 )
                             }
@@ -400,7 +402,7 @@ internal fun GuestDownloads(
                 downloads,
                 removal,
                 onChange,
-                onPlay = { player.start(downloads.map { item -> item.playerTrack() }, downloads.indexOf(it)) },
+                onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
                 onRemove = player::removeDownload,
             )
         }

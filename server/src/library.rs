@@ -1,11 +1,12 @@
+use std::collections::HashMap;
 use std::path::{Path as FilePath, PathBuf};
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use sqlx::{PgPool, Postgres, Transaction, types::JsonValue};
 
@@ -38,6 +39,10 @@ impl MediaRoots {
 
 pub(crate) fn routes(roots: MediaRoots) -> Router<PgPool> {
     Router::new()
+        .route(
+            "/library/search",
+            post(search).layer(DefaultBodyLimit::max(2048)),
+        )
         .route("/library/albums", get(albums))
         .route("/library/albums/{id}/tracks", get(tracks))
         .route("/library/albums/{id}/cover", get(media::cover))
@@ -97,4 +102,67 @@ async fn tracks(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(tracks)))
+}
+
+fn search_query(fields: &HashMap<String, String>) -> Result<&str, StatusCode> {
+    let query = fields.get("query").map(|query| query.trim()).unwrap_or("");
+    if !(1..=150).contains(&query.chars().count()) || query.chars().any(char::is_control) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    Ok(query)
+}
+
+async fn search(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+    Json(fields): Json<HashMap<String, String>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    authenticated_username(&pool, &headers).await?;
+    let songs = matching_songs(&pool, search_query(&fields)?)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(songs)))
+}
+
+async fn matching_songs(pool: &PgPool, query: &str) -> Result<Vec<JsonValue>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT song FROM (
+            SELECT t.id, nullif(strpos(lower(t.title), lower($1)), 0) AS hit,
+                   r.name, a.release_year, a.id AS album, t.track_number
+            FROM tracks t JOIN albums a ON a.id=t.album_id JOIN artists r ON r.id=a.artist_id
+            WHERE strpos(lower(t.title), lower($1)) > 0 OR strpos(lower(a.title), lower($1)) > 0
+               OR strpos(lower(r.name), lower($1)) > 0
+            ORDER BY hit, r.name, a.release_year, a.id, t.track_number LIMIT 100
+         ) m JOIN library_songs USING (id)
+         ORDER BY m.hit, m.name, m.release_year, m.album, m.track_number",
+    )
+    .bind(query)
+    .fetch_all(pool)
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn library_search(pool: PgPool) {
+        sqlx::raw_sql(
+            "INSERT INTO artists(name) VALUES ('Артист');
+             INSERT INTO albums(artist_id,title,release_year) VALUES (1,'Album',2025);
+             INSERT INTO tracks(album_id,title,track_number,audio_path)
+             SELECT 1,'Song '||i,i,'path'||i FROM generate_series(1,101) i;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for query in ["артист", "LBUM", "song"] {
+            assert_eq!(matching_songs(&pool, query).await.unwrap().len(), 100);
+        }
+        let songs = matching_songs(&pool, "SONG 101").await.unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0]["album"]["id"], 1);
+        assert!(matching_songs(&pool, "%").await.unwrap().is_empty());
+    }
 }

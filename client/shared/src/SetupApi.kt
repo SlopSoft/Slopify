@@ -24,6 +24,7 @@ import io.ktor.http.contentType
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -188,10 +189,15 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         playlist: Long? = null,
-    ): List<Song> =
-        libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map {
-            Song(album(it.jsonObject.getValue("album").jsonObject), libraryTrack(it.jsonObject))
-        }
+    ): List<Song> = libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map { song(it.jsonObject) }
+
+    private fun song(item: JsonObject) = Song(album(item.getValue("album").jsonObject), libraryTrack(item))
+
+    suspend fun searchLibrary(
+        endpoint: Url,
+        token: String,
+        query: String,
+    ): List<Song> = searchResults(endpoint, token, "/library/search", query).map { song(it.jsonObject) }
 
     suspend fun changePlaylist(
         endpoint: Url,
@@ -244,24 +250,32 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         query: String,
-    ): List<SearchTrack> {
+    ): List<SearchTrack> =
+        searchResults(endpoint, token, "/search", query).map {
+            val result = it.jsonObject
+            SearchTrack(
+                result.getValue("id").jsonPrimitive.content,
+                result.getValue("title").jsonPrimitive.content,
+                result.getValue("artist").jsonPrimitive.content,
+                result.getValue("source").jsonPrimitive.content,
+            )
+        }
+
+    private suspend fun searchResults(
+        endpoint: Url,
+        token: String,
+        path: String,
+        query: String,
+    ): JsonArray {
         val response =
-            client.post(apiEndpoint(endpoint, "/search")) {
+            client.post(apiEndpoint(endpoint, path)) {
                 bearerAuth(token)
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("query", query) }.toString())
             }
         return when (response.status) {
             HttpStatusCode.OK -> {
-                Json.parseToJsonElement(response.bodyAsText()).jsonArray.map {
-                    val result = it.jsonObject
-                    SearchTrack(
-                        result.getValue("id").jsonPrimitive.content,
-                        result.getValue("title").jsonPrimitive.content,
-                        result.getValue("artist").jsonPrimitive.content,
-                        result.getValue("source").jsonPrimitive.content,
-                    )
-                }
+                Json.parseToJsonElement(response.bodyAsText()).jsonArray
             }
 
             HttpStatusCode.NotFound -> {

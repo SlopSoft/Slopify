@@ -108,6 +108,48 @@
     }
   },
   "paths": {
+    "/library/search": {
+      "post": {
+        "operationId": "searchLibrary",
+        "summary": "Find up to 100 library tracks by track, album or artist name",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": { "query": { "type": "string", "minLength": 1, "maxLength": 150 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "422": { "description": "Invalid search query." },
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Song"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/library/wave": {
       "get": {
         "operationId": "wave",

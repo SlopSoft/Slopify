@@ -25,7 +25,9 @@ On Android, the client encrypts the session with an Android Keystore key and kee
 
 After signing in, open an album in **Библиотека** and select a track to play it. The mini-player stays available across tabs. Open it to see the artwork and seek. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
 
-Open the **Поиск** tab to find a track on YouTube. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. YouTube search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube)
+In **Поиск**, select **Библиотека** to find up to 100 tracks by title, album or artist. Select a result to play the matching tracks or **Альбом** to open its album. In **Скачанные**, you can search saved tracks offline.
+
+Select **YouTube** in **Поиск** to search YouTube. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. YouTube search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube)
 
 ### Invitations and offline listening
 

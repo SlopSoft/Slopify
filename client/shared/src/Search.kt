@@ -2,6 +2,7 @@ package slopsoft.slopify
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -49,6 +52,8 @@ import slopsoft.slopify.resources.ic_play
 internal class SearchState(
     val scope: CoroutineScope,
 ) {
+    var library by mutableStateOf(true)
+    var songs by mutableStateOf<List<Song>?>(null)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var adding by mutableStateOf<String?>(null)
@@ -60,6 +65,8 @@ internal class SearchState(
 @Composable
 internal fun Search(
     state: SearchState,
+    searchLibrary: suspend (String) -> List<Song>,
+    playSongs: (List<Song>, Int) -> Unit,
     search: suspend (String) -> List<SearchTrack>,
     add: suspend (String) -> LibraryAlbum,
     loadCover: suspend (String) -> ByteArray?,
@@ -92,9 +99,16 @@ internal fun Search(
         focus.clearFocus()
         state.searching = true
         state.results = null
+        state.songs = null
         state.scope.launch {
             try {
-                runRequest { state.results = search(submitted) }
+                runRequest {
+                    if (state.library) {
+                        state.songs = searchLibrary(submitted)
+                    } else {
+                        state.results = search(submitted)
+                    }
+                }
             } finally {
                 state.searching = false
             }
@@ -103,6 +117,23 @@ internal fun Search(
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenTitle("Поиск")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (library in listOf(true, false)) {
+                FilterChip(
+                    selected = state.library == library,
+                    enabled = !state.searching && state.adding == null,
+                    onClick = {
+                        if (state.library != library) {
+                            state.library = library
+                            state.error = null
+                            state.songs = null
+                            state.results = null
+                        }
+                    },
+                    label = { Text(if (library) "Библиотека" else "YouTube") },
+                )
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -111,7 +142,7 @@ internal fun Search(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = { if (it.length <= 150) state.query = it },
-                label = { Text("Поиск на YouTube") },
+                label = { Text(if (state.library) "Трек, альбом или артист" else "Поиск на YouTube") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
@@ -122,6 +153,26 @@ internal fun Search(
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.searching) {
             CircularProgressIndicator()
+        }
+        state.songs?.let { songs ->
+            if (songs.isEmpty()) Text("В библиотеке ничего не найдено.")
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
+                    ListItem(
+                        headlineContent = { Text(song.track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = {
+                            Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        },
+                        leadingContent = { Icon(painterResource(Res.drawable.ic_play), contentDescription = null) },
+                        trailingContent = { TextButton(onClick = { onOpen(song.album) }) { Text("Альбом") } },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier =
+                            Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Воспроизвести") {
+                                playSongs(songs, index)
+                            },
+                    )
+                }
+            }
         }
         state.results?.let { tracks ->
             if (tracks.isEmpty()) {

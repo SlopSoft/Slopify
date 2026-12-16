@@ -1,8 +1,11 @@
 package slopsoft.slopify
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +64,7 @@ import slopsoft.slopify.resources.ic_repeat_one
 import slopsoft.slopify.resources.ic_replay
 import slopsoft.slopify.resources.ic_shuffle
 import slopsoft.slopify.resources.ic_up
+import kotlin.math.abs
 
 @Composable
 internal fun MiniPlayer(
@@ -138,8 +144,9 @@ internal fun PlayerScreen(
     onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().background(
+        Modifier.fillMaxSize().swipeToCollapse(scroll, onCollapse).background(
             Brush.verticalGradient(
                 listOf(colors.primary.copy(alpha = 0.16f), colors.surface.copy(alpha = 0f)),
             ),
@@ -171,7 +178,6 @@ internal fun PlayerScreen(
                     minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
                 }
             val minContentHeight = maxHeight
-            val scroll = rememberScrollState()
             if (sideBySide) {
                 Row(
                     Modifier
@@ -203,6 +209,34 @@ internal fun PlayerScreen(
         }
     }
 }
+
+private fun Modifier.swipeToCollapse(
+    scroll: ScrollState,
+    onCollapse: () -> Unit,
+): Modifier =
+    pointerInput(scroll, onCollapse) {
+        val threshold = 64.dp.toPx()
+        awaitEachGesture {
+            // Decide direction before the inner vertical scroll consumes the drag.
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (scroll.canScrollBackward) return@awaitEachGesture
+            var dragging = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed) break
+                val delta = change.position - down.position
+                if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
+                    if (delta.y <= abs(delta.x)) break
+                    dragging = true
+                }
+                if (dragging) change.consume()
+                if (!change.pressed) {
+                    if (dragging && delta.y >= threshold && delta.y > abs(delta.x)) onCollapse()
+                    break
+                }
+            }
+        }
+    }
 
 @Composable
 internal fun TrackArtwork(

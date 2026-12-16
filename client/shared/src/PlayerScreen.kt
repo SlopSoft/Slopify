@@ -239,10 +239,15 @@ private fun PlayerDetails(
     var dragPosition by remember(track) { mutableStateOf<Float?>(null) }
     val position = dragPosition?.toLong() ?: progress.positionMillis.coerceIn(0L, duration)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             val linked = track.album != null || track.downloadId != null
             Text(
                 track.title,
+                textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 modifier =
@@ -255,6 +260,7 @@ private fun PlayerDetails(
             if (track.artist.isNotBlank()) {
                 Text(
                     track.artist,
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (linked) colors.primary else colors.onSurfaceVariant,
                     modifier =
@@ -264,9 +270,6 @@ private fun PlayerDetails(
                             Modifier
                         },
                 )
-            }
-            if (track.collection.isNotBlank() && track.collection != track.artist) {
-                Text(track.collection, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
         }
         Column {

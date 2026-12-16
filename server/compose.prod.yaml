@@ -32,6 +32,8 @@ services:
     read_only: true
     environment:
       SLOPIFY_YOUTUBE_PROXY: "${SLOPIFY_YOUTUBE_PROXY:-}"
+    secrets:
+      - music_keys
     extra_hosts:
       - "host.docker.internal:host-gateway"
     cap_drop: [ALL]
@@ -56,6 +58,8 @@ services:
       retries: 12
 
 secrets:
+  music_keys:
+    file: ../config/secrets-prod/music_keys.json
   postgres_password:
     environment: POSTGRES_PASSWORD
 

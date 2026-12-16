@@ -9,9 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import grpc
+from cryptography.exceptions import InvalidTag
 
 import catalog
-from login import MusicLogin
+from vault import Vault
 from worker import Downloader, messages, proxy_config, run
 
 
@@ -28,7 +29,7 @@ class ProxyTests(unittest.TestCase):
             downloader = ydl.return_value.__enter__.return_value
             response = downloader.urlopen.return_value.__enter__.return_value
             response.read.return_value = jpeg
-            self.assertEqual(Downloader(proxy).Thumbnail(request, Mock()).jpeg, jpeg)
+            self.assertEqual(Downloader(proxy, test_vault()).Thumbnail(request, Mock()).jpeg, jpeg)
         self.assertEqual(ydl.call_args.args[0]["proxy"], proxy)
         downloader.urlopen.assert_called_once_with("https://i.ytimg.com/vi/TestVideo_1/mqdefault.jpg")
 
@@ -37,7 +38,7 @@ class ProxyTests(unittest.TestCase):
             context = Mock()
             context.abort.side_effect = RuntimeError
             with self.assertRaises(RuntimeError):
-                Downloader(None).youtube(context, time.monotonic() + 5)
+                Downloader(None, test_vault()).youtube(context, time.monotonic() + 5)
             context.abort.assert_called_once_with(
                 grpc.StatusCode.FAILED_PRECONDITION, "YouTube proxy is not configured",
             )
@@ -65,7 +66,7 @@ class DownloadTests(unittest.TestCase):
         def ffmpeg(_context, _deadline, *args):
             Path(args[-1]).write_bytes(b"audio")
 
-        downloader = Downloader("unused")
+        downloader = Downloader("unused", test_vault())
         with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg) as run:
             request = messages.DownloadRequest(video_id="TestVideo_1")
             parts = list(downloader.Download(request, Mock()))
@@ -96,7 +97,7 @@ class CatalogTests(unittest.TestCase):
         self.addCleanup(client.stop)
 
     def test_search(self):
-        result = Downloader(None).SearchYandex(messages.SearchRequest(query="NIGYL"), Mock())
+        result = Downloader(None, test_vault()).SearchYandex(messages.SearchRequest(query="NIGYL"), Mock())
         self.assertEqual(result.tracks[0].id, "123")
         self.assertEqual(result.tracks[0].cover_url, "https://avatars.yandex.net/get-music-content/123/abc/600x600")
 
@@ -133,7 +134,7 @@ class CatalogTests(unittest.TestCase):
         def ffmpeg(_context, _deadline, *args):
             Path(args[-1]).write_bytes(b"audio")
 
-        downloader = Downloader("unused")
+        downloader = Downloader("unused", test_vault())
         with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg):
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
         self.assertEqual([p.WhichOneof("part") for p in parts], ["metadata", "audio"])
@@ -154,7 +155,7 @@ class CatalogTests(unittest.TestCase):
 
         context = Mock()
         context.time_remaining.return_value = None
-        downloader = Downloader("unused")
+        downloader = Downloader("unused", test_vault())
         with patch.object(downloader, "youtube", side_effect=download), patch("catalog.build_opener") as opener:
             response = opener.return_value.open.return_value.__enter__.return_value
             response.read.return_value = jpeg("640x360")
@@ -176,47 +177,87 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(embedded, image)
 
 
+def test_vault():
+    return Vault({"keys": {"1": os.urandom(32).hex()}})
+
+
+class VaultTests(unittest.TestCase):
+    def test_authentication(self):
+        vault = test_vault()
+        record = vault.seal(1, "access-secret", "refresh-secret", 123)
+        self.assertNotIn(b"secret", record.SerializeToString())
+        self.assertNotEqual(record.nonce, vault.seal(1, "access-secret", "refresh-secret", 123).nonce)
+        with self.assertRaises(InvalidTag):
+            vault.open(2, record)
+        with self.assertRaises(InvalidTag):
+            test_vault().open(1, record)
+        for field in ("nonce", "encrypted_token"):
+            altered = messages.Credential()
+            altered.CopyFrom(record)
+            data = getattr(altered, field)
+            setattr(altered, field, bytes([data[0] ^ 1]) + data[1:])
+            with self.assertRaises(InvalidTag):
+                vault.open(1, altered)
+        record.expires_at += 1
+        with self.assertRaises(InvalidTag):
+            vault.open(1, record)
+
+    def test_rotation(self):
+        keys = {"1": os.urandom(32).hex()}
+        first = Vault({"keys": keys})
+        record = first.seal(1, "secret", None, 0)
+        keys["2"] = os.urandom(32).hex()
+        rotated = Vault({"keys": keys}).renew(1, record)
+        self.assertEqual(rotated.key_version, 2)
+        self.assertNotEqual(record.nonce, rotated.nonce)
+        self.assertEqual(Vault({"keys": {"2": keys["2"]}}).open(1, rotated), ["secret", None])
+
+    @patch("vault.build_opener")
+    def test_refresh(self, opener):
+        vault = test_vault()
+        vault.oauth = {"client_id": "id", "client_secret": "app-secret"}
+        expired = vault.seal(1, "old", "refresh", 1)
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = (
+            b'{"access_token":"new","refresh_token":"next","expires_in":3600}'
+        )
+        current = vault.renew(1, expired)
+        self.assertEqual(vault.open(1, current), ["new", "next"])
+        self.assertGreater(current.expires_at, time.time())
+        self.assertEqual(vault.renew(1, current), current)
+        opener.assert_called_once()
+
+
 @patch("login.Client")
 class LoginTests(unittest.TestCase):
     def setUp(self):
-        self.login = MusicLogin()
+        self.vault = test_vault()
+        self.worker = Downloader(None, self.vault)
         clock = patch("login.monotonic", return_value=100)
         self.clock = clock.start()
         self.addCleanup(clock.stop)
 
-    def start(self, client):
-        client.return_value.request_device_code.return_value = SimpleNamespace(
-            device_code="private", user_code="ABCD1234", interval=5, expires_in=300,
-            verification_url="https://ya.ru/device",
+    def login(self, action, account=1, session="phone", credential=None):
+        request = messages.LoginRequest(
+            account_id=account, session=session, action=action, credential=credential,
         )
-        result = self.login.handle("start", "admin")
-        self.assertEqual(result.user_code, "ABCD1234")
-        self.assertNotIn(b"private", result.SerializeToString())
+        return self.worker.YandexLogin(request, Mock())
 
-    def test_confirmation(self, client):
-        self.start(client)
-        poll = client.return_value.poll_device_token
-        poll.side_effect = [None, SimpleNamespace(access_token="secret", expires_in=100)]
-        self.assertEqual(self.login.handle("poll", "admin").state, "pending")
-        poll.assert_not_called()
-        self.clock.return_value = 105
-        self.assertEqual(self.login.handle("poll", "other").state, "busy")
-        self.assertEqual(self.login.handle("poll", "admin").state, "pending")
-        self.clock.return_value = 110
-        result = self.login.handle("poll", "admin")
-        self.assertEqual(result.state, "connected")
-        self.assertNotIn(b"secret", result.SerializeToString())
-        self.assertEqual(self.login.token, "secret")
-        self.assertEqual(self.login.handle("disconnect", "admin").state, "idle")
-        self.assertIsNone(self.login.token)
+    def start(self, client, account=1):
+        client.return_value.request_device_code.return_value = SimpleNamespace(
+            device_code=f"private-{account}", user_code=f"code-{account}", interval=5,
+            expires_in=300, verification_url="https://ya.ru/device",
+        )
+        result = self.login("start", account)
+        self.assertEqual(result.user_code, f"code-{account}")
+        self.assertNotIn(b"private", result.SerializeToString())
 
     def test_cancel_and_expiry(self, client):
         self.start(client)
-        self.assertEqual(self.login.handle("cancel", "admin").state, "idle")
-        self.assertEqual(self.login.handle("poll", "admin").state, "expired")
+        self.assertEqual(self.login("cancel").state, "idle")
+        self.assertEqual(self.login("poll").state, "expired")
         self.start(client)
         self.clock.return_value = 401
-        self.assertEqual(self.login.handle("poll", "admin").state, "expired")
+        self.assertEqual(self.login("poll").state, "expired")
         client.return_value.poll_device_token.assert_not_called()
 
     def test_denied(self, client):
@@ -225,39 +266,34 @@ class LoginTests(unittest.TestCase):
         self.start(client)
         self.clock.return_value = 106
         client.return_value.poll_device_token.side_effect = DeviceAuthError("access_denied")
-        self.assertEqual(self.login.handle("poll", "admin").state, "denied")
-        self.assertIsNone(self.login.token)
+        self.assertEqual(self.login("poll").state, "denied")
 
     def test_personal_connections(self, client):
-        worker = Downloader(None)
-
-        def login(account, action, session="phone"):
-            request = messages.LoginRequest(account_id=account, session=session, action=action)
-            return worker.YandexLogin(request, Mock())
-
-        client.return_value.request_device_code.side_effect = [
-            SimpleNamespace(device_code=f"private-{i}", user_code=f"code-{i}", interval=5,
-                            expires_in=300, verification_url="https://ya.ru/device")
-            for i in [1, 2]
-        ]
         client.return_value.poll_device_token.side_effect = lambda code: SimpleNamespace(
             access_token=f"token-{code}", expires_in=100,
         )
-        self.assertEqual(login(1, "start").user_code, "code-1")
-        self.assertEqual(login(2, "start").user_code, "code-2")
-        self.assertEqual(login(1, "status", "desktop").state, "busy")
+        self.start(client, 1)
+        self.start(client, 2)
+        self.assertEqual(self.login("status", session="desktop").state, "busy")
+        self.assertEqual(self.login("poll").state, "pending")
+        client.return_value.poll_device_token.assert_not_called()
         self.clock.return_value += 6
+        records = {}
         for account in [1, 2]:
-            self.assertEqual(login(account, "poll").state, "connected")
-            self.assertEqual(login(account, "status", "desktop").state, "connected")
-        self.assertEqual(login(3, "status").state, "idle")
+            result = self.login("poll", account)
+            self.assertEqual(result.state, "connected")
+            self.assertNotIn(b"token-private", result.SerializeToString())
+            records[account] = result.credential
+        self.worker = Downloader(None, self.vault)
+        self.assertEqual(self.login("status", credential=records[2]).state, "locked")
+        self.assertEqual(self.login("status", session="desktop", credential=records[1]).state, "connected")
         with patch("catalog.search_tracks", return_value=[]), patch("catalog.Client") as search_client:
             for account, expected in [(1, "token-private-1"), (2, "token-private-2"), (3, None)]:
-                worker.SearchYandex(messages.SearchRequest(query="song", account_id=account), Mock())
+                self.worker.SearchYandex(messages.SearchRequest(
+                    query="song", account_id=account, credential=records.get(account),
+                ), Mock())
                 search_client.assert_called_with(expected)
-        self.assertEqual(login(1, "disconnect", "desktop").state, "idle")
-        self.assertIsNone(worker.music_token(1))
-        self.assertEqual(worker.music_token(2), "token-private-2")
-        self.clock.return_value += 101
-        self.assertIsNone(worker.music_token(2))
-        self.assertEqual(login(2, "status").state, "idle")
+        self.assertEqual(self.login("disconnect", credential=records[1]).state, "idle")
+        self.assertEqual(self.login("status", 2, credential=records[2]).state, "connected")
+        expired = self.vault.seal(2, "expired", None, 1)
+        self.assertEqual(self.login("status", 2, credential=expired).state, "expired")

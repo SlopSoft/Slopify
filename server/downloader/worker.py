@@ -20,6 +20,7 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 import catalog
 from login import MusicLogin
+from vault import Vault
 
 MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
@@ -122,15 +123,11 @@ def year(info):
 
 
 class Downloader(service.DownloaderServicer):
-    def __init__(self, proxy):
+    def __init__(self, proxy, vault):
+        self.vault = vault
         self.proxy = proxy
         self.logins = {}
         self.logins_lock = Lock()
-
-    def music_token(self, account_id):
-        with self.logins_lock:
-            login = self.logins.get(account_id)
-            return login.token if login else None
 
     def YandexLogin(self, request, context):
         if request.account_id <= 0 or not request.session:
@@ -138,10 +135,8 @@ class Downloader(service.DownloaderServicer):
         with self.logins_lock:
             login = self.logins.get(request.account_id)
             if login is None:
-                if request.action != "start":
-                    return messages.LoginStatus(state="expired" if request.action == "poll" else "idle")
-                login = self.logins[request.account_id] = MusicLogin()
-        return login.handle(request.action, request.session)
+                login = self.logins[request.account_id] = MusicLogin(self.vault)
+        return login.handle(request)
 
     def require_proxy(self, context):
         if self.proxy is None:
@@ -190,7 +185,7 @@ class Downloader(service.DownloaderServicer):
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
         try:
-            tracks = catalog.search_tracks(catalog.Client(self.music_token(request.account_id)), query)
+            tracks = catalog.search_tracks(catalog.Client(self.vault.access(request)), query)
             return messages.YandexResults(tracks=[
                 messages.YandexTrack(
                     id=str(track.id), title=catalog.full_title(track),
@@ -249,7 +244,7 @@ class Downloader(service.DownloaderServicer):
             )
             image = None
             try:
-                match = catalog.match_track(self.music_token(request.account_id), info)
+                match = catalog.match_track(self.vault.access(request), info)
                 if match:
                     track, album, number = match
                     metadata = messages.TrackMetadata(
@@ -290,7 +285,7 @@ if __name__ == "__main__":
     if proxy is None:
         print("YouTube search and download require a valid SLOPIFY_YOUTUBE_PROXY")
     server = grpc.server(ThreadPoolExecutor(max_workers=4), maximum_concurrent_rpcs=4)
-    service.add_DownloaderServicer_to_server(Downloader(proxy), server)
+    service.add_DownloaderServicer_to_server(Downloader(proxy, Vault.load()), server)
     server.add_insecure_port("0.0.0.0:50051")
     server.start()
     server.wait_for_termination()

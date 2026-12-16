@@ -399,7 +399,7 @@
             "content": { "application/json": { "schema": {
               "type": "object", "required": ["state", "code", "interval", "remaining"],
               "properties": {
-                "state": { "type": "string", "enum": ["idle", "pending", "connected", "busy", "expired", "denied", "unavailable"] },
+                "state": { "type": "string", "enum": ["idle", "pending", "connected", "locked", "busy", "expired", "denied", "unavailable"] },
                 "code": { "type": "string" },
                 "interval": { "type": "integer" },
                 "remaining": { "type": "integer" }

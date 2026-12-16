@@ -1,4 +1,5 @@
 MODE ?= prod
+.DEFAULT_GOAL := up
 
 ifeq ($(MODE),prod)
 COMPOSE_FILES := -f server/compose.prod.yaml
@@ -12,9 +13,16 @@ endif
 
 COMPOSE := docker compose --env-file config/postgres.env $(COMPOSE_FILES)
 
-.PHONY: up down
+.PHONY: up down token-keys rotate-token-key
 
-up:
+token-keys:
+	python3 server/token_keys.py $(MODE)
+
+rotate-token-key:
+	python3 server/token_keys.py $(MODE) --rotate
+	$(COMPOSE) up -d --no-deps --force-recreate downloader
+
+up: token-keys
 	$(COMPOSE) up $(UP_FLAGS)
 
 down:

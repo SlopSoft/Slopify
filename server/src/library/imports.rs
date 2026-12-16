@@ -32,7 +32,7 @@ use super::{
 use crate::session::authenticated_username;
 
 mod proto {
-    tonic::include_proto!("slopify.downloader.v2");
+    tonic::include_proto!("slopify.downloader.v3");
 }
 
 use proto::{
@@ -53,6 +53,7 @@ struct Imports {
     downloader: DownloaderClient<Channel>,
     root: PathBuf,
     searches: Semaphore,
+    connections: Semaphore,
     downloads: Semaphore,
     previews: Semaphore,
     thumbnails: Semaphore,
@@ -81,6 +82,7 @@ pub(crate) async fn routes(
         downloader: DownloaderClient::new(channel).max_decoding_message_size(128 * 1024),
         root,
         searches: Semaphore::new(2),
+        connections: Semaphore::new(2),
         downloads: Semaphore::new(1),
         previews: Semaphore::new(1),
         thumbnails: Semaphore::new(1),
@@ -131,10 +133,70 @@ async fn yandex_login(
     ) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
+    let status = connection(pool, imports, account_id, session, action.clone()).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(HashMap::from([
+            ("state", JsonValue::from(status.state)),
+            ("code", status.user_code.into()),
+            ("interval", status.interval.into()),
+            ("remaining", status.remaining.into()),
+        ])),
+    ))
+}
+
+// A refresh token may be single-use. Serialize changes for this account, even
+// across API instances. Finish saving the response if an HTTP client leaves.
+async fn connection(
+    pool: PgPool,
+    imports: Arc<Imports>,
+    account_id: i64,
+    session: String,
+    action: String,
+) -> Result<proto::LoginStatus, StatusCode> {
+    tokio::spawn(update_connection(
+        pool, imports, account_id, session, action,
+    ))
+    .await
+    .map_err(internal)?
+}
+
+async fn update_connection(
+    pool: PgPool,
+    imports: Arc<Imports>,
+    account_id: i64,
+    session: String,
+    action: String,
+) -> Result<proto::LoginStatus, StatusCode> {
+    let _permit = imports.connections.try_acquire().map_err(busy)?;
+    let mut tx = pool.begin().await.map_err(internal)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(-$1::bigint)")
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let credential: Option<proto::Credential> = sqlx::query_as(
+        "SELECT encrypted_token, nonce, key_version,
+                COALESCE(extract(epoch FROM expires_at)::bigint, 0) AS expires_at
+         FROM provider_tokens WHERE account_id = $1 AND provider = 'yandex_music'",
+    )
+    .bind(account_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    // A public catalog request must never retrieve another session's pending code.
+    if action == "resolve" && credential.is_none() {
+        return Ok(proto::LoginStatus::default());
+    }
     let mut request = Request::new(proto::LoginRequest {
-        action: action.clone(),
+        action: if action == "resolve" {
+            "status".into()
+        } else {
+            action.clone()
+        },
         account_id,
         session,
+        credential: credential.clone(),
     });
     request.set_timeout(SEARCH_TIMEOUT);
     let status = timeout(
@@ -145,15 +207,53 @@ async fn yandex_login(
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(upstream)?
     .into_inner();
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(HashMap::from([
-            ("state", JsonValue::from(status.state)),
-            ("code", status.user_code.into()),
-            ("interval", status.interval.into()),
-            ("remaining", status.remaining.into()),
-        ])),
-    ))
+    if (action == "disconnect" && status.state == "idle") || status.state == "expired" {
+        sqlx::query("DELETE FROM provider_tokens WHERE account_id=$1 AND provider='yandex_music'")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    } else if status.state == "connected" {
+        let saved = status.credential.as_ref().ok_or(BAD_GATEWAY)?;
+        if credential.as_ref() != Some(saved) {
+            sqlx::query(
+                "INSERT INTO provider_tokens
+                     (account_id, provider, encrypted_token, nonce, key_version, expires_at)
+                 VALUES ($1, 'yandex_music', $2, $3, $4, to_timestamp(NULLIF($5::bigint, 0)))
+                 ON CONFLICT (account_id, provider) DO UPDATE SET
+                     encrypted_token = EXCLUDED.encrypted_token, nonce = EXCLUDED.nonce,
+                     key_version = EXCLUDED.key_version, expires_at = EXCLUDED.expires_at",
+            )
+            .bind(account_id)
+            .bind(&saved.encrypted_token)
+            .bind(&saved.nonce)
+            .bind(saved.key_version)
+            .bind(saved.expires_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        }
+    } else if action == "resolve" {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    tx.commit().await.map_err(internal)?;
+    Ok(status)
+}
+
+async fn credential(
+    pool: &PgPool,
+    imports: &Arc<Imports>,
+    account_id: i64,
+) -> Result<Option<proto::Credential>, StatusCode> {
+    Ok(connection(
+        pool.clone(),
+        imports.clone(),
+        account_id,
+        "internal".into(),
+        "resolve".into(),
+    )
+    .await?
+    .credential)
 }
 
 fn search_request(
@@ -166,6 +266,7 @@ fn search_request(
     }
     let mut request = Request::new(SearchRequest {
         query: query.to_owned(),
+        credential: None,
         account_id,
     });
     request.set_timeout(SEARCH_TIMEOUT);
@@ -179,7 +280,8 @@ async fn search_yandex(
     Json(fields): Json<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
-    let request = search_request(&fields, account_id)?;
+    let mut request = search_request(&fields, account_id)?;
+    request.get_mut().credential = credential(&pool, &imports, account_id).await?;
     let _permit = imports.searches.try_acquire().map_err(busy)?;
     let tracks = timeout(
         SEARCH_TIMEOUT,
@@ -263,7 +365,7 @@ async fn preview(
             open(&roots, &single.audio_path()).await?
         }
         None => {
-            let prepared = prepare_track(&imports, &id, account_id).await?;
+            let prepared = prepare_track(&pool, &imports, &id, account_id).await?;
             let single = prepared.single.get().ok_or(INTERNAL)?;
             let file = File::open(prepared.directory.join(single.filename()))
                 .await
@@ -441,7 +543,7 @@ async fn import_track(
         return Ok((index_single(pool, &imports.root, id, &single).await?, false));
     }
 
-    let prepared = prepare_track(imports, id, account_id).await?;
+    let prepared = prepare_track(pool, imports, id, account_id).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
     let stage = imports.root.join(STAGING_DIR).join(id);
     reset_staging(&stage).await.map_err(internal)?;
@@ -496,6 +598,7 @@ async fn existing_import(
 }
 
 async fn prepare_track(
+    pool: &PgPool,
     imports: &Arc<Imports>,
     id: &str,
     account_id: i64,
@@ -533,7 +636,11 @@ async fn prepare_track(
         track.single.get_or_try_init(|| async {
             reset_staging(&track.directory).await.map_err(internal)?;
             fs::create_dir(&track.directory).await.map_err(internal)?;
-            download_to_stage(download(imports, id, account_id).await?, &track.directory).await
+            download_to_stage(
+                download(pool, imports, id, account_id).await?,
+                &track.directory,
+            )
+            .await
         }),
     )
     .await
@@ -656,12 +763,14 @@ async fn publish_track(
 }
 
 async fn download(
-    imports: &Imports,
+    pool: &PgPool,
+    imports: &Arc<Imports>,
     id: &str,
     account_id: i64,
 ) -> Result<Streaming<DownloadPart>, StatusCode> {
     let mut request = Request::new(DownloadRequest {
         video_id: id.to_owned(),
+        credential: credential(pool, imports, account_id).await?,
         account_id,
     });
     request.set_timeout(DOWNLOAD_TIMEOUT);

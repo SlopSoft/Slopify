@@ -72,7 +72,7 @@ internal fun MusicLogin(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Яндекс Музыка", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Подключение действует только для вашего аккаунта Slopify на всех ваших устройствах до перезапуска загрузчика.",
+                "Подключение сохраняется для вашего аккаунта Slopify и доступно на всех ваших устройствах.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -83,6 +83,11 @@ internal fun MusicLogin(
 
                 "connected" -> {
                     Text("Аккаунт подключён")
+                    TextButton(onClick = { action = "disconnect" }) { Text("Отключить") }
+                }
+
+                "locked" -> {
+                    Text("Сервер не смог расшифровать подключение. Обратитесь к администратору или отключите аккаунт и войдите заново.")
                     TextButton(onClick = { action = "disconnect" }) { Text("Отключить") }
                 }
 

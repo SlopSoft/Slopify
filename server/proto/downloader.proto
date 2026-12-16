@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package slopify.downloader.v2;
+package slopify.downloader.v3;
 
 service Downloader {
   rpc Search(SearchRequest) returns (SearchResponse);
@@ -13,6 +13,7 @@ service Downloader {
 message SearchRequest {
   string query = 1;
   int64 account_id = 2;
+  Credential credential = 3;
 }
 
 message SearchResponse {
@@ -29,6 +30,7 @@ message DownloadRequest {
   string video_id = 1;
   reserved 2;
   int64 account_id = 3;
+  Credential credential = 4;
 }
 
 message ThumbnailRequest {
@@ -74,6 +76,7 @@ message LoginRequest {
   string action = 1;
   string session = 2;
   int64 account_id = 3;
+  Credential credential = 4;
 }
 
 message LoginStatus {
@@ -81,4 +84,12 @@ message LoginStatus {
   string user_code = 2;
   uint32 interval = 3;
   uint32 remaining = 4;
+  Credential credential = 5;
+}
+
+message Credential {
+  bytes encrypted_token = 1;
+  bytes nonce = 2;
+  int32 key_version = 3;
+  int64 expires_at = 4;
 }

@@ -109,6 +109,7 @@ internal fun Library(
 @Composable
 internal fun AlbumScreen(
     album: LibraryAlbum,
+    onArtist: () -> Unit,
     loadTracks: suspend () -> List<LibraryTrack>,
     loadCover: suspend () -> ByteArray?,
     isSaved: (LibraryTrack) -> Boolean,
@@ -143,7 +144,14 @@ internal fun AlbumScreen(
             TrackArtwork(cover, Modifier.size(76.dp), 12)
             Column(Modifier.weight(1f)) {
                 ScreenTitle(album.title)
-                Text("${album.artist} · ${album.releaseYear}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row {
+                    Text(
+                        album.artist,
+                        modifier = Modifier.weight(1f, fill = false).clickable(onClickLabel = "Открыть артиста", onClick = onArtist),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(" · ${album.releaseYear}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             entries?.takeIf { it.isNotEmpty() }?.let { tracks ->
                 DownloadButton("альбом", tracks.all(isSaved), saving != null, saving != null && tracks.any { it.id == saving }) {

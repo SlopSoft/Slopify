@@ -359,6 +359,7 @@ internal fun SignedIn(
                             selectedAlbum != null -> {
                                 AlbumScreen(
                                     album = selectedAlbum,
+                                    onArtist = { openLibrary(selectedArtist = selectedAlbum.artist) },
                                     loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,
@@ -377,7 +378,11 @@ internal fun SignedIn(
                             else -> {
                                 Library(
                                     remember(albums, artist) {
-                                        if (artist == null) albums else albums?.filter { it.artist == artist }
+                                        if (artist == null) {
+                                            albums
+                                        } else {
+                                            albums?.filter { it.artist == artist }?.sortedByDescending { it.releaseYear }
+                                        }
                                     },
                                     artist,
                                     libraryError,

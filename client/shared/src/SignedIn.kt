@@ -56,6 +56,7 @@ internal fun SignedIn(
     val scope = rememberCoroutineScope()
     val player = remember { PlayerState() }
     val search = remember { SearchState(scope) }
+    val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
     val removal = remember { DownloadRemoval(scope, storage) }
     val screenState = rememberSaveableStateHolder()
     var tab by remember { mutableStateOf(AppTab.Library) }
@@ -385,6 +386,7 @@ internal fun SignedIn(
                                     albums,
                                     artist,
                                     libraryError,
+                                    thumbnails,
                                     loadCover = ::albumCover,
                                     onSessionExpired = onSessionExpired,
                                     onRetry = { refresh++ },

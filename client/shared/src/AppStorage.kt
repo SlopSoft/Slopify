@@ -1,6 +1,9 @@
 package slopsoft.slopify
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +48,8 @@ internal class AppStorage(
     private val mutex = Mutex()
     private val coverMutex = Mutex()
     private var coverBytes: Long? = null
-    private var coverGeneration = 0L
+    var coverGeneration by mutableLongStateOf(0L)
+        private set
     private val cacheChanges = MutableStateFlow(0L)
 
     private fun audioFiles() = audioDir.children().filter { it.name.endsWith(".mp3") && !it.name.startsWith("preview-") }

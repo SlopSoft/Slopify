@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -20,7 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +62,7 @@ internal fun Library(
     albums: List<LibraryAlbum>?,
     artist: String?,
     error: String?,
+    thumbnails: AlbumThumbnails,
     loadCover: suspend (LibraryAlbum) -> ByteArray?,
     onSessionExpired: () -> Unit,
     onRetry: () -> Unit,
@@ -112,13 +117,15 @@ internal fun Library(
             }
 
             else -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val listState = rememberLazyListState()
+                PrefetchAlbumCovers(listState, releases, thumbnails, loadCover, onSessionExpired)
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(releases, key = LibraryAlbum::id) { album ->
                         ListItem(
                             headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text("${album.artist} · ${album.releaseYear}") },
                             leadingContent = {
-                                val cover = rememberCover(album.id, { loadCover(album) }, onSessionExpired)
+                                val cover = rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails)
                                 TrackArtwork(cover, Modifier.size(48.dp), 10)
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -130,6 +137,32 @@ internal fun Library(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PrefetchAlbumCovers(
+    state: LazyListState,
+    albums: List<LibraryAlbum>,
+    thumbnails: AlbumThumbnails,
+    loadCover: suspend (LibraryAlbum) -> ByteArray?,
+    onSessionExpired: () -> Unit,
+) {
+    val nearby by remember(state) {
+        derivedStateOf {
+            val visible = state.layoutInfo.visibleItemsInfo
+            when {
+                visible.isEmpty() -> IntRange.EMPTY
+                state.lastScrolledBackward -> (visible.first().index - 4) until visible.first().index
+                else -> (visible.last().index + 1)..(visible.last().index + 4)
+            }
+        }
+    }
+    for (index in nearby) {
+        val album = albums.getOrNull(index) ?: continue
+        if (album.hasCover) {
+            key(album.id) { rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails) }
         }
     }
 }
@@ -236,12 +269,18 @@ internal fun rememberCover(
     id: Any,
     load: suspend () -> ByteArray?,
     onSessionExpired: () -> Unit,
+    thumbnails: AlbumThumbnails? = null,
 ): ImageBitmap? {
-    var cover by remember(id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(id) {
+    var cover by remember(id, thumbnails) { mutableStateOf(thumbnails?.get(id)) }
+    LaunchedEffect(id, thumbnails) {
         try {
-            val bytes = load()
-            cover = bytes?.let { withContext(Dispatchers.Default) { it.decodeToImageBitmap() } }
+            val image =
+                cover ?: run {
+                    val bytes = load() ?: return@LaunchedEffect
+                    thumbnails?.decode(bytes) ?: withContext(Dispatchers.Default) { bytes.decodeToImageBitmap() }
+                }
+            thumbnails?.retain(id, image)
+            cover = image
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SessionExpired) {

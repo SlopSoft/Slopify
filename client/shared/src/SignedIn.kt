@@ -55,6 +55,8 @@ internal fun SignedIn(
     val removal = remember { DownloadRemoval(scope, storage) }
     val screenState = rememberSaveableStateHolder()
     var tab by remember { mutableStateOf(AppTab.Library) }
+    var artist by remember { mutableStateOf<String?>(null) }
+    var downloadPage by remember { mutableStateOf<DownloadPage?>(null) }
     var album by remember { mutableStateOf<LibraryAlbum?>(null) }
     var playlists by remember { mutableStateOf(false) }
     var selectedList by remember { mutableStateOf<Long?>(null) }
@@ -88,6 +90,7 @@ internal fun SignedIn(
             title = track.title,
             artist = release.artist,
             collection = release.title,
+            album = release,
             load = {
                 val remote = api.audio(endpoint, token, track.id)
                 storage.cached(id, remote) ?: remote
@@ -130,6 +133,19 @@ internal fun SignedIn(
         playlists = false
         selectedList = null
         adding = null
+    }
+
+    fun openLibrary(
+        release: LibraryAlbum? = null,
+        selectedArtist: String? = null,
+        page: DownloadPage? = null,
+    ) {
+        closePlaylists()
+        album = release
+        artist = selectedArtist
+        downloadPage = page
+        showDownloads = page != null
+        tab = AppTab.Library
     }
 
     fun save(songs: List<Song>) {
@@ -218,12 +234,20 @@ internal fun SignedIn(
                 ::closePlaylists
             }
 
+            inLibrary && downloadPage != null -> {
+                { downloadPage = null }
+            }
+
             inLibrary && showDownloads -> {
                 { showDownloads = false }
             }
 
             inLibrary && selectedAlbum != null -> {
                 { album = null }
+            }
+
+            inLibrary && artist != null -> {
+                { artist = null }
             }
 
             else -> {
@@ -239,21 +263,28 @@ internal fun SignedIn(
         tab = tab,
         onTab = { next ->
             if (next == AppTab.Library && tab == next) {
-                album = null
-                closePlaylists()
-                showDownloads = false
+                openLibrary()
             }
             tab = next
         },
         onBack = back,
+        onOpen = { track, destination ->
+            when {
+                track.downloadId != null -> openLibrary(page = track.downloadPage(destination))
+                destination == PlayerDestination.Album -> openLibrary(release = track.album)
+                else -> openLibrary(selectedArtist = track.artist)
+            }
+        },
     ) {
         ScreenBody(desktop) {
             val screenKey =
                 when {
                     inLibrary && adding != null -> "add-to-playlist"
                     inLibrary && playlists -> "playlists-$selectedList"
+                    inLibrary && downloadPage != null -> "download-$downloadPage"
                     inLibrary && showDownloads -> "downloads"
                     inLibrary && selectedAlbum != null -> "album-${selectedAlbum.id}"
+                    inLibrary && artist != null -> "artist-$artist"
                     else -> tab.name
                 }
             screenState.SaveableStateProvider(screenKey) {
@@ -283,12 +314,7 @@ internal fun SignedIn(
                                     ),
                                 )
                             },
-                            onOpen = {
-                                closePlaylists()
-                                album = it
-                                showDownloads = false
-                                tab = AppTab.Library
-                            },
+                            onOpen = { openLibrary(release = it) },
                             onSessionExpired = onSessionExpired,
                         )
                     }
@@ -319,6 +345,7 @@ internal fun SignedIn(
                             showDownloads -> {
                                 OfflineLibrary(
                                     downloads,
+                                    downloadPage,
                                     removal,
                                     onDownloadsChanged,
                                     onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
@@ -346,7 +373,10 @@ internal fun SignedIn(
 
                             else -> {
                                 Library(
-                                    albums,
+                                    remember(albums, artist) {
+                                        if (artist == null) albums else albums?.filter { it.artist == artist }
+                                    },
+                                    artist,
                                     libraryError,
                                     loadCover = ::albumCover,
                                     onSessionExpired = onSessionExpired,
@@ -396,10 +426,19 @@ internal fun GuestDownloads(
     val scope = rememberCoroutineScope()
     val removal = remember { DownloadRemoval(scope, storage) }
     val suggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack() }
-    AppLayout(desktop, storage, player, suggestion, onBack = onBack) {
+    var page by remember { mutableStateOf<DownloadPage?>(null) }
+    AppLayout(
+        desktop,
+        storage,
+        player,
+        suggestion,
+        onBack = { if (page == null) onBack() else page = null },
+        onOpen = { track, destination -> page = track.downloadPage(destination) },
+    ) {
         ScreenBody(desktop) {
             OfflineLibrary(
                 downloads,
+                page,
                 removal,
                 onChange,
                 onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
@@ -409,7 +448,8 @@ internal fun GuestDownloads(
     }
 }
 
-private fun DownloadedTrack.playerTrack(): PlayerTrack = PlayerTrack(track.title, artist, album, load = { audio }, downloadId = id)
+private fun DownloadedTrack.playerTrack(): PlayerTrack =
+    PlayerTrack(track.title, artist, album, load = { audio }, downloadId = id, downloadedAlbumId = albumId)
 
 @Composable
 private fun ScreenBody(

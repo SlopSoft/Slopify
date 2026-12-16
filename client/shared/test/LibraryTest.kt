@@ -15,4 +15,17 @@ class LibraryTest {
         assertTrue(download.matches(""))
         assertFalse(download.matches("%"))
     }
+
+    @Test
+    fun downloadLinksScopeAlbumsToTheirArtist() {
+        val track = PlayerTrack("Лето", "Artist", "Сезоны", load = { download.audio }, downloadId = download.id, downloadedAlbumId = 1)
+        val album = track.downloadPage(PlayerDestination.Album)
+        val artist = track.downloadPage(PlayerDestination.Artist)
+        assertTrue(album.includes(download))
+        assertFalse(album.includes(download.copy(albumId = 2)))
+        assertFalse(album.includes(download.copy(artist = "Other")))
+        assertFalse(album.includes(download.copy(album = "Other")))
+        assertTrue(artist.includes(download.copy(album = "Other")))
+        assertFalse(artist.includes(download.copy(artist = "Other")))
+    }
 }

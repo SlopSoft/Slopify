@@ -71,6 +71,7 @@ internal fun AppLayout(
     tab: AppTab? = null,
     onTab: (AppTab) -> Unit = {},
     onBack: (() -> Unit)? = null,
+    onOpen: (PlayerTrack, PlayerDestination) -> Unit,
     content: @Composable () -> Unit,
 ) {
     val track = player.request?.track ?: suggestedTrack
@@ -86,7 +87,10 @@ internal fun AppLayout(
 
     Box(Modifier.fillMaxSize()) {
         if (expanded && track != null && controls != null) {
-            PlayerScreen(track, cover, controls, desktop) { expanded = false }
+            PlayerScreen(track, cover, controls, desktop, onCollapse = { expanded = false }) { destination ->
+                expanded = false
+                onOpen(track, destination)
+            }
         } else {
             Column(Modifier.fillMaxSize()) {
                 BrandBar(onBack)

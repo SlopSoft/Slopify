@@ -55,18 +55,43 @@ internal class DownloadRemoval(
     }
 }
 
+internal data class DownloadPage(
+    val artist: String,
+    val album: String?,
+    val albumId: Long?,
+) {
+    fun includes(entry: DownloadedTrack): Boolean {
+        if (entry.artist != artist) return false
+        if (album == null) return true
+        return entry.album == album && (albumId == null || entry.albumId == null || entry.albumId == albumId)
+    }
+}
+
+internal fun PlayerTrack.downloadPage(destination: PlayerDestination) =
+    when (destination) {
+        PlayerDestination.Album -> DownloadPage(artist, collection, downloadedAlbumId)
+        PlayerDestination.Artist -> DownloadPage(artist, null, null)
+    }
+
 @Composable
 internal fun OfflineLibrary(
     downloads: List<DownloadedTrack>,
+    page: DownloadPage?,
     removal: DownloadRemoval,
     onChange: (List<DownloadedTrack>) -> Unit,
     onPlay: (List<DownloadedTrack>, Int) -> Unit,
     onRemove: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenTitle("Скачанные треки")
-        var query by rememberSaveable { mutableStateOf("") }
-        val matches = remember(downloads, query) { downloads.filter { it.matches(query.trim()) } }
+        ScreenTitle(page?.album ?: page?.artist ?: "Скачанные треки")
+        if (page?.album != null) Text(page.artist)
+
+        var query by rememberSaveable(page) { mutableStateOf("") }
+        val matches =
+            remember(downloads, query, page) {
+                val term = query.trim()
+                downloads.filter { (page == null || page.includes(it)) && it.matches(term) }
+            }
         if (downloads.isNotEmpty()) {
             OutlinedTextField(
                 value = query,

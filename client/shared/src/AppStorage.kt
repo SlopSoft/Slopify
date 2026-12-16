@@ -105,6 +105,7 @@ internal class AppStorage(
                             put("track", track.title)
                             put("number", track.number)
                             put("album", album.title)
+                            put("albumId", album.id)
                             put("artist", album.artist)
                             put("size", audio.size)
                             put("revision", audio.revision)
@@ -197,6 +198,7 @@ internal class AppStorage(
                     number = values.string("number")?.toIntOrNull() ?: return null,
                 ),
             album = values.string("album") ?: return null,
+            albumId = values.string("albumId")?.toLongOrNull(),
             artist = values.string("artist") ?: return null,
             audio = TrackAudio.Local(file.absolutePath),
         )
@@ -216,6 +218,7 @@ internal data class DownloadedTrack(
     val album: String,
     val artist: String,
     val audio: TrackAudio.Local,
+    val albumId: Long? = null,
 )
 
 internal data class ThemeColors(

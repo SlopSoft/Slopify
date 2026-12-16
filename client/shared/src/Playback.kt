@@ -57,6 +57,8 @@ internal class PlayerTrack(
     val cache: suspend (TrackAudio.Remote) -> Unit = {},
     val previewId: String? = null,
     val downloadId: String? = null,
+    val album: LibraryAlbum? = null,
+    val downloadedAlbumId: Long? = null,
 )
 
 internal class PlaybackRequest(

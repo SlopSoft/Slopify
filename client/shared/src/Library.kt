@@ -45,6 +45,7 @@ import slopsoft.slopify.resources.ic_download
 @Composable
 internal fun Library(
     albums: List<LibraryAlbum>?,
+    artist: String?,
     error: String?,
     loadCover: suspend (LibraryAlbum) -> ByteArray?,
     onSessionExpired: () -> Unit,
@@ -57,13 +58,17 @@ internal fun Library(
     onDownloads: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenTitle("Библиотека")
-        Row {
-            TextButton(onClick = onWave, enabled = !waveLoading) { Text(if (waveLoading) "Запуск…" else "Волна") }
-            TextButton(onClick = onPlaylists) { Text("Плейлисты") }
-            TextButton(onClick = onDownloads) { Text("Скачанные") }
+        ScreenTitle(artist ?: "Библиотека")
+        if (artist == null) {
+            Row {
+                TextButton(onClick = onWave, enabled = !waveLoading) { Text(if (waveLoading) "Запуск…" else "Волна") }
+                TextButton(onClick = onPlaylists) { Text("Плейлисты") }
+                TextButton(onClick = onDownloads) { Text("Скачанные") }
+            }
+            waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } else {
+            Text("Альбомы", style = MaterialTheme.typography.titleMedium)
         }
-        waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)

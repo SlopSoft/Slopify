@@ -126,6 +126,8 @@ internal fun MiniPlayer(
     }
 }
 
+internal enum class PlayerDestination { Album, Artist }
+
 @Composable
 internal fun PlayerScreen(
     track: PlayerTrack,
@@ -133,6 +135,7 @@ internal fun PlayerScreen(
     controls: PlayerControls,
     desktop: Boolean,
     onCollapse: () -> Unit,
+    onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -181,7 +184,7 @@ internal fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TrackArtwork(cover, Modifier.size(artworkSize))
-                    PlayerDetails(track, controls, Modifier.widthIn(max = 420.dp).weight(1f))
+                    PlayerDetails(track, controls, onOpen, Modifier.widthIn(max = 420.dp).weight(1f))
                 }
             } else {
                 Column(
@@ -194,7 +197,7 @@ internal fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     TrackArtwork(cover, Modifier.size(artworkSize))
-                    PlayerDetails(track, controls, Modifier.fillMaxWidth())
+                    PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -232,6 +235,7 @@ internal fun TrackArtwork(
 private fun PlayerDetails(
     track: PlayerTrack,
     controls: PlayerControls,
+    onOpen: (PlayerDestination) -> Unit,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -241,12 +245,34 @@ private fun PlayerDetails(
     val position = dragPosition?.toLong() ?: progress.positionMillis.coerceIn(0L, duration)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(track.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            val linked = track.album != null || track.downloadId != null
             Text(
-                listOf(track.artist, track.collection).filter(String::isNotBlank).distinct().joinToString(" · "),
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.onSurfaceVariant,
+                track.title,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier =
+                    if (linked) {
+                        Modifier.clickable(onClickLabel = "Открыть альбом") { onOpen(PlayerDestination.Album) }
+                    } else {
+                        Modifier
+                    },
             )
+            if (track.artist.isNotBlank()) {
+                Text(
+                    track.artist,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (linked) colors.primary else colors.onSurfaceVariant,
+                    modifier =
+                        if (linked) {
+                            Modifier.clickable(onClickLabel = "Открыть артиста") { onOpen(PlayerDestination.Artist) }
+                        } else {
+                            Modifier
+                        },
+                )
+            }
+            if (track.collection.isNotBlank() && track.collection != track.artist) {
+                Text(track.collection, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
         }
         Column {
             Slider(

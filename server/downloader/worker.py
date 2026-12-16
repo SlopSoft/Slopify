@@ -17,6 +17,8 @@ import grpc
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
+import catalog
+
 MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
 MAX_COVER_BYTES = 5 * 1024 * 1024
@@ -118,7 +120,8 @@ def year(info):
 
 
 class Downloader(service.DownloaderServicer):
-    def __init__(self, proxy):
+    def __init__(self, proxy, token=None):
+        self.token = token
         self.proxy = proxy
 
     def require_proxy(self, context):
@@ -163,6 +166,23 @@ class Downloader(service.DownloaderServicer):
                 ))
         return messages.SearchResponse(results=results)
 
+    def SearchYandex(self, request, context):
+        query = request.query.strip()
+        if not 1 <= len(query) <= 150 or not query.isprintable():
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
+        try:
+            tracks = catalog.search_tracks(catalog.Client(self.token), query)
+            return messages.YandexResults(tracks=[
+                messages.YandexTrack(
+                    id=str(track.id), title=catalog.full_title(track),
+                    artist=", ".join(track.artists_name()), duration_ms=track.duration_ms,
+                    album=catalog.full_title(track.albums[0]), year=track.albums[0].year or 0,
+                    cover_url=catalog.cover_url(track.albums[0]),
+                ) for track in tracks[:15]
+            ])
+        except Exception:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Yandex Music search failed")
+
     def Thumbnail(self, request, context):
         if not VIDEO_ID.fullmatch(request.video_id):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube video ID")
@@ -191,52 +211,58 @@ class Downloader(service.DownloaderServicer):
             root = Path(directory)
             info = self.youtube(
                 context, deadline, "--no-playlist", "--no-simulate",
-                "--dump-single-json", "--write-thumbnail", "--no-progress",
+                "--dump-single-json", "--no-progress",
                 "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                 "--max-filesize", "64M",
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
                 "-o", str(root / "source.%(ext)s"),
-                "-o", f"thumbnail:{root}/source-cover.%(ext)s", "--",
+                "--",
                 f"https://www.youtube.com/watch?v={request.video_id}",
             )
             sources = list(root.glob("source.*"))
             if len(sources) != 1:
                 context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")
             audio = root / "track.mp3"
-            thumbnails = list(root.glob("source-cover.*"))
-            cover = root / "cover.jpg"
+            metadata = messages.TrackMetadata(
+                title=title(info), artist=artist(info), year=year(info),
+                album=title(info), number=1,
+            )
+            image = None
+            try:
+                match = catalog.match_track(self.token, info)
+                if match:
+                    track, album, number = match
+                    metadata = messages.TrackMetadata(
+                        title=label(catalog.full_title(track), metadata.title),
+                        artist=label(", ".join(track.artists_name()), metadata.artist),
+                        album=label(catalog.full_title(album), metadata.title),
+                        year=album.year, number=number, yandex_id=str(track.id),
+                    )
+                    image = catalog.cover_bytes(album, MAX_COVER_BYTES)
+            except Exception as error:
+                print(f"Yandex Music metadata unavailable ({type(error).__name__})")
             cover_input = ()
             cover_map = ()
-            if len(thumbnails) == 1:
-                run(
-                    context, deadline, *FFMPEG, "-protocol_whitelist", "file,pipe",
-                    "-i", str(thumbnails[0]), "-frames:v", "1",
-                    "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
-                    "-q:v", "3", str(cover),
-                )
-                if not 0 < cover.stat().st_size <= MAX_COVER_BYTES:
-                    context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Cover exceeds the size limit")
+            if image:
+                cover = root / "cover.jpg"
+                cover.write_bytes(image)
                 cover_input = ("-i", str(cover))
                 cover_map = ("-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic")
-            track_title, track_artist, release_year = title(info), artist(info), year(info)
             run(
                 context, deadline, *FFMPEG, "-protocol_whitelist", "file,pipe",
                 "-i", str(sources[0]), *cover_input, "-map", "0:a:0", *cover_map,
                 "-map_metadata", "-1", *MP3,
-                "-id3v2_version", "3", "-metadata", f"title={track_title}",
-                "-metadata", f"album={track_title}", "-metadata", f"artist={track_artist}",
-                "-metadata", f"date={release_year}", "-metadata", "track=1", str(audio),
+                "-id3v2_version", "3", "-metadata", f"title={metadata.title}",
+                "-metadata", f"album={metadata.album}", "-metadata", f"artist={metadata.artist}",
+                "-metadata", f"date={metadata.year}", "-metadata", f"track={metadata.number}", str(audio),
             )
             if not 0 < audio.stat().st_size <= MAX_AUDIO_BYTES:
                 context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Audio exceeds the size limit")
-            yield messages.DownloadPart(metadata=messages.TrackMetadata(
-                title=track_title, artist=track_artist, year=release_year,
-            ))
-            if cover_input:
-                with cover.open("rb") as file:
-                    while chunk := file.read(CHUNK_BYTES):
-                        yield messages.DownloadPart(cover=chunk)
+            yield messages.DownloadPart(metadata=metadata)
+            if image:
+                for offset in range(0, len(image), CHUNK_BYTES):
+                    yield messages.DownloadPart(cover=image[offset:offset + CHUNK_BYTES])
             yield from audio_parts(audio)
 
 
@@ -245,7 +271,7 @@ if __name__ == "__main__":
     if proxy is None:
         print("YouTube search and download require a valid SLOPIFY_YOUTUBE_PROXY")
     server = grpc.server(ThreadPoolExecutor(max_workers=4), maximum_concurrent_rpcs=4)
-    service.add_DownloaderServicer_to_server(Downloader(proxy), server)
+    service.add_DownloaderServicer_to_server(Downloader(proxy, os.environ.pop("SLOPIFY_YANDEX_MUSIC_TOKEN", "") or None), server)
     server.add_insecure_port("0.0.0.0:50051")
     server.start()
     server.wait_for_termination()

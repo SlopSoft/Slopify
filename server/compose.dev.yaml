@@ -53,6 +53,7 @@ services:
     read_only: true
     environment:
       SLOPIFY_YOUTUBE_PROXY: "${SLOPIFY_YOUTUBE_PROXY:-}"
+      SLOPIFY_YANDEX_MUSIC_TOKEN: "${SLOPIFY_YANDEX_MUSIC_TOKEN:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     cap_drop: [ALL]

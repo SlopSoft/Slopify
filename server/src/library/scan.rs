@@ -168,7 +168,10 @@ pub(crate) async fn import_at_startup(
     }
     sqlx::query(
         "INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
-         SELECT track_id, 'youtube', video_id, true, true FROM unlinked_youtube_imports
+         SELECT track_id, 'youtube', video_id, true, yandex_id IS NULL FROM unlinked_youtube_imports
+         UNION ALL
+         SELECT track_id, 'yandex_music', yandex_id, false, true FROM unlinked_youtube_imports
+         WHERE yandex_id IS NOT NULL
          ON CONFLICT DO NOTHING",
     )
     .execute(&mut *transaction)

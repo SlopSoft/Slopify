@@ -88,6 +88,7 @@ pub(crate) async fn routes(
     });
     Ok(Router::new()
         .route("/search", post(search))
+        .route("/search/yandex", post(search_yandex))
         .route(
             "/search/youtube/{id}/audio",
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -101,6 +102,58 @@ pub(crate) async fn routes(
         .layer(Extension(imports)))
 }
 
+fn search_request(fields: &HashMap<String, String>) -> Result<Request<SearchRequest>, StatusCode> {
+    let query = fields.get("query").map(|query| query.trim()).unwrap_or("");
+    if !(1..=150).contains(&query.chars().count()) || query.chars().any(char::is_control) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut request = Request::new(SearchRequest {
+        query: query.to_owned(),
+    });
+    request.set_timeout(SEARCH_TIMEOUT);
+    Ok(request)
+}
+
+async fn search_yandex(
+    State(pool): State<PgPool>,
+    Extension(imports): Extension<Arc<Imports>>,
+    headers: HeaderMap,
+    Json(fields): Json<HashMap<String, String>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    authenticated_username(&pool, &headers).await?;
+    let request = search_request(&fields)?;
+    let _permit = imports.searches.try_acquire().map_err(busy)?;
+    let tracks = timeout(
+        SEARCH_TIMEOUT,
+        imports.downloader.clone().search_yandex(request),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(upstream)?
+    .into_inner()
+    .tracks
+    .into_iter()
+    .take(15)
+    .map(|t| {
+        JsonValue::Object(
+            [
+                ("id".into(), t.id.into()),
+                ("title".into(), t.title.into()),
+                ("artist".into(), t.artist.into()),
+                ("album".into(), t.album.into()),
+                ("year".into(), t.year.into()),
+                ("duration_ms".into(), t.duration_ms.into()),
+                ("source".into(), "Яндекс Музыка".into()),
+                ("cover_url".into(), t.cover_url.into()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    })
+    .collect::<Vec<_>>();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(tracks)))
+}
+
 async fn search(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
@@ -108,15 +161,8 @@ async fn search(
     Json(fields): Json<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     authenticated_username(&pool, &headers).await?;
-    let query = fields.get("query").map(|query| query.trim()).unwrap_or("");
-    if !(1..=150).contains(&query.chars().count()) || query.chars().any(char::is_control) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let request = search_request(&fields)?;
     let _permit = imports.searches.try_acquire().map_err(busy)?;
-    let mut request = Request::new(SearchRequest {
-        query: query.to_owned(),
-    });
-    request.set_timeout(SEARCH_TIMEOUT);
     let response = timeout(SEARCH_TIMEOUT, imports.downloader.clone().search(request))
         .await
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
@@ -276,6 +322,9 @@ struct Single {
     artist: String,
     title: String,
     release_year: i16,
+    album: String,
+    track_number: i16,
+    yandex_id: Option<String>,
 }
 
 impl Single {
@@ -289,6 +338,10 @@ impl Single {
         }
         if !safe(&meta.artist)
             || !safe(&meta.title)
+            || !safe(&meta.album)
+            || !(1..=32767).contains(&meta.number)
+            || meta.yandex_id.len() > 32
+            || !meta.yandex_id.bytes().all(|c| c.is_ascii_digit())
             || meta.artist == STAGING_DIR
             || !(1..=9999).contains(&meta.year)
         {
@@ -298,15 +351,18 @@ impl Single {
             artist: meta.artist,
             title: meta.title,
             release_year: meta.year as i16,
+            album: meta.album,
+            track_number: meta.number as i16,
+            yandex_id: (!meta.yandex_id.is_empty()).then_some(meta.yandex_id),
         })
     }
 
     fn directory(&self) -> String {
-        format!("{}/[{:04}] {}", self.artist, self.release_year, self.title)
+        format!("{}/[{:04}] {}", self.artist, self.release_year, self.album)
     }
 
     fn filename(&self) -> String {
-        format!("[01] {}.mp3", self.title)
+        format!("[{:02}] {}.mp3", self.track_number, self.title)
     }
 
     fn audio_path(&self) -> String {
@@ -331,7 +387,7 @@ async fn import_track(
     let stage = imports.root.join(STAGING_DIR).join(id);
     reset_staging(&stage).await.map_err(internal)?;
     fs::create_dir(&stage).await.map_err(internal)?;
-    let result = publish_track(pool, imports, id, &stage, &prepared.directory, single).await;
+    let result = publish_track(pool, &imports.root, id, &stage, &prepared.directory, single).await;
     if let Err(error) = reset_staging(&stage).await {
         internal(error);
     }
@@ -359,7 +415,7 @@ async fn existing_import(
     id: &str,
 ) -> Result<Option<Single>, StatusCode> {
     let single = sqlx::query_as::<_, Single>(
-        "SELECT artist, title, release_year FROM youtube_imports WHERE video_id = $1",
+        "SELECT artist, title, release_year, album, track_number, yandex_id FROM youtube_imports WHERE video_id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -431,17 +487,14 @@ async fn reset_staging(path: &FilePath) -> io::Result<()> {
 
 async fn publish_track(
     pool: &PgPool,
-    imports: &Imports,
+    root: &FilePath,
     id: &str,
     stage: &FilePath,
     prepared: &FilePath,
     single: &Single,
 ) -> Result<JsonValue, StatusCode> {
-    let destination = imports.root.join(single.directory());
-    if fs::try_exists(&destination).await.map_err(internal)? {
-        return Err(StatusCode::CONFLICT);
-    }
-    let artist = imports.root.join(&single.artist);
+    let destination = root.join(single.directory());
+    let artist = root.join(&single.artist);
     match fs::symlink_metadata(&artist).await {
         Ok(metadata) if metadata.is_dir() => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -460,20 +513,42 @@ async fn publish_track(
             .await
             .map_err(internal)?;
     }
+    let existing = match fs::symlink_metadata(&destination).await {
+        Ok(meta) if meta.is_dir() => {
+            if fs::try_exists(destination.join(&filename))
+                .await
+                .map_err(internal)?
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            true
+        }
+        Ok(_) => return Err(StatusCode::CONFLICT),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(internal(e)),
+    };
     let reserved = sqlx::query(
-        "INSERT INTO youtube_imports (video_id, artist, title, release_year)
-         SELECT $1, $2, $3, $4
+        "INSERT INTO youtube_imports (video_id, artist, title, release_year, album, track_number, yandex_id)
+         SELECT $1, $2, $3, $4, $5, $6, $7
          WHERE NOT EXISTS (
              SELECT 1 FROM albums JOIN artists ON artists.id = albums.artist_id
-             WHERE artists.name = $2 AND albums.title = $3 AND albums.release_year = $4
+             JOIN tracks ON tracks.album_id = albums.id
+             WHERE artists.name = $2 AND albums.title = $5 AND albums.release_year = $4
+               AND tracks.track_number = $6
+         ) AND NOT EXISTS (
+             SELECT 1 FROM track_sources WHERE provider = 'yandex_music' AND external_id = $7
          )
          ON CONFLICT (video_id) DO UPDATE
-         SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year",
+         SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year,
+             album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id",
     )
     .bind(id)
     .bind(&single.artist)
     .bind(&single.title)
     .bind(single.release_year)
+    .bind(&single.album)
+    .bind(single.track_number)
+    .bind(&single.yandex_id)
     .execute(pool)
     .await
     .map_err(|error| match error.as_database_error() {
@@ -484,8 +559,29 @@ async fn publish_track(
         return Err(StatusCode::CONFLICT);
     }
 
-    fs::rename(stage, &destination).await.map_err(internal)?;
-    for directory in [&destination, &artist, &imports.root] {
+    if existing {
+        if fs::try_exists(stage.join("cover.jpg"))
+            .await
+            .map_err(internal)?
+        {
+            match fs::hard_link(stage.join("cover.jpg"), destination.join("cover.jpg")).await {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                result => result.map_err(internal)?,
+            }
+        }
+        fs::hard_link(stage.join(&filename), destination.join(&filename))
+            .await
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    StatusCode::CONFLICT
+                } else {
+                    internal(e)
+                }
+            })?;
+    } else {
+        fs::rename(stage, &destination).await.map_err(internal)?;
+    }
+    for directory in [destination.as_path(), artist.as_path(), root] {
         File::open(directory)
             .await
             .map_err(internal)?
@@ -493,7 +589,7 @@ async fn publish_track(
             .await
             .map_err(internal)?;
     }
-    index_single(pool, &imports.root, id, single).await
+    index_single(pool, root, id, single).await
 }
 
 async fn download(imports: &Imports, id: &str) -> Result<Streaming<DownloadPart>, StatusCode> {
@@ -587,12 +683,12 @@ async fn index_single(
     let artist = artist_id(&mut tx, &single.artist).await.map_err(internal)?;
     let album: JsonValue = sqlx::query_scalar(
         "INSERT INTO albums (artist_id, title, release_year, cover_path) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (artist_id, release_year, title) DO UPDATE SET cover_path = EXCLUDED.cover_path
+         ON CONFLICT (artist_id, release_year, title) DO UPDATE SET cover_path = COALESCE(albums.cover_path, EXCLUDED.cover_path)
          RETURNING jsonb_build_object('id', id, 'artist', $5::text, 'title', title,
              'release_year', release_year, 'has_cover', cover_path IS NOT NULL)",
     )
     .bind(artist)
-    .bind(&single.title)
+    .bind(&single.album)
     .bind(single.release_year)
     .bind(cover)
     .bind(&single.artist)
@@ -601,20 +697,32 @@ async fn index_single(
     .map_err(internal)?;
     let album_id = album["id"].as_i64().ok_or(INTERNAL)?;
     let (track_id, stored): (i64, String) = sqlx::query_as(
-        "INSERT INTO tracks (album_id, title, track_number, audio_path) VALUES ($1, $2, 1, $3)
+        "INSERT INTO tracks (album_id, title, track_number, audio_path) VALUES ($1, $2, $4, $3)
          ON CONFLICT (album_id, track_number) DO UPDATE SET track_number = EXCLUDED.track_number
          RETURNING id, audio_path",
     )
     .bind(album_id)
     .bind(&single.title)
     .bind(&audio)
+    .bind(single.track_number)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
     if stored != audio {
         return Err(StatusCode::CONFLICT);
     }
-    link_source(&mut tx, track_id, "youtube", id, true, true).await?;
+    link_source(
+        &mut tx,
+        track_id,
+        "youtube",
+        id,
+        true,
+        single.yandex_id.is_none(),
+    )
+    .await?;
+    if let Some(key) = &single.yandex_id {
+        link_source(&mut tx, track_id, "yandex_music", key, false, true).await?;
+    }
     tx.commit().await.map_err(internal)?;
     Ok(album)
 }
@@ -682,11 +790,63 @@ mod tests {
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn publish_album(pool: PgPool) {
+        let root = std::env::temp_dir().join(format!("slopify-album-{}", std::process::id()));
+        fs::create_dir(&root).await.unwrap();
+        for number in [2, 103] {
+            let single = Single {
+                artist: "Artist".into(),
+                title: format!("Track {number}"),
+                album: "Release".into(),
+                release_year: 2025,
+                track_number: number,
+                yandex_id: Some(number.to_string()),
+            };
+            let id = format!("{number:011}");
+            let stage = root.join(&id);
+            fs::create_dir(&stage).await.unwrap();
+            fs::write(root.join(single.filename()), id.as_bytes())
+                .await
+                .unwrap();
+            let album = publish_track(&pool, &root, &id, &stage, &root, &single)
+                .await
+                .unwrap();
+            assert_eq!(album["title"], "Release");
+            assert_eq!(
+                linked_album(&pool, "yandex_music", &number.to_string())
+                    .await
+                    .unwrap(),
+                Some(album)
+            );
+        }
+        let dir = root.join("Artist/[2025] Release");
+        assert_eq!(
+            fs::read(dir.join("[02] Track 2.mp3")).await.unwrap(),
+            b"00000000002"
+        );
+        assert!(dir.join("[103] Track 103.mp3").exists());
+        fs::remove_dir_all(root).await.unwrap();
+        sqlx::query("DELETE FROM track_sources")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM unlinked_youtube_imports")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(recovered, 2);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
     async fn switch_sources(pool: PgPool) {
         let single = Single {
             artist: "Artist".into(),
             title: "Single".into(),
             release_year: 2026,
+            album: "Album".into(),
+            track_number: 1,
+            yandex_id: None,
         };
         let id = "abcdefghijk";
         let album = index_single(&pool, FilePath::new(""), id, &single)
@@ -751,6 +911,7 @@ mod tests {
 
         let other = Single {
             title: "Other".into(),
+            album: "Other".into(),
             ..single
         };
         assert_eq!(

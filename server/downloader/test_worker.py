@@ -1,12 +1,16 @@
+import json
 import os
+import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import grpc
 
+import catalog
 from worker import Downloader, messages, proxy_config, run
 
 
@@ -67,34 +71,105 @@ class DownloadTests(unittest.TestCase):
 
         run.assert_called_once()
         self.assertEqual(parts, [
-            messages.DownloadPart(metadata=messages.TrackMetadata(title="Track", artist="Artist", year=2026)),
+            messages.DownloadPart(metadata=messages.TrackMetadata(title="Track", artist="Artist", year=2026, album="Track", number=1)),
             messages.DownloadPart(audio=b"audio"),
         ])
 
-    def test_download_does_not_require_private_filename_metadata(self):
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.album = SimpleNamespace(
+            id=321, title="Release", version=None, year=2025,
+            cover_uri="avatars.yandex.net/get-music-content/123/abc/%%",
+            track_position=SimpleNamespace(volume=1, index=2),
+        )
+        self.track = SimpleNamespace(
+            id="123", title="UNDERTAKER", version=None, duration_ms=180000,
+            artists_name=lambda: ["NIGYL"], artists=["NIGYL"], albums=[self.album],
+        )
+        self.info = {"artist": "NIGYL", "track": "Undertaker", "duration": 181}
+        self.client = Mock()
+        self.client.search.return_value.tracks.results = [self.track]
+        client = patch("catalog.Client", return_value=self.client)
+        client.start()
+        self.addCleanup(client.stop)
+
+    def test_search(self):
+        result = Downloader(None).SearchYandex(messages.SearchRequest(query="NIGYL"), Mock())
+        self.assertEqual(result.tracks[0].id, "123")
+        self.assertEqual(result.tracks[0].cover_url, "https://avatars.yandex.net/get-music-content/123/abc/600x600")
+
+    def test_cover_hosts(self):
+        self.album.cover_uri = "music-avatars.music.yandex.net/get-music-content/123/abc/%%"
+        self.assertEqual(catalog.cover_url(self.album), "https://music-avatars.music.yandex.net/get-music-content/123/abc/600x600")
+        self.album.cover_uri = "avatars.yandex.net.example.org/get-music-content/123/abc/%%"
+        self.assertFalse(catalog.cover_url(self.album))
+
+    def test_reject_ambiguous_or_different_recordings(self):
+        for field, value in [("artist", "Other"), ("duration", 190), ("album", "Other"), ("track", "Other")]:
+            self.assertIsNone(catalog.match_track(None, {**self.info, field: value}))
+        self.track.version = "Live"
+        self.assertIsNone(catalog.match_track(None, self.info))
+        self.track.version = None
+        self.track.albums.append(SimpleNamespace(id=789))
+        self.assertIsNone(catalog.match_track(None, self.info))
+
+    def test_continuous_numbering(self):
+        self.album.track_position.volume = 2
+        self.client.albums_with_tracks.return_value = SimpleNamespace(
+            id=321, volumes=[[SimpleNamespace(id=1)], [SimpleNamespace(id=2), self.track]],
+        )
+        self.assertEqual(catalog.match_track(None, self.info)[2], 3)
+
+    def test_no_youtube_cover_on_failure(self):
+        self.client.search.side_effect = TimeoutError
+
         def download(_context, _deadline, *args):
-            for index, arg in enumerate(args):
-                if arg == "-o":
-                    template = args[index + 1]
-                    thumbnail = template.startswith("thumbnail:")
-                    extension = "webp" if thumbnail else "m4a"
-                    path = template.removeprefix("thumbnail:").replace("%(ext)s", extension)
-                    Path(path).write_bytes(b"source")
-            return {"title": "Track", "artist": "Artist", "release_year": 2026}
+            self.assertNotIn("--write-thumbnail", args)
+            Path(args[args.index("-o") + 1].replace("%(ext)s", "m4a")).write_bytes(b"source")
+            return self.info
 
         def ffmpeg(_context, _deadline, *args):
-            path = Path(args[-1])
-            path.write_bytes(b"cover" if path.suffix == ".jpg" else b"audio")
+            Path(args[-1]).write_bytes(b"audio")
 
         downloader = Downloader("unused")
         with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg):
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
+        self.assertEqual([p.WhichOneof("part") for p in parts], ["metadata", "audio"])
+        self.assertFalse(parts[0].metadata.yandex_id)
 
-        self.assertEqual(
-            parts,
-            [
-                messages.DownloadPart(metadata=messages.TrackMetadata(title="Track", artist="Artist", year=2026)),
-                messages.DownloadPart(cover=b"cover"),
-                messages.DownloadPart(audio=b"audio"),
-            ],
-        )
+
+    def test_mp3_tags_and_cover(self):
+        def download(_context, _deadline, *args):
+            path = args[args.index("-o") + 1].replace("%(ext)s", "wav")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", path], check=True)
+            return self.info
+
+        def jpeg(size):
+            return subprocess.check_output([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=blue:s={size}",
+                "-frames:v", "1", "-f", "mjpeg", "-",
+            ])
+
+        context = Mock()
+        context.time_remaining.return_value = None
+        downloader = Downloader("unused")
+        with patch.object(downloader, "youtube", side_effect=download), patch("catalog.build_opener") as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = jpeg("640x360")
+            self.assertIsNone(catalog.cover_bytes(self.album, 100000))
+            image = response.read.return_value = jpeg("600x600")
+            parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context))
+        self.assertEqual(parts[0].metadata.yandex_id, "123")
+        self.assertEqual(b"".join(p.cover for p in parts), image)
+        audio = b"".join(p.audio for p in parts)
+        self.assertTrue(audio.startswith(b"ID3\x03"))
+        tags = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_format", "-of", "json", "-",
+        ], input=audio))["format"]["tags"]
+        self.assertEqual([tags[k] for k in ("title", "artist", "album", "date", "track")],
+                         ["UNDERTAKER", "NIGYL", "Release", "2025", "2"])
+        embedded = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", "-", "-map", "0:v", "-c", "copy", "-f", "mjpeg", "-",
+        ], input=audio)
+        self.assertEqual(embedded, image)

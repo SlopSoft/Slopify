@@ -381,6 +381,58 @@
         }
       }
     },
+    "/search/yandex": {
+      "post": {
+        "operationId": "searchYandexTracks",
+        "summary": "Search Yandex Music for track metadata",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": { "query": { "type": "string", "minLength": 1, "maxLength": 150 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Up to 15 search results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "title", "artist", "source"],
+                    "properties": {
+                      "id": { "type": "string", "pattern": "^[0-9]+$" },
+                      "title": { "type": "string" },
+                      "artist": { "type": "string" },
+                      "source": { "type": "string", "const": "Яндекс Музыка" },
+                      "album": { "type": "string" },
+                      "year": { "type": "integer", "description": "Zero if unknown." },
+                      "duration_ms": { "type": "integer" },
+                      "cover_url": { "type": "string", "description": "Empty if unavailable." }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "Search is disabled on this server." },
+          "422": { "description": "Invalid search query." },
+          "429": { "description": "Too many active searches." },
+          "502": { "description": "Yandex Music or downloader request failed." },
+          "503": { "description": "Downloader is busy." },
+          "504": { "description": "Search timed out." }
+        }
+      }
+    },
     "/search/youtube/{id}/audio": {
       "get": {
         "operationId": "playYouTubeTrack",

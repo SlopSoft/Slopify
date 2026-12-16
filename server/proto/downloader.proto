@@ -4,6 +4,7 @@ package slopify.downloader;
 
 service Downloader {
   rpc Search(SearchRequest) returns (SearchResponse);
+  rpc SearchYandex(SearchRequest) returns (YandexResults);
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailResponse);
   rpc Download(DownloadRequest) returns (stream DownloadPart);
 }
@@ -39,6 +40,9 @@ message TrackMetadata {
   string title = 1;
   string artist = 2;
   uint32 year = 3;
+  string album = 4;
+  uint32 number = 5;
+  string yandex_id = 6;
 }
 
 message DownloadPart {
@@ -47,4 +51,18 @@ message DownloadPart {
     bytes cover = 2;
     bytes audio = 3;
   }
+}
+
+message YandexResults {
+  repeated YandexTrack tracks = 1;
+}
+
+message YandexTrack {
+  string id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint32 year = 5;
+  uint32 duration_ms = 6;
+  string cover_url = 7;
 }

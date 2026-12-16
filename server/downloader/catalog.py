@@ -1,0 +1,93 @@
+import re
+import subprocess
+from urllib.request import HTTPRedirectHandler, build_opener
+
+from yandex_music import Client
+
+TIMEOUT = 4
+
+
+def normalize(value):
+    return " ".join(value.casefold().split())
+
+
+def full_title(item):
+    return f"{item.title} ({item.version})" if item.version else item.title
+
+
+def cover_url(album):
+    uri = album.cover_uri or ""
+    if re.fullmatch(r"(?:avatars|music-avatars\.music)\.yandex\.net/get-music-content/[a-zA-Z0-9._/-]+/%%", uri):
+        return "https://" + uri.replace("%%", "600x600")
+    return ""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def cover_bytes(album, limit):
+    url = cover_url(album)
+    if not url:
+        return None
+    with build_opener(NoRedirect).open(url, timeout=TIMEOUT) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit or not data.startswith(b"\xff\xd8\xff"):
+        return None
+    dimensions = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "pipe", "-f", "mjpeg",
+         "-show_entries", "stream=width,height", "-of", "csv=p=0", "pipe:0"],
+        input=data, capture_output=True, timeout=TIMEOUT,
+    )
+    if dimensions.returncode or dimensions.stdout.strip() != b"600,600":
+        return None
+    return data
+
+
+def search_tracks(client, query):
+    result = client.search(query, type_="track", nocorrect=True, timeout=TIMEOUT)
+    if not result or not result.tracks:
+        return []
+    return [t for t in result.tracks.results or [] if t.title and t.artists and t.albums
+            and t.duration_ms and str(t.id).isascii() and str(t.id).isdigit()]
+
+
+def match_track(token, info):
+    name = info.get("track") or info.get("title")
+    artist = info.get("artist")
+    if not artist and (uploader := info.get("uploader", "")) and uploader.endswith(" - Topic"):
+        artist = uploader.removesuffix(" - Topic")
+    duration = info.get("duration")
+    if not name or not artist or not duration:
+        return None
+    client = Client(token)
+    candidates = {}
+    for track in search_tracks(client, f"{artist} {name}"):
+        if (normalize(", ".join(track.artists_name())) != normalize(artist)
+                or normalize(full_title(track)) != normalize(name)
+                or abs(track.duration_ms - duration * 1000) > 2000):
+            continue
+        for album in track.albums:
+            if info.get("album") and normalize(full_title(album)) != normalize(info["album"]):
+                continue
+            candidates[track.id, album.id] = (track, album)
+    if len(candidates) != 1:
+        return None
+    track, album = next(iter(candidates.values()))
+    if not album.title or not album.year:
+        return None
+    position = album.track_position
+    if position and position.volume == 1:
+        number = position.index
+    else:
+        release = client.albums_with_tracks(album.id, timeout=TIMEOUT)
+        if not release or release.id != album.id:
+            return None
+        ids = [str(t.id) for volume in release.volumes for t in volume]
+        if ids.count(str(track.id)) != 1:
+            return None
+        number = ids.index(str(track.id)) + 1
+    if not 1 <= number <= 32767 or not 1 <= album.year <= 9999:
+        return None
+    return track, album, number

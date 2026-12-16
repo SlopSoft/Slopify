@@ -43,10 +43,16 @@ internal class SetupError(
 
 internal class SessionExpired : Exception()
 
-internal data class AccountSession(
+internal class AccountSession(
     val token: String,
     val isAdmin: Boolean,
-)
+) {
+    init {
+        if (token.length != 64 || token.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+            throw SetupError("Сервер вернул некорректный токен сессии.")
+        }
+    }
+}
 
 internal data class LibraryAlbum(
     val id: Long,
@@ -467,9 +473,6 @@ internal class SetupApi {
             HttpStatusCode.Created -> {
                 val session = Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 val token = session.getValue("token").jsonPrimitive.content
-                if (token.length != 64 || token.any { it !in '0'..'9' && it !in 'a'..'f' }) {
-                    throw SetupError("Сервер вернул некорректный токен сессии.")
-                }
                 AccountSession(token, session["is_admin"]?.jsonPrimitive?.boolean == true)
             }
 
@@ -483,6 +486,33 @@ internal class SetupApi {
 
             else -> {
                 throw SetupError("Сервер вернул HTTP ${response.status.value} при входе.")
+            }
+        }
+    }
+
+    suspend fun currentUsername(
+        endpoint: Url,
+        token: String,
+    ): String {
+        val response = client.get(apiEndpoint(endpoint, "/session")) { bearerAuth(token) }
+        return when (response.status) {
+            HttpStatusCode.OK -> {
+                val name =
+                    Json
+                        .parseToJsonElement(response.bodyAsText())
+                        .jsonObject
+                        .getValue("username")
+                        .jsonPrimitive
+                check(name.isString && name.content.isNotBlank())
+                name.content
+            }
+
+            HttpStatusCode.Unauthorized -> {
+                throw SessionExpired()
+            }
+
+            else -> {
+                throw SetupError("Не удалось проверить сессию. HTTP ${response.status.value}.")
             }
         }
     }

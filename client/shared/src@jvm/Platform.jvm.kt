@@ -18,5 +18,5 @@ internal actual fun rememberAppStorage(): AppStorage =
         val home = File(System.getProperty("user.home"))
         val data = System.getenv("XDG_DATA_HOME")?.let(::File)?.takeIf(File::isAbsolute) ?: home.resolve(".local/share")
         val cache = System.getenv("XDG_CACHE_HOME")?.let(::File)?.takeIf(File::isAbsolute) ?: home.resolve(".cache")
-        AppStorage(AppFile(data.resolve("slopify")), AppFile(cache.resolve("slopify/audio")))
+        AppStorage(AppFile(data.resolve("slopify")), AppFile(cache.resolve("slopify/audio")), DesktopSessionVault)
     }

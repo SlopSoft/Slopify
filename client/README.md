@@ -19,6 +19,10 @@ Enter the HTTPS address of your Slopify server. Local Compose uses `http://127.0
 
 On a fresh server the app asks for a username, password and one-time setup code. Retrieve the code using the command in the [server setup instructions](../server/README.md#регистрация-первого-администратора).
 
+The client remembers the server address and checks the saved session with `GET /session` on startup. If the server is temporarily unreachable, choose **Повторить** to retry or **Скачанные треки** to listen offline. Signing out or receiving HTTP 401 clears the saved session and keeps the address. Passwords and registration codes are never saved.
+
+On Android, the client encrypts the session with an Android Keystore key and keeps it outside backups. Linux requires `libsecret-1.so.0` and an unlocked Secret Service provider such as GNOME Keyring or KWallet for automatic sign-in. Slopify uses libsecret directly through JNA. If secure storage is unavailable, you can still sign in manually.
+
 After signing in, open an album in **Библиотека** and select a track to play it. The mini-player stays available across tabs. Open it to see the artwork and seek. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
 
 Open the **Поиск** tab to find a track on YouTube. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. YouTube search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube)

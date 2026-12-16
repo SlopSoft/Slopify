@@ -21,6 +21,7 @@ dependencies:
 dependencies@jvm:
   - $libs.ktor.client.java
   - $libs.gstreamer.java
+  - $libs.jna
 
 dependencies@android:
   - $libs.ktor.client.android

@@ -42,7 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
 
-private enum class SetupStep { Connect, Register, Invited, Created, Configured, SignedIn }
+private enum class SetupStep { Restore, Connect, Register, Invited, Created, Configured, SignedIn }
 
 @Composable
 @DevelopmentEntryPoint
@@ -54,7 +54,7 @@ fun App(
     val storage = rememberAppStorage()
     DisposableEffect(api) { onDispose { api.close() } }
     val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf(SetupStep.Connect) }
+    var step by remember { mutableStateOf(SetupStep.Restore) }
     var address by remember { mutableStateOf("") }
     var endpoint by remember { mutableStateOf<Url?>(null) }
     var session by remember { mutableStateOf<AccountSession?>(null) }
@@ -100,11 +100,28 @@ fun App(
         downloads = storage.downloads()
     }
 
-    fun finishSession() {
+    suspend fun rememberConnection(account: AccountSession? = null) {
+        try {
+            storage.sessions.save(address, account)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error =
+                if (account == null) {
+                    "Не удалось обновить сохранённое подключение."
+                } else {
+                    "Не удалось сохранить сессию в защищённом хранилище. При следующем запуске потребуется вход."
+                }
+        }
+    }
+
+    suspend fun finishSession(expired: Boolean = false) {
         session = null
         signedInAs = ""
         inviteCode = null
         step = SetupStep.Configured
+        if (expired) error = "Сессия истекла. Войдите снова."
+        rememberConnection()
     }
 
     fun request(action: suspend () -> Unit) {
@@ -117,8 +134,7 @@ fun App(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
-                finishSession()
-                error = "Сессия истекла. Войдите снова."
+                finishSession(expired = true)
             } catch (failure: SetupError) {
                 error = failure.message
             } catch (_: Exception) {
@@ -128,6 +144,43 @@ fun App(
             }
         }
     }
+
+    fun restore() {
+        request {
+            val connection =
+                try {
+                    storage.sessions.load()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    step = SetupStep.Connect
+                    throw SetupError("Не удалось прочитать сохранённое подключение.")
+                }
+            if (connection == null) {
+                step = SetupStep.Connect
+                return@request
+            }
+            endpoint = connection.endpoint
+            address = connection.address
+            if (connection.secret == null) {
+                step = SetupStep.Configured
+                return@request
+            }
+            val saved =
+                try {
+                    storage.sessions.unlock(connection)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    throw SetupError("Не удалось открыть сессию. Разблокируйте хранилище или войдите заново.")
+                }
+            signedInAs = api.currentUsername(connection.endpoint, saved.token)
+            session = saved
+            step = SetupStep.SignedIn
+        }
+    }
+
+    LaunchedEffect(storage) { restore() }
 
     MaterialTheme(colorScheme = colors.scheme()) {
         if (editingTheme) {
@@ -173,8 +226,9 @@ fun App(
                                     downloads = downloads,
                                     onDownloadsChanged = { downloads = it },
                                     onSessionExpired = {
-                                        finishSession()
-                                        error = "Сессия истекла. Войдите снова."
+                                        if (session === account) {
+                                            request { finishSession(expired = true) }
+                                        }
                                     },
                                     busy = busy,
                                     error = error,
@@ -182,8 +236,8 @@ fun App(
                                     onInvite = { request { inviteCode = api.invite(target, account.token) } },
                                     onLogout = {
                                         request {
-                                            api.logout(target, account.token)
                                             finishSession()
+                                            api.logout(target, account.token)
                                         }
                                     },
                                 )
@@ -206,6 +260,15 @@ fun App(
                         TextButton(enabled = !busy, onClick = { editingTheme = true }) { Text("Цвета") }
                     }
                     when (step) {
+                        SetupStep.Restore -> {
+                            if (busy || error == null) {
+                                Text("Проверка сессии…")
+                            } else {
+                                Button(onClick = ::restore) { Text("Повторить") }
+                                TextButton(onClick = { request { finishSession() } }) { Text("Войти заново") }
+                            }
+                        }
+
                         SetupStep.Connect -> {
                             val canConnect = !busy && address.isNotBlank()
 
@@ -215,6 +278,8 @@ fun App(
                                     val target = setupEndpoint(address)
                                     val required = api.registrationRequired(target)
                                     endpoint = target
+                                    address = address.trim().trimEnd('/')
+                                    if (!required) rememberConnection()
                                     registrationMessage = null
                                     step = if (required) SetupStep.Register else SetupStep.Configured
                                 }
@@ -243,6 +308,7 @@ fun App(
                                 val target = checkNotNull(endpoint)
                                 request {
                                     val created = api.register(target, username, password, code, invited)
+                                    rememberConnection()
                                     registrationMessage =
                                         if (invited) "Учётная запись создана." else "Учётная запись администратора создана."
                                     step = if (created) SetupStep.Created else SetupStep.Configured
@@ -260,7 +326,9 @@ fun App(
                             if (step == SetupStep.Created) registrationMessage?.let { Text(it) }
                             CredentialsForm(busy, step) { username, password, _ ->
                                 request {
-                                    session = api.login(checkNotNull(endpoint), username, password)
+                                    val account = api.login(checkNotNull(endpoint), username, password)
+                                    rememberConnection(account)
+                                    session = account
                                     signedInAs = username
                                     step = SetupStep.SignedIn
                                 }
@@ -277,7 +345,7 @@ fun App(
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (step != SetupStep.Connect) {
+                    if (step != SetupStep.Connect && address.isNotBlank()) {
                         Text(address, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = {
                             step = SetupStep.Connect

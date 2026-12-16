@@ -21,7 +21,9 @@ private const val CACHE_LIMIT = 256L * 1024 * 1024
 internal class AppStorage(
     private val dataDir: AppFile,
     private val cacheDir: AppFile,
+    vault: SessionVault,
 ) {
+    val sessions = SessionStore(dataDir.resolve("connection.json"), vault)
     private val downloadDir = dataDir.resolve("downloads")
     private val mutex = Mutex()
 

@@ -83,7 +83,7 @@ internal fun MiniPlayer(
             0f
         }
     Surface(
-        modifier = modifier,
+        modifier = modifier.playerSwipe(upward = true, onSwipe = onExpand),
         shape = RoundedCornerShape(16.dp),
         color = colors.surfaceContainerHigh,
     ) {
@@ -146,7 +146,7 @@ internal fun PlayerScreen(
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().swipeToCollapse(scroll, onCollapse).background(
+        Modifier.fillMaxSize().playerSwipe(upward = false, scroll = scroll, onSwipe = onCollapse).background(
             Brush.verticalGradient(
                 listOf(colors.primary.copy(alpha = 0.16f), colors.surface.copy(alpha = 0f)),
             ),
@@ -210,28 +210,33 @@ internal fun PlayerScreen(
     }
 }
 
-private fun Modifier.swipeToCollapse(
-    scroll: ScrollState,
-    onCollapse: () -> Unit,
+private fun Modifier.playerSwipe(
+    upward: Boolean,
+    scroll: ScrollState? = null,
+    onSwipe: () -> Unit,
 ): Modifier =
-    pointerInput(scroll, onCollapse) {
+    pointerInput(upward, scroll, onSwipe) {
         val threshold = 64.dp.toPx()
         awaitEachGesture {
             // Decide direction before the inner vertical scroll consumes the drag.
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (scroll.canScrollBackward) return@awaitEachGesture
+            if (scroll?.canScrollBackward == true) return@awaitEachGesture
             var dragging = false
             while (true) {
                 val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
                 if (change.id != down.id || change.isConsumed) break
                 val delta = change.position - down.position
+                val distance = if (upward) -delta.y else delta.y
                 if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
-                    if (delta.y <= abs(delta.x)) break
+                    if (distance <= abs(delta.x)) {
+                        if (upward) change.consume()
+                        break
+                    }
                     dragging = true
                 }
                 if (dragging) change.consume()
                 if (!change.pressed) {
-                    if (dragging && delta.y >= threshold && delta.y > abs(delta.x)) onCollapse()
+                    if (dragging && distance >= threshold && distance > abs(delta.x)) onSwipe()
                     break
                 }
             }

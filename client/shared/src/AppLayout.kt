@@ -1,5 +1,12 @@
 package slopsoft.slopify
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -83,11 +90,27 @@ internal fun AppLayout(
         if (expanded) expanded = false else onBack?.invoke()
     }
 
-    Box(Modifier.fillMaxSize()) {
-        if (expanded && track != null && controls != null) {
-            PlayerScreen(track, cover, controls, desktop, onCollapse = { expanded = false }) { destination ->
-                expanded = false
-                onOpen(track, destination)
+    AnimatedContent(
+        targetState = expanded && track != null,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            if (targetState) {
+                (slideInVertically(tween(320)) { it } togetherWith fadeOut(tween(320), targetAlpha = 0.65f))
+                    .apply { targetContentZIndex = 1f }
+            } else {
+                fadeIn(tween(260), initialAlpha = 0.65f) togetherWith slideOutVertically(tween(260)) { it }
+            }
+        },
+        label = "Player expansion",
+    ) { showPlayer ->
+        if (showPlayer) {
+            if (track != null && controls != null) {
+                Surface(Modifier.fillMaxSize()) {
+                    PlayerScreen(track, cover, controls, desktop, onCollapse = { expanded = false }) { destination ->
+                        expanded = false
+                        onOpen(track, destination)
+                    }
+                }
             }
         } else {
             Column(Modifier.fillMaxSize()) {

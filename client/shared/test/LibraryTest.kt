@@ -1,11 +1,24 @@
 package slopsoft.slopify
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LibraryTest {
     private val download = DownloadedTrack("id", LibraryTrack(1, "Лето", 1), "Сезоны", "Artist", TrackAudio.Local("file"))
+
+    @Test
+    fun libraryListsEachArtistOnceAndShowsTheirNewestAlbumsFirst() {
+        val oldest = LibraryAlbum(1, "A", "Artist", 1999, false)
+        val newer = LibraryAlbum(2, "B", "Artist", 2024, false)
+        val sameYear = LibraryAlbum(3, "C", "Artist", 2024, false)
+        val newest = LibraryAlbum(4, "D", "Other", 2026, false)
+        val albums = listOf(newest, oldest, newer, sameYear)
+
+        assertEquals(listOf("Artist", "Other"), albums.artistNames())
+        assertEquals(listOf(newer, sameYear, oldest), albums.albumsByArtist("Artist"))
+    }
 
     @Test
     fun searchesDownloadsByTitleAlbumAndArtist() {

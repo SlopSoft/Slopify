@@ -377,18 +377,13 @@ internal fun SignedIn(
 
                             else -> {
                                 Library(
-                                    remember(albums, artist) {
-                                        if (artist == null) {
-                                            albums
-                                        } else {
-                                            albums?.filter { it.artist == artist }?.sortedByDescending { it.releaseYear }
-                                        }
-                                    },
+                                    albums,
                                     artist,
                                     libraryError,
                                     loadCover = ::albumCover,
                                     onSessionExpired = onSessionExpired,
                                     onRetry = { refresh++ },
+                                    onArtist = { openLibrary(selectedArtist = it) },
                                     onAlbum = { album = it },
                                     onPlaylists = { playlists = true },
                                     onWave = ::wave,

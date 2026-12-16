@@ -42,6 +42,11 @@ import slopsoft.slopify.resources.ic_add
 import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
 
+internal fun List<LibraryAlbum>.artistNames(): List<String> = map { it.artist }.distinct().sortedBy { it.lowercase() }
+
+internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
+    filter { it.artist == artist }.sortedByDescending { it.releaseYear }
+
 @Composable
 internal fun Library(
     albums: List<LibraryAlbum>?,
@@ -50,6 +55,7 @@ internal fun Library(
     loadCover: suspend (LibraryAlbum) -> ByteArray?,
     onSessionExpired: () -> Unit,
     onRetry: () -> Unit,
+    onArtist: (String) -> Unit,
     onAlbum: (LibraryAlbum) -> Unit,
     onPlaylists: () -> Unit,
     onWave: () -> Unit,
@@ -66,26 +72,42 @@ internal fun Library(
                 TextButton(onClick = onDownloads) { Text("Скачанные") }
             }
             waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        } else {
-            Text("Альбомы", style = MaterialTheme.typography.titleMedium)
         }
+        Text(if (artist == null) "Артисты" else "Альбомы", style = MaterialTheme.typography.titleMedium)
+        val releases = remember(albums, artist) { if (artist == null) albums else albums?.albumsByArtist(artist) }
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = onRetry) { Text("Повторить") }
             }
 
-            albums == null -> {
+            releases == null -> {
                 CircularProgressIndicator()
             }
 
-            albums.isEmpty() -> {
+            releases.isEmpty() -> {
                 Text("В библиотеке пока нет альбомов.")
+            }
+
+            artist == null -> {
+                val artists = remember(releases) { releases.artistNames() }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(artists, key = { it }) { name ->
+                        ListItem(
+                            headlineContent = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "Открыть артиста") { onArtist(name) },
+                        )
+                    }
+                }
             }
 
             else -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(albums, key = LibraryAlbum::id) { album ->
+                    items(releases, key = LibraryAlbum::id) { album ->
                         ListItem(
                             headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text("${album.artist} · ${album.releaseYear}") },

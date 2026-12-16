@@ -23,7 +23,7 @@ The client remembers the server address and checks the saved session with `GET /
 
 On Android, the client encrypts the session with an Android Keystore key and keeps it outside backups. Linux requires `libsecret-1.so.0` and an unlocked Secret Service provider such as GNOME Keyring or KWallet for automatic sign-in. Slopify uses libsecret directly through JNA. If secure storage is unavailable, you can still sign in manually.
 
-After signing in, open an album in **Библиотека** and select a track to play it. The mini-player stays available across tabs. Open it to see the artwork and seek. Select the track title to open its album or the artist name to browse their albums. For downloaded tracks these links show saved music on the device. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
+After signing in, select an artist in **Библиотека** to see their albums, newest first. Open an album and select a track to play it. The mini-player stays available across tabs. Open it to see the artwork and seek. Select the track title to open its album or the artist name to browse their albums. For downloaded tracks these links show saved music on the device. The [server library instructions](../server/README.md#локальная-библиотека) show how to add a local test album.
 
 In **Поиск**, select **Библиотека** to find up to 100 tracks by title, album or artist. Select a result to play the matching tracks or **Альбом** to open its album. In **Скачанные**, you can search saved tracks offline.
 

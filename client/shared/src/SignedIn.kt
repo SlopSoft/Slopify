@@ -1,7 +1,6 @@
 package slopsoft.slopify
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_back
 
 @Composable
 internal fun SignedIn(
@@ -276,7 +279,7 @@ internal fun SignedIn(
             }
         },
     ) {
-        ScreenBody(desktop) {
+        ScreenBody(desktop, back) {
             val screenKey =
                 when {
                     inLibrary && adding != null -> "add-to-playlist"
@@ -427,15 +430,16 @@ internal fun GuestDownloads(
     val removal = remember { DownloadRemoval(scope, storage) }
     val suggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack() }
     var page by remember { mutableStateOf<DownloadPage?>(null) }
+    val back: () -> Unit = { if (page == null) onBack() else page = null }
     AppLayout(
         desktop,
         storage,
         player,
         suggestion,
-        onBack = { if (page == null) onBack() else page = null },
+        onBack = back,
         onOpen = { track, destination -> page = track.downloadPage(destination) },
     ) {
-        ScreenBody(desktop) {
+        ScreenBody(desktop, back) {
             OfflineLibrary(
                 downloads,
                 page,
@@ -454,14 +458,21 @@ private fun DownloadedTrack.playerTrack(): PlayerTrack =
 @Composable
 private fun ScreenBody(
     desktop: Boolean,
+    onBack: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
-    Box(
+    Column(
         Modifier
             .widthIn(max = 1000.dp)
             .fillMaxSize()
             .padding(horizontal = if (desktop) 28.dp else 16.dp, vertical = 14.dp),
     ) {
+        if (onBack != null) {
+            TextButton(onClick = onBack) {
+                Icon(painterResource(Res.drawable.ic_back), contentDescription = null)
+                Text("Назад", modifier = Modifier.padding(start = 4.dp))
+            }
+        }
         content()
     }
 }

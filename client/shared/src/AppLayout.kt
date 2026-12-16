@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -44,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
-import slopsoft.slopify.resources.ic_back
 import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_settings
@@ -93,7 +91,7 @@ internal fun AppLayout(
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                BrandBar(onBack)
+                BrandBar()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (desktop && tab != null) {
@@ -134,19 +132,9 @@ internal fun Brand(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BrandBar(onBack: (() -> Unit)?) {
+private fun BrandBar() {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(painterResource(Res.drawable.ic_back), contentDescription = "Назад")
-                }
-            }
-            Brand()
-        }
+        Brand(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
     }
 }
 

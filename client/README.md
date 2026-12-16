@@ -11,7 +11,7 @@ The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project roo
 Use the run configurations provided by the run widget in your IDE's toolbar. You can also run each module from the command line:
 
 - Android app: `./kotlin run -m androidApp`
-- Desktop app: `./kotlin run -m desktopApp`
+- Desktop app: `make` or `./kotlin run -m desktopApp --jvm-args=--enable-native-access=ALL-UNNAMED`
 
 ### Connecting to a server
 

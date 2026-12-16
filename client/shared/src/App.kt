@@ -263,9 +263,7 @@ fun App(
                             }) { Text("Регистрация по приглашению") }
                         }
 
-                        SetupStep.SignedIn -> {
-                            Unit
-                        }
+                        SetupStep.SignedIn -> {}
                     }
                     if (downloads.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }

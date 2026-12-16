@@ -27,6 +27,9 @@ dependencies@android:
   - $compose.uiTooling
 
 settings:
+  kotlin:
+    freeCompilerArgs:
+      - -Xexpect-actual-classes
   compose:
     enabled: true
     resources:

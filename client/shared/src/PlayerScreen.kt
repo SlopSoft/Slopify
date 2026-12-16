@@ -152,19 +152,8 @@ internal fun PlayerScreen(
             ),
         ),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onCollapse) {
-                Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
-            }
-            Text(
-                "Плеер",
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f).padding(end = 48.dp),
-            )
+        IconButton(onClick = onCollapse, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
         }
         BoxWithConstraints(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),

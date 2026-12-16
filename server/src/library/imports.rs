@@ -319,22 +319,11 @@ async fn import_track(
     imports: &Arc<Imports>,
     id: &str,
 ) -> Result<(JsonValue, bool), StatusCode> {
-    if let Some(single) = existing_import(pool, imports, id).await? {
-        let indexed: Option<JsonValue> = sqlx::query_scalar(
-            "SELECT jsonb_build_object('id', albums.id, 'artist', $2::text, 'title', albums.title,
-                 'release_year', albums.release_year, 'has_cover', albums.cover_path IS NOT NULL)
-             FROM tracks JOIN albums ON albums.id = tracks.album_id WHERE tracks.audio_path = $1",
-        )
-        .bind(single.audio_path())
-        .bind(&single.artist)
-        .fetch_optional(pool)
-        .await
-        .map_err(internal)?;
-        let album = match indexed {
-            Some(album) => album,
-            None => index_single(pool, imports, &single).await?,
-        };
+    if let Some(album) = linked_album(pool, "youtube", id).await.map_err(internal)? {
         return Ok((album, false));
+    }
+    if let Some(single) = existing_import(pool, imports, id).await? {
+        return Ok((index_single(pool, &imports.root, id, &single).await?, false));
     }
 
     let prepared = prepare_track(imports, id).await?;
@@ -347,6 +336,21 @@ async fn import_track(
         internal(error);
     }
     result.map(|album| (album, true))
+}
+
+async fn linked_album(
+    pool: &PgPool,
+    provider: &str,
+    external_id: &str,
+) -> Result<Option<JsonValue>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT song->'album' FROM track_sources s JOIN library_songs l ON l.id = s.track_id
+         WHERE s.provider = $1 AND s.external_id = $2",
+    )
+    .bind(provider)
+    .bind(external_id)
+    .fetch_optional(pool)
+    .await
 }
 
 async fn existing_import(
@@ -489,7 +493,7 @@ async fn publish_track(
             .await
             .map_err(internal)?;
     }
-    index_single(pool, imports, single).await
+    index_single(pool, &imports.root, id, single).await
 }
 
 async fn download(imports: &Imports, id: &str) -> Result<Streaming<DownloadPart>, StatusCode> {
@@ -569,11 +573,12 @@ async fn download_to_stage(
 
 async fn index_single(
     pool: &PgPool,
-    imports: &Imports,
+    root: &FilePath,
+    id: &str,
     single: &Single,
 ) -> Result<JsonValue, StatusCode> {
     let directory = single.directory();
-    let cover = fs::try_exists(imports.root.join(&directory).join("cover.jpg"))
+    let cover = fs::try_exists(root.join(&directory).join("cover.jpg"))
         .await
         .map_err(internal)?
         .then(|| format!("{DOWNLOAD_PREFIX}{directory}/cover.jpg"));
@@ -595,10 +600,10 @@ async fn index_single(
     .await
     .map_err(internal)?;
     let album_id = album["id"].as_i64().ok_or(INTERNAL)?;
-    let stored: String = sqlx::query_scalar(
+    let (track_id, stored): (i64, String) = sqlx::query_as(
         "INSERT INTO tracks (album_id, title, track_number, audio_path) VALUES ($1, $2, 1, $3)
          ON CONFLICT (album_id, track_number) DO UPDATE SET track_number = EXCLUDED.track_number
-         RETURNING audio_path",
+         RETURNING id, audio_path",
     )
     .bind(album_id)
     .bind(&single.title)
@@ -609,6 +614,155 @@ async fn index_single(
     if stored != audio {
         return Err(StatusCode::CONFLICT);
     }
+    link_source(&mut tx, track_id, "youtube", id, true, true).await?;
     tx.commit().await.map_err(internal)?;
     Ok(album)
+}
+
+// Select either source independently, keeping older identifiers searchable.
+// The caller updates media paths and catalog fields in the same transaction.
+async fn link_source(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    track_id: i64,
+    provider: &str,
+    external_id: &str,
+    audio: bool,
+    metadata: bool,
+) -> Result<(), StatusCode> {
+    sqlx::query("SELECT id FROM tracks WHERE id = $1 FOR UPDATE")
+        .bind(track_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(internal)?;
+    let linked = sqlx::query(
+        "INSERT INTO track_sources (track_id, provider, external_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (provider, external_id) DO UPDATE SET track_id = EXCLUDED.track_id
+         WHERE track_sources.track_id = EXCLUDED.track_id",
+    )
+    .bind(track_id)
+    .bind(provider)
+    .bind(external_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(internal)?;
+    if linked.rows_affected() == 0 {
+        return Err(StatusCode::CONFLICT);
+    }
+    if audio || metadata {
+        sqlx::query(
+            "UPDATE track_sources SET is_audio = is_audio AND NOT $2,
+                 is_metadata = is_metadata AND NOT $3
+             WHERE track_id = $1 AND ((is_audio AND $2) OR (is_metadata AND $3))",
+        )
+        .bind(track_id)
+        .bind(audio)
+        .bind(metadata)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?;
+        sqlx::query(
+            "UPDATE track_sources SET is_audio = is_audio OR $3, is_metadata = is_metadata OR $4
+             WHERE provider = $1 AND external_id = $2",
+        )
+        .bind(provider)
+        .bind(external_id)
+        .bind(audio)
+        .bind(metadata)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn switch_sources(pool: PgPool) {
+        let single = Single {
+            artist: "Artist".into(),
+            title: "Single".into(),
+            release_year: 2026,
+        };
+        let id = "abcdefghijk";
+        let album = index_single(&pool, FilePath::new(""), id, &single)
+            .await
+            .unwrap();
+        let track: i64 = sqlx::query_scalar("SELECT id FROM tracks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO accounts(username,password_hash) VALUES ('alice','x');
+             INSERT INTO playlists(owner_id,name) VALUES (1,'Mix');
+             INSERT INTO playlist_tracks(playlist_id,track_id) SELECT 1,id FROM tracks;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        link_source(&mut tx, track, "yandex_music", id, false, true)
+            .await
+            .unwrap();
+        link_source(&mut tx, track, "youtube_music", "other", true, false)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE tracks SET title = 'Updated', audio_path = 'new.mp3' WHERE id = $1")
+            .bind(track)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for (provider, key) in [
+            ("youtube", id),
+            ("yandex_music", id),
+            ("youtube_music", "other"),
+        ] {
+            assert_eq!(
+                linked_album(&pool, provider, key).await.unwrap().as_ref(),
+                Some(&album)
+            );
+        }
+        let row: (i64, String, String, String, String) = sqlx::query_as(
+            "SELECT p.track_id, t.title, t.audio_path, a.provider, m.provider
+             FROM playlist_tracks p JOIN tracks t ON t.id = p.track_id
+             JOIN track_sources a ON a.track_id = t.id AND a.is_audio
+             JOIN track_sources m ON m.track_id = t.id AND m.is_metadata",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                track,
+                "Updated".into(),
+                "new.mp3".into(),
+                "youtube_music".into(),
+                "yandex_music".into()
+            )
+        );
+
+        let other = Single {
+            title: "Other".into(),
+            ..single
+        };
+        assert_eq!(
+            index_single(&pool, FilePath::new(""), id, &other).await,
+            Err(StatusCode::CONFLICT)
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tracks")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            1
+        );
+    }
 }

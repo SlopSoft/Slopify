@@ -166,6 +166,13 @@ pub(crate) async fn import_at_startup(
         .execute(&mut *transaction)
         .await?;
     }
+    sqlx::query(
+        "INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
+         SELECT track_id, 'youtube', video_id, true, true FROM unlinked_youtube_imports
+         ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     println!("Library scan finished: {indexed} tracks indexed ({added} added, {removed} removed)");
     Ok(())

@@ -1,14 +1,26 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,11 +33,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_more
+import slopsoft.slopify.resources.ic_play
 
 internal data class Song(
     val album: LibraryAlbum,
@@ -51,7 +71,10 @@ internal fun Playlists(
     onAdded: () -> Unit,
     onPlay: (List<Song>, Int) -> Unit,
     onSave: (List<Song>) -> Unit,
-    saving: Boolean,
+    onAdd: (LibraryTrack) -> Unit,
+    loadCover: suspend (LibraryAlbum) -> ByteArray?,
+    isSaved: (LibraryTrack) -> Boolean,
+    saving: Long?,
     downloadError: String?,
     onSessionExpired: () -> Unit,
 ) {
@@ -177,15 +200,73 @@ internal fun Playlists(
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
-            ScreenTitle(current?.name ?: if (adding == null) "Плейлисты" else "Добавить в плейлист")
-            adding?.let { Text(it.title) }
-            Row {
-                if (selected == null) {
-                    TextButton(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
+            if (current == null) {
+                ScreenTitle(if (adding == null) "Плейлисты" else "Добавить в плейлист")
+                adding?.let { Text(it.title) }
+                Row {
+                    if (selected == null) {
+                        TextButton(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
+                    }
+                    TextButton(onClick = { runAction { reload() } }, enabled = !busy) { Text("Обновить") }
                 }
-                TextButton(onClick = { runAction { reload() } }, enabled = !busy) { Text("Обновить") }
-                if (busy) CircularProgressIndicator()
+            } else {
+                val album = songs.firstOrNull { it.album.hasCover }?.album
+                val cover = album?.let { rememberCover(it.id, { loadCover(it) }, onSessionExpired) }
+                val colors = MaterialTheme.colorScheme
+                val gradient = Brush.linearGradient(listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerLow))
+                Column(
+                    Modifier.fillMaxWidth().background(gradient, RoundedCornerShape(20.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        TrackArtwork(cover, Modifier.size(84.dp), 14)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ScreenTitle(current.name)
+                            Text(current.owner, style = MaterialTheme.typography.titleSmall)
+                            Text("Треков · ${songs.size}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (songs.isNotEmpty()) {
+                            Button(onClick = { onPlay(songs, 0) }) {
+                                Icon(painterResource(Res.drawable.ic_play), null)
+                                Text("Слушать")
+                            }
+                            DownloadButton(
+                                "плейлист",
+                                songs.all { isSaved(it.track) },
+                                saving != null,
+                                saving != null && songs.any { it.track.id == saving },
+                            ) {
+                                onSave(songs)
+                            }
+                        }
+                        Box(Modifier.weight(1f))
+                        ActionMenu("Действия с плейлистом", !busy) { close ->
+                            DropdownMenuItem(text = { Text("Обновить") }, onClick = {
+                                close()
+                                runAction { reload() }
+                            })
+                            if (current.owner == username) {
+                                DropdownMenuItem(text = { Text("Пригласить") }, onClick = {
+                                    close()
+                                    prompt("invite")
+                                })
+                                DropdownMenuItem(text = { Text("Переименовать") }, onClick = {
+                                    close()
+                                    prompt("rename")
+                                })
+                                DropdownMenuItem(text = { Text("Удалить плейлист", color = colors.error) }, onClick = {
+                                    close()
+                                    prompt("delete")
+                                })
+                            }
+                        }
+                    }
+                }
+                downloadError?.let { Text(it, color = colors.error) }
             }
+            if (busy) CircularProgressIndicator(Modifier.size(24.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         if (selected == null) {
@@ -200,16 +281,6 @@ internal fun Playlists(
                 )
             }
         } else if (current != null) {
-            item {
-                Text("Владелец · ${current.owner}")
-                if (current.owner == username) {
-                    Row {
-                        TextButton(onClick = { prompt("invite") }, enabled = !busy) { Text("Пригласить") }
-                        TextButton(onClick = { prompt("rename") }, enabled = !busy) { Text("Переименовать") }
-                        TextButton(onClick = { prompt("delete") }, enabled = !busy) { Text("Удалить") }
-                    }
-                }
-            }
             items(current.members) { member ->
                 ListItem(
                     headlineContent = { Text(member) },
@@ -220,33 +291,75 @@ internal fun Playlists(
                     },
                 )
             }
-            item {
-                if (songs.isEmpty() && !busy) Text("Откройте альбом и нажмите «В плейлист» у трека.")
-                if (songs.isNotEmpty()) {
-                    Row {
-                        TextButton(onClick = { onPlay(songs, 0) }) { Text("Слушать") }
-                        TextButton(onClick = { onSave(songs) }, enabled = !saving) {
-                            Text(if (saving) "Скачивается…" else "Скачать плейлист")
-                        }
-                    }
-                    downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
+            if (songs.isEmpty() && !busy && error == null) {
+                item { Text("Откройте альбом и нажмите «+» рядом с треком.") }
             }
             itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
+                val colors = MaterialTheme.colorScheme
                 val id = song.track.id.toString()
-                ListItem(
-                    headlineContent = { Text(song.track.title) },
-                    overlineContent = { Text(song.album.artist) },
-                    supportingContent = {
-                        Row {
-                            TextButton(onClick = { change("up", id) }, enabled = !busy && index > 0) { Text("Вверх") }
-                            TextButton(onClick = { change("down", id) }, enabled = !busy && index < songs.lastIndex) { Text("Вниз") }
-                            TextButton(onClick = { change("remove", id) }, enabled = !busy) { Text("Убрать") }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceContainerLow)
+                        .clickable(onClickLabel = "Воспроизвести") { onPlay(songs, index) }
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${index + 1}",
+                        Modifier.padding(end = 12.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(song.track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            song.album.artist,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    TrackActions(song, isSaved(song.track), saving, onAdd, onSave)
+                    ActionMenu("Действия с треком «${song.track.title}»", !busy) { close ->
+                        if (index > 0) {
+                            DropdownMenuItem(text = { Text("Вверх") }, onClick = {
+                                close()
+                                change("up", id)
+                            })
                         }
-                    },
-                    modifier = Modifier.clickable { onPlay(songs, index) },
-                )
+                        if (index < songs.lastIndex) {
+                            DropdownMenuItem(text = { Text("Вниз") }, onClick = {
+                                close()
+                                change("down", id)
+                            })
+                        }
+                        DropdownMenuItem(text = { Text("Убрать из плейлиста", color = colors.error) }, onClick = {
+                            close()
+                            change("remove", id)
+                        })
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ActionMenu(
+    label: String,
+    enabled: Boolean,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = enabled) {
+            Icon(painterResource(Res.drawable.ic_more), label)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            content { expanded = false }
         }
     }
 }

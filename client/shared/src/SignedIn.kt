@@ -70,6 +70,13 @@ internal fun SignedIn(
     var downloadError by remember { mutableStateOf<String?>(null) }
     val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
 
+    fun isSaved(track: LibraryTrack) = storage.trackId(endpoint, username, track.id) in savedIds
+
+    fun finishAdding() {
+        adding = null
+        if (selectedList == null) playlists = false
+    }
+
     suspend fun albumCover(release: LibraryAlbum): ByteArray? = if (release.hasCover) api.cover(endpoint, token, release.id) else null
 
     fun albumTrack(
@@ -199,6 +206,10 @@ internal fun SignedIn(
     val inLibrary = tab == AppTab.Library
     val back: (() -> Unit)? =
         when {
+            inLibrary && adding != null -> {
+                ::finishAdding
+            }
+
             inLibrary && selectedList != null -> {
                 { selectedList = null }
             }
@@ -239,6 +250,7 @@ internal fun SignedIn(
         ScreenBody(desktop) {
             val screenKey =
                 when {
+                    inLibrary && adding != null -> "add-to-playlist"
                     inLibrary && playlists -> "playlists-$selectedList"
                     inLibrary && showDownloads -> "downloads"
                     inLibrary && selectedAlbum != null -> "album-${selectedAlbum.id}"
@@ -287,13 +299,16 @@ internal fun SignedIn(
                                     endpoint,
                                     token,
                                     username,
-                                    selectedList,
+                                    selectedList.takeIf { adding == null },
                                     adding,
                                     onSelect = { selectedList = it },
-                                    onAdded = ::closePlaylists,
+                                    onAdded = ::finishAdding,
+                                    onAdd = { adding = it },
+                                    loadCover = ::albumCover,
+                                    isSaved = ::isSaved,
                                     onPlay = { songs, index -> playSongs(songs, index) },
                                     onSave = ::save,
-                                    saving = saving != null,
+                                    saving = saving,
                                     downloadError = downloadError,
                                     onSessionExpired = onSessionExpired,
                                 )
@@ -314,10 +329,7 @@ internal fun SignedIn(
                                     album = selectedAlbum,
                                     loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
-                                    isSaved = { track ->
-                                        val id = storage.trackId(endpoint, username, track.id)
-                                        id in savedIds
-                                    },
+                                    isSaved = ::isSaved,
                                     saving = saving,
                                     downloadError = downloadError,
                                     onSave = ::save,

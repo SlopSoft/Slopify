@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -26,12 +28,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import org.jetbrains.compose.resources.painterResource
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_add
+import slopsoft.slopify.resources.ic_check
+import slopsoft.slopify.resources.ic_download
 
 @Composable
 internal fun Library(
@@ -127,9 +136,14 @@ internal fun AlbumScreen(
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             TrackArtwork(cover, Modifier.size(76.dp), 12)
-            Column {
+            Column(Modifier.weight(1f)) {
                 ScreenTitle(album.title)
                 Text("${album.artist} · ${album.releaseYear}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            entries?.takeIf { it.isNotEmpty() }?.let { tracks ->
+                DownloadButton("альбом", tracks.all(isSaved), saving != null, saving != null && tracks.any { it.id == saving }) {
+                    onSave(tracks.map { Song(album, it) })
+                }
             }
         }
         downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -151,26 +165,12 @@ internal fun AlbumScreen(
 
             else -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    item {
-                        TextButton(enabled = saving == null && !tracks.all(isSaved), onClick = { onSave(tracks.map { Song(album, it) }) }) {
-                            Text(if (tracks.all(isSaved)) "Альбом скачан" else "Скачать альбом")
-                        }
-                    }
                     items(tracks, key = LibraryTrack::id) { track ->
                         ListItem(
                             headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { Text(track.number.toString()) },
-                            supportingContent = {
-                                TextButton(onClick = { onAdd(track) }) { Text("В плейлист") }
-                            },
                             trailingContent = {
-                                if (isSaved(track)) {
-                                    Text("Скачан", style = MaterialTheme.typography.bodySmall)
-                                } else {
-                                    TextButton(enabled = saving == null, onClick = { onSave(listOf(Song(album, track))) }) {
-                                        Text(if (saving == track.id) "Скачивается…" else "Скачать")
-                                    }
-                                }
+                                TrackActions(Song(album, track), isSaved(track), saving, onAdd, onSave)
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier =
@@ -205,4 +205,49 @@ internal fun rememberCover(
         }
     }
     return cover
+}
+
+@Composable
+internal fun TrackActions(
+    song: Song,
+    saved: Boolean,
+    saving: Long?,
+    onAdd: (LibraryTrack) -> Unit,
+    onSave: (List<Song>) -> Unit,
+) {
+    val track = song.track
+    Row {
+        IconButton(onClick = { onAdd(track) }) {
+            Icon(painterResource(Res.drawable.ic_add), "Добавить «${track.title}» в плейлист")
+        }
+        DownloadButton("«${track.title}»", saved, saving != null, saving == track.id) { onSave(listOf(song)) }
+    }
+}
+
+@Composable
+internal fun DownloadButton(
+    label: String,
+    saved: Boolean,
+    busy: Boolean,
+    downloading: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(enabled = !saved && !busy, onClick = onClick) {
+        when {
+            saved -> {
+                Icon(painterResource(Res.drawable.ic_check), "Скачано · $label", tint = MaterialTheme.colorScheme.primary)
+            }
+
+            downloading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp).semantics { contentDescription = "Скачивается · $label" },
+                    strokeWidth = 2.dp,
+                )
+            }
+
+            else -> {
+                Icon(painterResource(Res.drawable.ic_download), "Скачать $label")
+            }
+        }
+    }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -205,6 +207,19 @@ fun App(
                     }
                     when (step) {
                         SetupStep.Connect -> {
+                            val canConnect = !busy && address.isNotBlank()
+
+                            fun connect() {
+                                if (!canConnect) return
+                                request {
+                                    val target = setupEndpoint(address)
+                                    val required = api.registrationRequired(target)
+                                    endpoint = target
+                                    registrationMessage = null
+                                    step = if (required) SetupStep.Register else SetupStep.Configured
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = address,
                                 onValueChange = {
@@ -213,20 +228,13 @@ fun App(
                                 },
                                 label = { Text("Адрес сервера") },
                                 placeholder = { Text("https://music.example.org") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { connect() }),
                                 singleLine = true,
                                 enabled = !busy,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Button(enabled = !busy && address.isNotBlank(), onClick = {
-                                request {
-                                    val target = setupEndpoint(address)
-                                    val required = api.registrationRequired(target)
-                                    endpoint = target
-                                    registrationMessage = null
-                                    step = if (required) SetupStep.Register else SetupStep.Configured
-                                }
-                            }) { Text(if (busy) "Подключение…" else "Подключиться") }
+                            Button(enabled = canConnect, onClick = ::connect) { Text(if (busy) "Подключение…" else "Подключиться") }
                         }
 
                         SetupStep.Register, SetupStep.Invited -> {
@@ -294,6 +302,13 @@ private fun CredentialsForm(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    val canSubmit = !busy && username.isNotBlank() && password.isNotEmpty() && (!register || code.isNotBlank())
+
+    fun send() {
+        if (canSubmit) submit(username.trim(), password, code.trim())
+    }
+
+    val actions = KeyboardActions(onDone = { send() })
     val title =
         when (step) {
             SetupStep.Register -> "Первый администратор"
@@ -305,6 +320,8 @@ private fun CredentialsForm(
         value = username,
         onValueChange = { username = it },
         label = { Text("Имя пользователя") },
+        keyboardOptions = KeyboardOptions(imeAction = if (canSubmit) ImeAction.Done else ImeAction.Next),
+        keyboardActions = actions,
         singleLine = true,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
@@ -320,7 +337,12 @@ private fun CredentialsForm(
                 null
             },
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = if (register && !canSubmit) ImeAction.Next else ImeAction.Done,
+            ),
+        keyboardActions = actions,
         singleLine = true,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
@@ -331,16 +353,14 @@ private fun CredentialsForm(
             onValueChange = { code = it },
             label = { Text(if (step == SetupStep.Invited) "Код приглашения" else "Одноразовый код сервера") },
             visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = actions,
             singleLine = true,
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    Button(
-        enabled = !busy && username.isNotBlank() && password.isNotEmpty() && (!register || code.isNotBlank()),
-        onClick = { submit(username.trim(), password, code.trim()) },
-    ) {
+    Button(enabled = canSubmit, onClick = ::send) {
         Text(
             when {
                 busy -> "Подождите…"

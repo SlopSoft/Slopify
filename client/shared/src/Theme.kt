@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
 internal fun ThemeColors.scheme(): ColorScheme {
@@ -59,6 +62,12 @@ internal fun ThemeColorFields(
     val accentValue = accent.parseColor()
     val updated = if (backgroundValue != null && accentValue != null) ThemeColors(backgroundValue, accentValue) else null
 
+    val canSave = !saving && updated != null && updated != colors
+
+    fun save() {
+        if (canSave) onSave(updated)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = background,
@@ -67,6 +76,8 @@ internal fun ThemeColorFields(
             label = { Text("Цвет фона") },
             placeholder = { Text(defaults.background.hexColor()) },
             isError = backgroundValue == null,
+            keyboardOptions = KeyboardOptions(imeAction = if (canSave) ImeAction.Done else ImeAction.Next),
+            keyboardActions = KeyboardActions(onDone = { save() }),
             singleLine = true,
             enabled = !saving,
         )
@@ -77,6 +88,8 @@ internal fun ThemeColorFields(
             label = { Text("Акцентный цвет") },
             placeholder = { Text(defaults.accent.hexColor()) },
             isError = accentValue == null,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { save() }),
             singleLine = true,
             enabled = !saving,
         )
@@ -87,10 +100,7 @@ internal fun ThemeColorFields(
             Text("Не удалось сохранить цвета.", color = MaterialTheme.colorScheme.error)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { updated?.let(onSave) },
-                enabled = !saving && updated != null && updated != colors,
-            ) { Text(if (saving) "Сохранение…" else "Сохранить") }
+            Button(onClick = ::save, enabled = canSave) { Text(if (saving) "Сохранение…" else "Сохранить") }
             TextButton(enabled = !saving, onClick = {
                 background = defaults.background.hexColor()
                 accent = defaults.accent.hexColor()

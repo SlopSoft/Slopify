@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
@@ -168,6 +171,12 @@ internal fun Playlists(
                 "delete" -> "Удалить «${current?.name}»?"
                 else -> "Новый плейлист"
             }
+        val canConfirm = !busy && (action == "delete" || input.isNotBlank())
+
+        fun confirm() {
+            if (canConfirm) change(action, input.trim())
+        }
+
         AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text(title) },
@@ -179,12 +188,14 @@ internal fun Playlists(
                         value = input,
                         onValueChange = { if (it.length <= 100) input = it },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { confirm() }),
                         label = { Text(if (action == "invite") "Имя пользователя" else "Название") },
                     )
                 }
             },
             confirmButton = {
-                TextButton(enabled = action == "delete" || input.isNotBlank(), onClick = { change(action, input.trim()) }) {
+                TextButton(enabled = canConfirm, onClick = ::confirm) {
                     Text(
                         when (action) {
                             "delete" -> "Удалить"

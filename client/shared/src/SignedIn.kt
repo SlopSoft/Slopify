@@ -71,7 +71,7 @@ internal fun SignedIn(
     var libraryError by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
-    var saving by remember { mutableStateOf<Long?>(null) }
+    var saving by remember { mutableStateOf<SavingTrack?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
     val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
 
@@ -94,7 +94,7 @@ internal fun SignedIn(
             artist = release.artist,
             collection = release.title,
             album = release,
-            load = {
+            load = { _, _ ->
                 val remote = api.audio(endpoint, token, track.id)
                 storage.cached(id, remote) ?: remote
             },
@@ -153,7 +153,7 @@ internal fun SignedIn(
 
     fun save(songs: List<Song>) {
         if (saving != null) return
-        saving = songs.firstOrNull()?.track?.id ?: return
+        saving = SavingTrack(songs.firstOrNull()?.track?.id ?: return)
         downloadError = null
         scope.launch {
             try {
@@ -161,9 +161,10 @@ internal fun SignedIn(
                     for ((release, track) in songs) {
                         val id = storage.trackId(endpoint, username, track.id)
                         if (id in savedIds) continue
-                        saving = track.id
+                        val current = SavingTrack(track.id)
+                        saving = current
                         val audio = api.audio(endpoint, token, track.id)
-                        storage.save(id, release, track, audio, api)
+                        storage.save(id, release, track, audio, api, current.progress)
                     }
                 } finally {
                     onDownloadsChanged(storage.downloads())
@@ -309,9 +310,9 @@ internal fun SignedIn(
                                         collection = track.source,
                                         previewId = track.id,
                                         cover = { api.searchCover(endpoint, token, track.id) },
-                                        load = { file ->
+                                        load = { file, progress ->
                                             storage.loadPreview(checkNotNull(file)) { write ->
-                                                api.downloadYouTubeAudio(endpoint, token, track.id, write)
+                                                api.downloadYouTubeAudio(endpoint, token, track.id, progress, write)
                                             }
                                         },
                                     ),
@@ -453,7 +454,7 @@ internal fun GuestDownloads(
 }
 
 private fun DownloadedTrack.playerTrack(): PlayerTrack =
-    PlayerTrack(track.title, artist, album, load = { audio }, downloadId = id, downloadedAlbumId = albumId)
+    PlayerTrack(track.title, artist, album, load = { _, _ -> audio }, downloadId = id, downloadedAlbumId = albumId)
 
 @Composable
 private fun ScreenBody(

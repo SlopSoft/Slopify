@@ -42,6 +42,12 @@ import slopsoft.slopify.resources.ic_add
 import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
 
+internal class SavingTrack(
+    val id: Long,
+) {
+    val progress = DownloadProgress()
+}
+
 internal fun List<LibraryAlbum>.artistNames(): List<String> = map { it.artist }.distinct().sortedBy { it.lowercase() }
 
 internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
@@ -135,7 +141,7 @@ internal fun AlbumScreen(
     loadTracks: suspend () -> List<LibraryTrack>,
     loadCover: suspend () -> ByteArray?,
     isSaved: (LibraryTrack) -> Boolean,
-    saving: Long?,
+    saving: SavingTrack?,
     downloadError: String?,
     onSave: (List<Song>) -> Unit,
     onAdd: (LibraryTrack) -> Unit,
@@ -176,7 +182,12 @@ internal fun AlbumScreen(
                 }
             }
             entries?.takeIf { it.isNotEmpty() }?.let { tracks ->
-                DownloadButton("альбом", tracks.all(isSaved), saving != null, saving != null && tracks.any { it.id == saving }) {
+                DownloadButton(
+                    "альбом",
+                    tracks.all(isSaved),
+                    saving != null,
+                    saving?.takeIf { current -> tracks.any { it.id == current.id } }?.progress,
+                ) {
                     onSave(tracks.map { Song(album, it) })
                 }
             }
@@ -246,7 +257,7 @@ internal fun rememberCover(
 internal fun TrackActions(
     song: Song,
     saved: Boolean,
-    saving: Long?,
+    saving: SavingTrack?,
     onAdd: (LibraryTrack) -> Unit,
     onSave: (List<Song>) -> Unit,
 ) {
@@ -255,7 +266,7 @@ internal fun TrackActions(
         IconButton(onClick = { onAdd(track) }) {
             Icon(painterResource(Res.drawable.ic_add), "Добавить «${track.title}» в плейлист")
         }
-        DownloadButton("«${track.title}»", saved, saving != null, saving == track.id) { onSave(listOf(song)) }
+        DownloadButton("«${track.title}»", saved, saving != null, saving?.takeIf { it.id == track.id }?.progress) { onSave(listOf(song)) }
     }
 }
 
@@ -264,7 +275,7 @@ internal fun DownloadButton(
     label: String,
     saved: Boolean,
     busy: Boolean,
-    downloading: Boolean,
+    progress: DownloadProgress?,
     onClick: () -> Unit,
 ) {
     IconButton(enabled = !saved && !busy, onClick = onClick) {
@@ -273,11 +284,8 @@ internal fun DownloadButton(
                 Icon(painterResource(Res.drawable.ic_check), "Скачано · $label", tint = MaterialTheme.colorScheme.primary)
             }
 
-            downloading -> {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp).semantics { contentDescription = "Скачивается · $label" },
-                    strokeWidth = 2.dp,
-                )
+            progress != null -> {
+                DownloadIndicator(progress, Modifier.semantics { contentDescription = "Скачивается · $label" })
             }
 
             else -> {

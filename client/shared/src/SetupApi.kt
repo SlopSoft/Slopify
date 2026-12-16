@@ -312,6 +312,7 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         id: String,
+        progress: DownloadProgress,
         write: (ByteArray, Int) -> Unit,
     ) {
         client
@@ -329,14 +330,19 @@ internal class SetupApi {
                 }
                 val channel = response.bodyAsChannel()
                 val buffer = ByteArray(64 * 1024)
+                val size = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L
+                if (size > MAX_PREVIEW_BYTES) throw SetupError("Аудиофайл слишком большой.")
                 var total = 0
+                progress.update(0, size)
                 while (true) {
                     val count = channel.readAvailable(buffer, 0, buffer.size)
                     if (count < 0) break
                     total += count
                     if (total > MAX_PREVIEW_BYTES) throw SetupError("Аудиофайл слишком большой.")
                     write(buffer, count)
+                    progress.update(total.toLong(), size)
                 }
+                if (size > 0 && total.toLong() != size) throw SetupError("Загрузка аудиофайла прервалась.")
                 if (total == 0) throw SetupError("Аудиофайл недоступен.")
             }
     }
@@ -411,6 +417,7 @@ internal class SetupApi {
     suspend fun download(
         audio: TrackAudio.Remote,
         write: (ByteArray, Int) -> Unit,
+        progress: DownloadProgress? = null,
     ) {
         client
             .prepareGet(audio.url) {
@@ -430,11 +437,13 @@ internal class SetupApi {
                 val channel = response.bodyAsChannel()
                 val buffer = ByteArray(64 * 1024)
                 var remaining = audio.size
+                progress?.update(0, audio.size)
                 while (remaining > 0) {
                     val count = channel.readAvailable(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
                     if (count < 0) throw SetupError("Загрузка аудиофайла прервалась.")
                     write(buffer, count)
                     remaining -= count
+                    progress?.update(audio.size - remaining, audio.size)
                 }
             }
     }

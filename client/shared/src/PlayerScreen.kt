@@ -373,6 +373,25 @@ private fun PlaybackButtons(controls: PlayerControls) {
 }
 
 @Composable
+internal fun DownloadIndicator(
+    download: DownloadProgress?,
+    modifier: Modifier = Modifier,
+) {
+    val fraction = download?.fraction
+    if (fraction == null) {
+        CircularProgressIndicator(modifier.size(20.dp), strokeWidth = 2.dp)
+    } else {
+        CircularProgressIndicator(
+            progress = { fraction },
+            modifier = modifier.size(20.dp),
+            strokeWidth = 2.dp,
+            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+            gapSize = 0.dp,
+        )
+    }
+}
+
+@Composable
 private fun PlayerToggle(
     controls: PlayerControls,
     expanded: Boolean,
@@ -396,7 +415,7 @@ private fun PlayerToggle(
         }
     val content: @Composable () -> Unit = {
         if (loading) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            DownloadIndicator(controls.download)
         } else {
             Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(if (expanded) 32.dp else 24.dp))
         }

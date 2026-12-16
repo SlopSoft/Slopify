@@ -25,6 +25,21 @@ internal enum class PlaybackStatus {
     Expired,
 }
 
+internal class DownloadProgress {
+    var fraction by mutableStateOf<Float?>(null)
+        private set
+
+    fun update(
+        received: Long,
+        size: Long,
+    ) {
+        if (size <= 0) return
+        val value = (received.toDouble() / size).coerceIn(0.0, 1.0).toFloat()
+        val previous = fraction
+        if (previous == null || value - previous >= 0.01f || received == size) fraction = value
+    }
+}
+
 internal data class PlaybackProgress(
     val positionMillis: Long = 0,
     val durationMillis: Long = 0,
@@ -52,7 +67,7 @@ internal class PlayerTrack(
     val title: String,
     val artist: String,
     val collection: String,
-    val load: suspend (AppFile?) -> TrackAudio,
+    val load: suspend (AppFile?, DownloadProgress) -> TrackAudio,
     val cover: suspend () -> ByteArray? = { null },
     val cache: suspend (TrackAudio.Remote) -> Unit = {},
     val previewId: String? = null,
@@ -150,6 +165,7 @@ internal data class PlayerControls(
     val toggle: () -> Unit,
     val seek: (Long) -> Unit,
     val player: PlayerState? = null,
+    val download: DownloadProgress? = null,
 ) {
     val canSeek: Boolean
         get() = progress.durationMillis > 0 && (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused)
@@ -182,6 +198,7 @@ private fun activePlayerControls(
     onReplay: () -> Unit,
 ): PlayerControls {
     val playback = remember { createPlayback() }
+    val download = remember { DownloadProgress() }
     val file = remember { track.previewId?.let { storage.previewFile() } }
     val expireSession by rememberUpdatedState(onSessionExpired)
     DisposableEffect(playback) {
@@ -197,7 +214,7 @@ private fun activePlayerControls(
 
     LaunchedEffect(playback) {
         try {
-            val audio = track.load(file)
+            val audio = track.load(file, download)
             playback.play(audio)
             if (audio is TrackAudio.Remote) {
                 try {
@@ -249,6 +266,7 @@ private fun activePlayerControls(
         }
     return PlayerControls(
         status = status,
+        download = download,
         progress = progress,
         error = failure,
         toggle =

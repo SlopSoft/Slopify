@@ -87,6 +87,7 @@ internal class AppStorage(
         track: LibraryTrack,
         audio: TrackAudio.Remote,
         api: SetupApi,
+        progress: DownloadProgress,
     ) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -94,7 +95,7 @@ internal class AppStorage(
                 val target = downloadDir.resolve("$id.mp3")
                 val existing = findCache(id, audio)
                 if (existing == null) {
-                    target.write { write -> api.download(audio, write) }
+                    target.write { write -> api.download(audio, write, progress) }
                 } else {
                     target.copyFrom(existing)
                 }

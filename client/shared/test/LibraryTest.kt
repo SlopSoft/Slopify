@@ -9,6 +9,22 @@ class LibraryTest {
     private val download = DownloadedTrack("id", LibraryTrack(1, "Лето", 1), "Сезоны", "Artist", TrackAudio.Local("file"))
 
     @Test
+    fun downloadProgressUsesReceivedBytesAndResetsForEachTrack() {
+        val progress = DownloadProgress()
+        progress.update(100, 0)
+        assertEquals(null, progress.fraction)
+        progress.update(0, 1000)
+        assertEquals(0f, progress.fraction)
+        progress.update(250, 1000)
+        assertEquals(0.25f, progress.fraction)
+        progress.update(999, 1000)
+        assertEquals(0.999f, progress.fraction)
+        progress.update(1000, 1000)
+        assertEquals(1f, progress.fraction)
+        assertEquals(null, DownloadProgress().fraction)
+    }
+
+    @Test
     fun libraryListsEachArtistOnceAndShowsTheirNewestAlbumsFirst() {
         val oldest = LibraryAlbum(1, "A", "Artist", 1999, false)
         val newer = LibraryAlbum(2, "B", "Artist", 2024, false)
@@ -31,7 +47,8 @@ class LibraryTest {
 
     @Test
     fun downloadLinksScopeAlbumsToTheirArtist() {
-        val track = PlayerTrack("Лето", "Artist", "Сезоны", load = { download.audio }, downloadId = download.id, downloadedAlbumId = 1)
+        val track =
+            PlayerTrack("Лето", "Artist", "Сезоны", load = { _, _ -> download.audio }, downloadId = download.id, downloadedAlbumId = 1)
         val album = track.downloadPage(PlayerDestination.Album)
         val artist = track.downloadPage(PlayerDestination.Artist)
         assertTrue(album.includes(download))

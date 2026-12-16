@@ -9,7 +9,7 @@ class PlayerStateTest {
     private val player = PlayerState()
     private val tracks =
         listOf("a", "b", "c").map {
-            PlayerTrack(it, "Artist", "Album", load = { error("Unexpected audio request") }, downloadId = it)
+            PlayerTrack(it, "Artist", "Album", load = { _, _ -> error("Unexpected audio request") }, downloadId = it)
         }
 
     @Test

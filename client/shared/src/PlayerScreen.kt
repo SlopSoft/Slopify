@@ -23,11 +23,11 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,10 +49,15 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_collapse
+import slopsoft.slopify.resources.ic_next
 import slopsoft.slopify.resources.ic_note
 import slopsoft.slopify.resources.ic_pause
 import slopsoft.slopify.resources.ic_play
+import slopsoft.slopify.resources.ic_previous
+import slopsoft.slopify.resources.ic_repeat
+import slopsoft.slopify.resources.ic_repeat_one
 import slopsoft.slopify.resources.ic_replay
+import slopsoft.slopify.resources.ic_shuffle
 import slopsoft.slopify.resources.ic_up
 
 @Composable
@@ -264,34 +269,7 @@ private fun PlayerDetails(
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = { controls.seek(position - 10_000) },
-                enabled = controls.canSeek,
-                modifier = Modifier.semantics { contentDescription = "Назад на 10 секунд" },
-            ) { Text("−10 с") }
-            PlayerToggle(controls, expanded = true)
-            TextButton(
-                onClick = { controls.seek(position + 10_000) },
-                enabled = controls.canSeek,
-                modifier = Modifier.semantics { contentDescription = "Вперёд на 10 секунд" },
-            ) { Text("+10 с") }
-        }
-        controls.player?.let { player ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { player.move(-1) }, enabled = player.canPrevious) { Text("Назад") }
-                Text(player.position, style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = { player.move(1) }, enabled = player.canNext) { Text("Далее") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = player::shuffle) { Text(if (player.shuffled) "По порядку" else "Перемешать") }
-                TextButton(onClick = player::cycleRepeat) { Text("Повтор · ${player.repeatMode.label}") }
-            }
-        }
+        PlaybackButtons(controls)
         controls.message()?.let {
             Text(
                 it,
@@ -301,6 +279,43 @@ private fun PlayerDetails(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+@Composable
+private fun PlaybackButtons(controls: PlayerControls) {
+    val player = controls.player
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { player?.shuffle() }, enabled = player != null) {
+                Icon(
+                    painterResource(Res.drawable.ic_shuffle),
+                    contentDescription = if (player?.shuffled == true) "Воспроизводить по порядку" else "Перемешать",
+                    tint = if (player?.shuffled == true) colors.primary else LocalContentColor.current,
+                )
+            }
+            IconButton(onClick = { player?.move(-1) }, enabled = player?.canPrevious == true) {
+                Icon(painterResource(Res.drawable.ic_previous), "Предыдущий трек", Modifier.size(32.dp))
+            }
+            PlayerToggle(controls, expanded = true)
+            IconButton(onClick = { player?.move(1) }, enabled = player?.canNext == true) {
+                Icon(painterResource(Res.drawable.ic_next), "Следующий трек", Modifier.size(32.dp))
+            }
+            IconButton(onClick = { player?.cycleRepeat() }, enabled = player != null) {
+                val mode = player?.repeatMode ?: RepeatMode.Off
+                Icon(
+                    painterResource(if (mode == RepeatMode.One) Res.drawable.ic_repeat_one else Res.drawable.ic_repeat),
+                    contentDescription = "Повтор · ${mode.label}",
+                    tint = if (mode == RepeatMode.Off) LocalContentColor.current else colors.primary,
+                )
+            }
+        }
+        player?.let { Text(it.position, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) }
     }
 }
 

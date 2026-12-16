@@ -18,6 +18,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 import catalog
+from login import MusicLogin
 
 MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
@@ -121,8 +122,11 @@ def year(info):
 
 class Downloader(service.DownloaderServicer):
     def __init__(self, proxy, token=None):
-        self.token = token
+        self.login = MusicLogin(token)
         self.proxy = proxy
+
+    def YandexLogin(self, request, context):
+        return self.login.handle(request.action, request.session)
 
     def require_proxy(self, context):
         if self.proxy is None:
@@ -171,7 +175,7 @@ class Downloader(service.DownloaderServicer):
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
         try:
-            tracks = catalog.search_tracks(catalog.Client(self.token), query)
+            tracks = catalog.search_tracks(catalog.Client(self.login.token), query)
             return messages.YandexResults(tracks=[
                 messages.YandexTrack(
                     id=str(track.id), title=catalog.full_title(track),
@@ -230,7 +234,7 @@ class Downloader(service.DownloaderServicer):
             )
             image = None
             try:
-                match = catalog.match_track(self.token, info)
+                match = catalog.match_track(self.login.token, info)
                 if match:
                     track, album, number = match
                     metadata = messages.TrackMetadata(

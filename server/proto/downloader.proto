@@ -5,6 +5,7 @@ package slopify.downloader;
 service Downloader {
   rpc Search(SearchRequest) returns (SearchResponse);
   rpc SearchYandex(SearchRequest) returns (YandexResults);
+  rpc YandexLogin(LoginRequest) returns (LoginStatus);
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailResponse);
   rpc Download(DownloadRequest) returns (stream DownloadPart);
 }
@@ -65,4 +66,16 @@ message YandexTrack {
   uint32 year = 5;
   uint32 duration_ms = 6;
   string cover_url = 7;
+}
+
+message LoginRequest {
+  string action = 1;
+  string session = 2;
+}
+
+message LoginStatus {
+  string state = 1;
+  string user_code = 2;
+  uint32 interval = 3;
+  uint32 remaining = 4;
 }

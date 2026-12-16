@@ -173,3 +173,61 @@ class CatalogTests(unittest.TestCase):
             "ffmpeg", "-v", "error", "-i", "-", "-map", "0:v", "-c", "copy", "-f", "mjpeg", "-",
         ], input=audio)
         self.assertEqual(embedded, image)
+
+
+@patch("login.Client")
+class LoginTests(unittest.TestCase):
+    def setUp(self):
+        self.login = Downloader(None).login
+        clock = patch("login.monotonic", return_value=100)
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+
+    def start(self, client):
+        client.return_value.request_device_code.return_value = SimpleNamespace(
+            device_code="private", user_code="ABCD1234", interval=5, expires_in=300,
+            verification_url="https://ya.ru/device",
+        )
+        result = self.login.handle("start", "admin")
+        self.assertEqual(result.user_code, "ABCD1234")
+        self.assertNotIn(b"private", result.SerializeToString())
+
+    def test_confirmation(self, client):
+        self.start(client)
+        poll = client.return_value.poll_device_token
+        poll.side_effect = [None, SimpleNamespace(access_token="secret", expires_in=100)]
+        self.assertEqual(self.login.handle("poll", "admin").state, "pending")
+        poll.assert_not_called()
+        self.clock.return_value = 105
+        self.assertEqual(self.login.handle("poll", "other").state, "busy")
+        self.assertEqual(self.login.handle("poll", "admin").state, "pending")
+        self.clock.return_value = 110
+        result = self.login.handle("poll", "admin")
+        self.assertEqual(result.state, "connected")
+        self.assertNotIn(b"secret", result.SerializeToString())
+        self.assertEqual(self.login.token, "secret")
+        self.assertEqual(self.login.handle("disconnect", "admin").state, "idle")
+        self.assertIsNone(self.login.token)
+
+    def test_cancel_and_expiry(self, client):
+        self.start(client)
+        self.assertEqual(self.login.handle("cancel", "admin").state, "idle")
+        self.assertEqual(self.login.handle("poll", "admin").state, "expired")
+        self.start(client)
+        self.clock.return_value = 401
+        self.assertEqual(self.login.handle("poll", "admin").state, "expired")
+        client.return_value.poll_device_token.assert_not_called()
+
+    def test_denied(self, client):
+        from yandex_music.exceptions import DeviceAuthError
+
+        self.start(client)
+        self.clock.return_value = 106
+        client.return_value.poll_device_token.side_effect = DeviceAuthError("access_denied")
+        self.assertEqual(self.login.handle("poll", "admin").state, "denied")
+        self.assertIsNone(self.login.token)
+
+    def test_configured(self, client):
+        login = Downloader(None, "configured-secret").login
+        self.assertEqual(login.handle("start", "admin").state, "configured")
+        client.assert_not_called()

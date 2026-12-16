@@ -1,0 +1,121 @@
+package slopsoft.slopify
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.painterResource
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.yandex_device
+
+internal data class MusicStatus(
+    val state: String,
+    val code: String = "",
+    val interval: Int = 0,
+    val remaining: Int = 0,
+)
+
+@Composable
+internal fun MusicLogin(
+    request: suspend (String) -> MusicStatus,
+    onSessionExpired: () -> Unit,
+) {
+    var status by remember { mutableStateOf(MusicStatus("loading")) }
+    var action by remember { mutableStateOf("status") }
+    val browser = LocalUriHandler.current
+    LaunchedEffect(action) {
+        if (action.isEmpty()) return@LaunchedEffect
+        status = MusicStatus("loading")
+        try {
+            status = request(action)
+            while (status.state == "pending") {
+                val wait = status.interval.coerceAtLeast(1).coerceAtMost(status.remaining.coerceAtLeast(1))
+                repeat(wait) {
+                    delay(1000)
+                    status = status.copy(remaining = (status.remaining - 1).coerceAtLeast(0))
+                }
+                status = request("poll")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SessionExpired) {
+            onSessionExpired()
+        } catch (_: Exception) {
+            status = MusicStatus("unavailable")
+        }
+        action = ""
+    }
+    if (status.state == "disabled") return
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Яндекс Музыка", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Подключение для общей библиотеки сервера. Действует до перезапуска загрузчика.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (status.state) {
+                "loading" -> {
+                    Text("Проверяем подключение…")
+                }
+
+                "configured" -> {
+                    Text("Токен задан администратором в конфигурации сервера.")
+                }
+
+                "connected" -> {
+                    Text("Аккаунт подключён")
+                    TextButton(onClick = { action = "disconnect" }) { Text("Отключить") }
+                }
+
+                "pending" -> {
+                    Text("Сканируйте QR-код или откройте ya.ru/device. Введите код и подтвердите вход для Slopify.")
+                    Text("Яндекс может показать приложение «Яндекс Музыка» для Android.", style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(painterResource(Res.drawable.yandex_device), "Открыть ya.ru/device", Modifier.size(196.dp))
+                        SelectionContainer {
+                            Text(status.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        }
+                        val seconds = status.remaining
+                        Text("Осталось ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
+                        Button(onClick = { runCatching { browser.openUri("https://ya.ru/device") } }) { Text("Открыть Яндекс") }
+                        TextButton(onClick = { action = "cancel" }) { Text("Отмена") }
+                    }
+                }
+
+                "idle", "expired", "denied" -> {
+                    if (status.state == "expired") Text("Срок действия кода истёк.")
+                    if (status.state == "denied") Text("Яндекс не подтвердил доступ к Музыке.")
+                    Button(onClick = { action = "start" }) { Text("Подключить по QR-коду") }
+                }
+
+                else -> {
+                    Text(if (status.state == "busy") "Вход уже выполняется." else "Не удалось проверить подключение.")
+                    TextButton(onClick = { action = "status" }) { Text("Повторить") }
+                }
+            }
+        }
+    }
+}

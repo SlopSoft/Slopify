@@ -381,6 +381,40 @@
         }
       }
     },
+    "/admin/yandex": {
+      "post": {
+        "operationId": "manageYandexMusicLogin",
+        "summary": "Manage the server-wide Yandex Music connection as an administrator",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "required": ["action"],
+            "properties": { "action": { "type": "string", "enum": ["status", "start", "poll", "cancel", "disconnect"] } }
+          } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Connection status. While pending, enter code at https://ya.ru/device and poll at the given interval in seconds.",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["state", "code", "interval", "remaining"],
+              "properties": {
+                "state": { "type": "string", "enum": ["idle", "configured", "pending", "connected", "busy", "expired", "denied", "unavailable"] },
+                "code": { "type": "string" },
+                "interval": { "type": "integer" },
+                "remaining": { "type": "integer" }
+              }
+            } } }
+          },
+          "401": { "description": "Missing or expired session." },
+          "403": { "description": "Administrator access required." },
+          "404": { "description": "Downloader disabled." },
+          "422": { "description": "Invalid action." },
+          "502": { "description": "Downloader unavailable." },
+          "504": { "description": "Downloader timed out." }
+        }
+      }
+    },
     "/search/yandex": {
       "post": {
         "operationId": "searchYandexTracks",

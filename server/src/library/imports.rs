@@ -89,6 +89,7 @@ pub(crate) async fn routes(
     Ok(Router::new()
         .route("/search", post(search))
         .route("/search/yandex", post(search_yandex))
+        .route("/admin/yandex", post(yandex_login))
         .route(
             "/search/youtube/{id}/audio",
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -100,6 +101,63 @@ pub(crate) async fn routes(
         .route("/library/imports/youtube/{id}", put(add))
         .layer(DefaultBodyLimit::max(2048))
         .layer(Extension(imports)))
+}
+
+async fn admin_session(pool: &PgPool, headers: &HeaderMap) -> Result<String, StatusCode> {
+    let (admin, session): (bool, String) = sqlx::query_as(
+        "SELECT a.is_admin, encode(sha256(s.token_hash), 'hex')
+         FROM sessions s JOIN accounts a ON a.id = s.account_id
+         WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()",
+    )
+    .bind(crate::session::bearer(headers)?)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(session)
+}
+
+async fn yandex_login(
+    State(pool): State<PgPool>,
+    Extension(imports): Extension<Arc<Imports>>,
+    headers: HeaderMap,
+    Json(fields): Json<HashMap<String, String>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let session = admin_session(&pool, &headers).await?;
+    let action = fields
+        .get("action")
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    if !matches!(
+        action.as_str(),
+        "status" | "start" | "poll" | "cancel" | "disconnect"
+    ) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut request = Request::new(proto::LoginRequest {
+        action: action.clone(),
+        session,
+    });
+    request.set_timeout(SEARCH_TIMEOUT);
+    let status = timeout(
+        SEARCH_TIMEOUT,
+        imports.downloader.clone().yandex_login(request),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(upstream)?
+    .into_inner();
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(HashMap::from([
+            ("state", JsonValue::from(status.state)),
+            ("code", status.user_code.into()),
+            ("interval", status.interval.into()),
+            ("remaining", status.remaining.into()),
+        ])),
+    ))
 }
 
 fn search_request(fields: &HashMap<String, String>) -> Result<Request<SearchRequest>, StatusCode> {
@@ -787,6 +845,34 @@ async fn link_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn music_admin_only(pool: PgPool) {
+        sqlx::raw_sql(
+            "INSERT INTO accounts(username,password_hash,is_admin) VALUES ('alice','x',true),('bob','x',false);
+             INSERT INTO sessions(token_hash,account_id)
+             SELECT sha256(convert_to(repeat(id::text,64),'UTF8')),id FROM accounts;",
+        ).execute(&pool).await.unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            admin_session(&pool, &headers).await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        for id in ["2", "1"] {
+            let token = id.repeat(64);
+            headers.insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            let session = admin_session(&pool, &headers).await;
+            if id == "2" {
+                assert_eq!(session, Err(StatusCode::FORBIDDEN));
+            } else {
+                assert_ne!(session.unwrap(), token);
+            }
+        }
+    }
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]

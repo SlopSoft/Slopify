@@ -354,6 +354,11 @@ internal fun SignedIn(
                             busy,
                             error,
                             themeFields,
+                            musicLogin = {
+                                if (account.isAdmin) {
+                                    MusicLogin({ api.musicLogin(endpoint, token, it) }, onSessionExpired)
+                                }
+                            },
                             onInvite = onInvite.takeIf { account.isAdmin },
                             onLogout = onLogout,
                         )
@@ -418,6 +423,7 @@ private fun Settings(
     busy: Boolean,
     error: String?,
     themeFields: @Composable () -> Unit,
+    musicLogin: @Composable () -> Unit,
     onInvite: (() -> Unit)?,
     onLogout: () -> Unit,
 ) {
@@ -439,6 +445,7 @@ private fun Settings(
                 onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
             }
         }
+        musicLogin()
         Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Цвета интерфейса", style = MaterialTheme.typography.titleMedium)

@@ -1,11 +1,8 @@
 package slopsoft.slopify
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,8 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,14 +60,13 @@ import slopsoft.slopify.resources.ic_repeat_one
 import slopsoft.slopify.resources.ic_replay
 import slopsoft.slopify.resources.ic_shuffle
 import slopsoft.slopify.resources.ic_up
-import kotlin.math.abs
 
 @Composable
 internal fun MiniPlayer(
     track: PlayerTrack,
     cover: ImageBitmap?,
     controls: PlayerControls,
-    onExpand: () -> Unit,
+    sheet: PlayerSheet,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -83,7 +78,7 @@ internal fun MiniPlayer(
             0f
         }
     Surface(
-        modifier = modifier.playerSwipe(upward = true, onSwipe = onExpand),
+        modifier = modifier.playerSwipe(sheet),
         shape = RoundedCornerShape(16.dp),
         color = colors.surfaceContainerHigh,
     ) {
@@ -96,7 +91,7 @@ internal fun MiniPlayer(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = onExpand)
+                            .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = { sheet.settle(true) })
                             .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -140,97 +135,69 @@ internal fun PlayerScreen(
     cover: ImageBitmap?,
     controls: PlayerControls,
     desktop: Boolean,
-    onCollapse: () -> Unit,
+    sheet: PlayerSheet,
     onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
-    Column(
-        Modifier.fillMaxSize().playerSwipe(upward = false, scroll = scroll, onSwipe = onCollapse).background(
-            Brush.verticalGradient(
-                listOf(colors.primary.copy(alpha = 0.16f), colors.surface.copy(alpha = 0f)),
-            ),
-        ),
-    ) {
-        IconButton(onClick = onCollapse, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
-        }
-        BoxWithConstraints(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val sideBySide = desktop && maxWidth >= 660.dp
-            val artworkSize =
-                if (sideBySide) {
-                    minOf((maxHeight - 40.dp).coerceIn(240.dp, 380.dp), maxWidth * 0.48f)
-                } else {
-                    minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
+    // Keep pointer coordinates fixed while the surface moves under the finger.
+    Box(Modifier.fillMaxSize().playerSwipe(sheet, scroll)) {
+        Surface(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * (1f - sheet.fraction) }) {
+            Column(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(colors.primary.copy(alpha = 0.16f), colors.surface.copy(alpha = 0f)),
+                    ),
+                ),
+            ) {
+                IconButton(onClick = { sheet.settle(false) }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
                 }
-            val minContentHeight = maxHeight
-            if (sideBySide) {
-                Row(
-                    Modifier
-                        .widthIn(max = 900.dp)
-                        .fillMaxWidth()
-                        .verticalScroll(scroll)
-                        .heightIn(min = minContentHeight)
-                        .padding(vertical = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    TrackArtwork(cover, Modifier.size(artworkSize))
-                    PlayerDetails(track, controls, onOpen, Modifier.widthIn(max = 420.dp).weight(1f))
-                }
-            } else {
-                Column(
-                    Modifier
-                        .widthIn(max = 460.dp)
-                        .fillMaxWidth()
-                        .verticalScroll(scroll)
-                        .padding(top = 16.dp, bottom = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    TrackArtwork(cover, Modifier.size(artworkSize))
-                    PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                    val sideBySide = desktop && maxWidth >= 660.dp
+                    val artworkSize =
+                        if (sideBySide) {
+                            minOf((maxHeight - 40.dp).coerceIn(240.dp, 380.dp), maxWidth * 0.48f)
+                        } else {
+                            minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
+                        }
+                    val minContentHeight = maxHeight
+                    if (sideBySide) {
+                        Row(
+                            Modifier
+                                .widthIn(max = 900.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(scroll)
+                                .heightIn(min = minContentHeight)
+                                .padding(vertical = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrackArtwork(cover, Modifier.size(artworkSize))
+                            PlayerDetails(track, controls, onOpen, Modifier.widthIn(max = 420.dp).weight(1f))
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(scroll)
+                                .padding(top = 16.dp, bottom = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            TrackArtwork(cover, Modifier.size(artworkSize))
+                            PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }
     }
 }
-
-private fun Modifier.playerSwipe(
-    upward: Boolean,
-    scroll: ScrollState? = null,
-    onSwipe: () -> Unit,
-): Modifier =
-    pointerInput(upward, scroll, onSwipe) {
-        val threshold = 64.dp.toPx()
-        awaitEachGesture {
-            // Decide direction before the inner vertical scroll consumes the drag.
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (scroll?.canScrollBackward == true) return@awaitEachGesture
-            var dragging = false
-            while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
-                if (change.id != down.id || change.isConsumed) break
-                val delta = change.position - down.position
-                val distance = if (upward) -delta.y else delta.y
-                if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
-                    if (distance <= abs(delta.x)) {
-                        if (upward) change.consume()
-                        break
-                    }
-                    dragging = true
-                }
-                if (dragging) change.consume()
-                if (!change.pressed) {
-                    if (dragging && distance >= threshold && distance > abs(delta.x)) onSwipe()
-                    break
-                }
-            }
-        }
-    }
 
 @Composable
 internal fun TrackArtwork(

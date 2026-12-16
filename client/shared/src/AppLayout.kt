@@ -1,12 +1,5 @@
 package slopsoft.slopify
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,15 +28,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,38 +76,18 @@ internal fun AppLayout(
     val track = player.request?.track ?: suggestedTrack
     val controls = track?.let { rememberPlayerControls(player, it, storage, onSessionExpired) }
     val cover = track?.let { rememberCover(it, it.cover, onSessionExpired) }
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(track != null) {
-        if (track == null) expanded = false
+    val scope = rememberCoroutineScope()
+    val sheet = remember { PlayerSheet(scope) }
+    LaunchedEffect(track == null) {
+        if (track == null && (sheet.expanded || sheet.moving)) sheet.settle(false)
     }
-    LocalBackHandler.current(expanded || onBack != null) {
-        if (expanded) expanded = false else onBack?.invoke()
+    LocalBackHandler.current(sheet.expanded || onBack != null) {
+        if (sheet.expanded) sheet.settle(false) else onBack?.invoke()
     }
 
-    AnimatedContent(
-        targetState = expanded && track != null,
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState) {
-                (slideInVertically(tween(320)) { it } togetherWith fadeOut(tween(320), targetAlpha = 0.65f))
-                    .apply { targetContentZIndex = 1f }
-            } else {
-                fadeIn(tween(260), initialAlpha = 0.65f) togetherWith slideOutVertically(tween(260)) { it }
-            }
-        },
-        label = "Player expansion",
-    ) { showPlayer ->
-        if (showPlayer) {
-            if (track != null && controls != null) {
-                Surface(Modifier.fillMaxSize()) {
-                    PlayerScreen(track, cover, controls, desktop, onCollapse = { expanded = false }) { destination ->
-                        expanded = false
-                        onOpen(track, destination)
-                    }
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { sheet.height = it.height }) {
+        if (!sheet.expanded || sheet.moving) {
+            Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.35f * sheet.fraction }) {
                 BrandBar()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -130,13 +104,19 @@ internal fun AppLayout(
                         track,
                         cover,
                         controls,
-                        onExpand = { expanded = true },
+                        sheet = sheet,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = if (desktop) 16.dp else 8.dp, vertical = 6.dp),
                     )
                 }
                 if (!desktop && tab != null) {
                     MobileNav(tab, onTab)
                 }
+            }
+        }
+        if ((sheet.expanded || sheet.moving) && track != null && controls != null) {
+            PlayerScreen(track, cover, controls, desktop, sheet) { destination ->
+                sheet.settle(false)
+                onOpen(track, destination)
             }
         }
     }

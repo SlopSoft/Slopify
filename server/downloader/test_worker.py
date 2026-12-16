@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 import grpc
 
 import catalog
+from login import MusicLogin
 from worker import Downloader, messages, proxy_config, run
 
 
@@ -178,7 +179,7 @@ class CatalogTests(unittest.TestCase):
 @patch("login.Client")
 class LoginTests(unittest.TestCase):
     def setUp(self):
-        self.login = Downloader(None).login
+        self.login = MusicLogin()
         clock = patch("login.monotonic", return_value=100)
         self.clock = clock.start()
         self.addCleanup(clock.stop)
@@ -227,7 +228,36 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(self.login.handle("poll", "admin").state, "denied")
         self.assertIsNone(self.login.token)
 
-    def test_configured(self, client):
-        login = Downloader(None, "configured-secret").login
-        self.assertEqual(login.handle("start", "admin").state, "configured")
-        client.assert_not_called()
+    def test_personal_connections(self, client):
+        worker = Downloader(None)
+
+        def login(account, action, session="phone"):
+            request = messages.LoginRequest(account_id=account, session=session, action=action)
+            return worker.YandexLogin(request, Mock())
+
+        client.return_value.request_device_code.side_effect = [
+            SimpleNamespace(device_code=f"private-{i}", user_code=f"code-{i}", interval=5,
+                            expires_in=300, verification_url="https://ya.ru/device")
+            for i in [1, 2]
+        ]
+        client.return_value.poll_device_token.side_effect = lambda code: SimpleNamespace(
+            access_token=f"token-{code}", expires_in=100,
+        )
+        self.assertEqual(login(1, "start").user_code, "code-1")
+        self.assertEqual(login(2, "start").user_code, "code-2")
+        self.assertEqual(login(1, "status", "desktop").state, "busy")
+        self.clock.return_value += 6
+        for account in [1, 2]:
+            self.assertEqual(login(account, "poll").state, "connected")
+            self.assertEqual(login(account, "status", "desktop").state, "connected")
+        self.assertEqual(login(3, "status").state, "idle")
+        with patch("catalog.search_tracks", return_value=[]), patch("catalog.Client") as search_client:
+            for account, expected in [(1, "token-private-1"), (2, "token-private-2"), (3, None)]:
+                worker.SearchYandex(messages.SearchRequest(query="song", account_id=account), Mock())
+                search_client.assert_called_with(expected)
+        self.assertEqual(login(1, "disconnect", "desktop").state, "idle")
+        self.assertIsNone(worker.music_token(1))
+        self.assertEqual(worker.music_token(2), "token-private-2")
+        self.clock.return_value += 101
+        self.assertIsNone(worker.music_token(2))
+        self.assertEqual(login(2, "status").state, "idle")

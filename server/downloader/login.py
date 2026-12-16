@@ -7,10 +7,9 @@ from yandex_music.exceptions import DeviceAuthError
 
 
 class MusicLogin:
-    """One server-wide connection. Only the initiating admin session can poll."""
+    """One Slopify account, with confirmation restricted to the initiating session."""
 
-    def __init__(self, configured_token):
-        self.configured = configured_token
+    def __init__(self):
         self.access = None
         self.expires = None
         self.pending = None
@@ -19,8 +18,8 @@ class MusicLogin:
     @property
     def token(self):
         if self.expires is not None and monotonic() >= self.expires:
-            return self.configured
-        return self.access or self.configured
+            return None
+        return self.access
 
     def handle(self, action, session):
         if not session or action not in {"status", "start", "poll", "cancel", "disconnect"}:
@@ -28,12 +27,11 @@ class MusicLogin:
         if not self.lock.acquire(blocking=False):
             return LoginStatus(state="busy")
         try:
-            if self.configured:
-                return LoginStatus(state="configured")
             if action == "disconnect":
                 self.pending = self.access = self.expires = None
             if self.token:
                 return LoginStatus(state="connected")
+            self.access = self.expires = None
             if self.pending and monotonic() >= self.deadline:
                 self.pending = None
             if self.pending and session != self.owner:

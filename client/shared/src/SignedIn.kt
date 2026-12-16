@@ -18,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -355,7 +356,7 @@ internal fun SignedIn(
                             error,
                             themeFields,
                             musicLogin = {
-                                if (account.isAdmin) {
+                                key(endpoint, token) {
                                     MusicLogin({ api.musicLogin(endpoint, token, it) }, onSessionExpired)
                                 }
                             },

@@ -32,7 +32,7 @@ use super::{
 use crate::session::authenticated_username;
 
 mod proto {
-    tonic::include_proto!("slopify.downloader");
+    tonic::include_proto!("slopify.downloader.v2");
 }
 
 use proto::{
@@ -89,7 +89,7 @@ pub(crate) async fn routes(
     Ok(Router::new()
         .route("/search", post(search))
         .route("/search/yandex", post(search_yandex))
-        .route("/admin/yandex", post(yandex_login))
+        .route("/me/yandex", post(yandex_login))
         .route(
             "/search/youtube/{id}/audio",
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -103,21 +103,16 @@ pub(crate) async fn routes(
         .layer(Extension(imports)))
 }
 
-async fn admin_session(pool: &PgPool, headers: &HeaderMap) -> Result<String, StatusCode> {
-    let (admin, session): (bool, String) = sqlx::query_as(
-        "SELECT a.is_admin, encode(sha256(s.token_hash), 'hex')
-         FROM sessions s JOIN accounts a ON a.id = s.account_id
-         WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()",
+async fn music_session(pool: &PgPool, headers: &HeaderMap) -> Result<(i64, String), StatusCode> {
+    sqlx::query_as(
+        "SELECT account_id, encode(sha256(token_hash), 'hex') FROM sessions
+         WHERE token_hash = sha256(convert_to($1, 'UTF8')) AND expires_at > now()",
     )
     .bind(crate::session::bearer(headers)?)
     .fetch_optional(pool)
     .await
     .map_err(internal)?
-    .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !admin {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    Ok(session)
+    .ok_or(StatusCode::UNAUTHORIZED)
 }
 
 async fn yandex_login(
@@ -126,7 +121,7 @@ async fn yandex_login(
     headers: HeaderMap,
     Json(fields): Json<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let session = admin_session(&pool, &headers).await?;
+    let (account_id, session) = music_session(&pool, &headers).await?;
     let action = fields
         .get("action")
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
@@ -138,6 +133,7 @@ async fn yandex_login(
     }
     let mut request = Request::new(proto::LoginRequest {
         action: action.clone(),
+        account_id,
         session,
     });
     request.set_timeout(SEARCH_TIMEOUT);
@@ -160,13 +156,17 @@ async fn yandex_login(
     ))
 }
 
-fn search_request(fields: &HashMap<String, String>) -> Result<Request<SearchRequest>, StatusCode> {
+fn search_request(
+    fields: &HashMap<String, String>,
+    account_id: i64,
+) -> Result<Request<SearchRequest>, StatusCode> {
     let query = fields.get("query").map(|query| query.trim()).unwrap_or("");
     if !(1..=150).contains(&query.chars().count()) || query.chars().any(char::is_control) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let mut request = Request::new(SearchRequest {
         query: query.to_owned(),
+        account_id,
     });
     request.set_timeout(SEARCH_TIMEOUT);
     Ok(request)
@@ -178,8 +178,8 @@ async fn search_yandex(
     headers: HeaderMap,
     Json(fields): Json<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    authenticated_username(&pool, &headers).await?;
-    let request = search_request(&fields)?;
+    let (account_id, _) = music_session(&pool, &headers).await?;
+    let request = search_request(&fields, account_id)?;
     let _permit = imports.searches.try_acquire().map_err(busy)?;
     let tracks = timeout(
         SEARCH_TIMEOUT,
@@ -218,8 +218,8 @@ async fn search(
     headers: HeaderMap,
     Json(fields): Json<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    authenticated_username(&pool, &headers).await?;
-    let request = search_request(&fields)?;
+    let (account_id, _) = music_session(&pool, &headers).await?;
+    let request = search_request(&fields, account_id)?;
     let _permit = imports.searches.try_acquire().map_err(busy)?;
     let response = timeout(SEARCH_TIMEOUT, imports.downloader.clone().search(request))
         .await
@@ -249,7 +249,7 @@ async fn preview(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
-    authenticated_username(&pool, &headers).await?;
+    let (account_id, _) = music_session(&pool, &headers).await?;
     if !video_id(&id) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -263,7 +263,7 @@ async fn preview(
             open(&roots, &single.audio_path()).await?
         }
         None => {
-            let prepared = prepare_track(&imports, &id).await?;
+            let prepared = prepare_track(&imports, &id, account_id).await?;
             let single = prepared.single.get().ok_or(INTERNAL)?;
             let file = File::open(prepared.directory.join(single.filename()))
                 .await
@@ -327,14 +327,14 @@ async fn add(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
-    authenticated_username(&pool, &headers).await?;
+    let (account_id, _) = music_session(&pool, &headers).await?;
     if !video_id(&id) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     // Finish publishing even if the HTTP client cancels or disconnects.
     let (album, added) = tokio::spawn(async move {
         let _permit = imports.downloads.try_acquire().map_err(busy)?;
-        import_track(&pool, &imports, &id).await
+        import_track(&pool, &imports, &id, account_id).await
     })
     .await
     .map_err(internal)??;
@@ -432,6 +432,7 @@ async fn import_track(
     pool: &PgPool,
     imports: &Arc<Imports>,
     id: &str,
+    account_id: i64,
 ) -> Result<(JsonValue, bool), StatusCode> {
     if let Some(album) = linked_album(pool, "youtube", id).await.map_err(internal)? {
         return Ok((album, false));
@@ -440,7 +441,7 @@ async fn import_track(
         return Ok((index_single(pool, &imports.root, id, &single).await?, false));
     }
 
-    let prepared = prepare_track(imports, id).await?;
+    let prepared = prepare_track(imports, id, account_id).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
     let stage = imports.root.join(STAGING_DIR).join(id);
     reset_staging(&stage).await.map_err(internal)?;
@@ -494,10 +495,14 @@ async fn existing_import(
     Ok(None)
 }
 
-async fn prepare_track(imports: &Arc<Imports>, id: &str) -> Result<Arc<PreparedTrack>, StatusCode> {
+async fn prepare_track(
+    imports: &Arc<Imports>,
+    id: &str,
+    account_id: i64,
+) -> Result<Arc<PreparedTrack>, StatusCode> {
     // Finish eviction and update the map even if the initiating client disconnects.
     let cache = imports.clone();
-    let video = id.to_owned();
+    let video = format!("{account_id}-{id}");
     let track = tokio::spawn(async move {
         let mut entries = cache.prepared.lock().await;
         let track = if let Some(index) = entries.iter().position(|(key, _)| key == &video) {
@@ -528,7 +533,7 @@ async fn prepare_track(imports: &Arc<Imports>, id: &str) -> Result<Arc<PreparedT
         track.single.get_or_try_init(|| async {
             reset_staging(&track.directory).await.map_err(internal)?;
             fs::create_dir(&track.directory).await.map_err(internal)?;
-            download_to_stage(download(imports, id).await?, &track.directory).await
+            download_to_stage(download(imports, id, account_id).await?, &track.directory).await
         }),
     )
     .await
@@ -650,9 +655,14 @@ async fn publish_track(
     index_single(pool, root, id, single).await
 }
 
-async fn download(imports: &Imports, id: &str) -> Result<Streaming<DownloadPart>, StatusCode> {
+async fn download(
+    imports: &Imports,
+    id: &str,
+    account_id: i64,
+) -> Result<Streaming<DownloadPart>, StatusCode> {
     let mut request = Request::new(DownloadRequest {
         video_id: id.to_owned(),
+        account_id,
     });
     request.set_timeout(DOWNLOAD_TIMEOUT);
     imports
@@ -848,7 +858,7 @@ mod tests {
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
-    async fn music_admin_only(pool: PgPool) {
+    async fn music_account_from_session(pool: PgPool) {
         sqlx::raw_sql(
             "INSERT INTO accounts(username,password_hash,is_admin) VALUES ('alice','x',true),('bob','x',false);
              INSERT INTO sessions(token_hash,account_id)
@@ -856,21 +866,23 @@ mod tests {
         ).execute(&pool).await.unwrap();
         let mut headers = HeaderMap::new();
         assert_eq!(
-            admin_session(&pool, &headers).await,
+            music_session(&pool, &headers).await,
             Err(StatusCode::UNAUTHORIZED)
         );
-        for id in ["2", "1"] {
+        sqlx::query("INSERT INTO sessions(token_hash, account_id) VALUES (sha256(convert_to(repeat('3',64),'UTF8')),2)")
+            .execute(&pool).await.unwrap();
+        let mut sessions = Vec::new();
+        for (id, expected) in [("1", 1), ("2", 2), ("3", 2)] {
             let token = id.repeat(64);
             headers.insert(
                 header::AUTHORIZATION,
                 format!("Bearer {token}").parse().unwrap(),
             );
-            let session = admin_session(&pool, &headers).await;
-            if id == "2" {
-                assert_eq!(session, Err(StatusCode::FORBIDDEN));
-            } else {
-                assert_ne!(session.unwrap(), token);
-            }
+            let (account, session) = music_session(&pool, &headers).await.unwrap();
+            assert_eq!(account, expected);
+            assert_ne!(session, token);
+            assert!(!sessions.contains(&session));
+            sessions.push(session);
         }
     }
 

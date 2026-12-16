@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package slopify.downloader;
+package slopify.downloader.v2;
 
 service Downloader {
   rpc Search(SearchRequest) returns (SearchResponse);
@@ -12,6 +12,7 @@ service Downloader {
 
 message SearchRequest {
   string query = 1;
+  int64 account_id = 2;
 }
 
 message SearchResponse {
@@ -27,6 +28,7 @@ message SearchResult {
 message DownloadRequest {
   string video_id = 1;
   reserved 2;
+  int64 account_id = 3;
 }
 
 message ThumbnailRequest {
@@ -71,6 +73,7 @@ message YandexTrack {
 message LoginRequest {
   string action = 1;
   string session = 2;
+  int64 account_id = 3;
 }
 
 message LoginStatus {

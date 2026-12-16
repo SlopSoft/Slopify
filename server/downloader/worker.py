@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit
 
 import downloader_pb2 as messages
@@ -121,12 +122,26 @@ def year(info):
 
 
 class Downloader(service.DownloaderServicer):
-    def __init__(self, proxy, token=None):
-        self.login = MusicLogin(token)
+    def __init__(self, proxy):
         self.proxy = proxy
+        self.logins = {}
+        self.logins_lock = Lock()
+
+    def music_token(self, account_id):
+        with self.logins_lock:
+            login = self.logins.get(account_id)
+            return login.token if login else None
 
     def YandexLogin(self, request, context):
-        return self.login.handle(request.action, request.session)
+        if request.account_id <= 0 or not request.session:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing Slopify account")
+        with self.logins_lock:
+            login = self.logins.get(request.account_id)
+            if login is None:
+                if request.action != "start":
+                    return messages.LoginStatus(state="expired" if request.action == "poll" else "idle")
+                login = self.logins[request.account_id] = MusicLogin()
+        return login.handle(request.action, request.session)
 
     def require_proxy(self, context):
         if self.proxy is None:
@@ -175,7 +190,7 @@ class Downloader(service.DownloaderServicer):
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
         try:
-            tracks = catalog.search_tracks(catalog.Client(self.login.token), query)
+            tracks = catalog.search_tracks(catalog.Client(self.music_token(request.account_id)), query)
             return messages.YandexResults(tracks=[
                 messages.YandexTrack(
                     id=str(track.id), title=catalog.full_title(track),
@@ -234,7 +249,7 @@ class Downloader(service.DownloaderServicer):
             )
             image = None
             try:
-                match = catalog.match_track(self.login.token, info)
+                match = catalog.match_track(self.music_token(request.account_id), info)
                 if match:
                     track, album, number = match
                     metadata = messages.TrackMetadata(
@@ -275,7 +290,7 @@ if __name__ == "__main__":
     if proxy is None:
         print("YouTube search and download require a valid SLOPIFY_YOUTUBE_PROXY")
     server = grpc.server(ThreadPoolExecutor(max_workers=4), maximum_concurrent_rpcs=4)
-    service.add_DownloaderServicer_to_server(Downloader(proxy, os.environ.pop("SLOPIFY_YANDEX_MUSIC_TOKEN", "") or None), server)
+    service.add_DownloaderServicer_to_server(Downloader(proxy), server)
     server.add_insecure_port("0.0.0.0:50051")
     server.start()
     server.wait_for_termination()

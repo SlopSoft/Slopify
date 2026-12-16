@@ -381,10 +381,10 @@
         }
       }
     },
-    "/admin/yandex": {
+    "/me/yandex": {
       "post": {
         "operationId": "manageYandexMusicLogin",
-        "summary": "Manage the server-wide Yandex Music connection as an administrator",
+        "summary": "Manage the signed-in user’s Yandex Music connection",
         "security": [{ "sessionToken": [] }],
         "requestBody": {
           "required": true,
@@ -399,7 +399,7 @@
             "content": { "application/json": { "schema": {
               "type": "object", "required": ["state", "code", "interval", "remaining"],
               "properties": {
-                "state": { "type": "string", "enum": ["idle", "configured", "pending", "connected", "busy", "expired", "denied", "unavailable"] },
+                "state": { "type": "string", "enum": ["idle", "pending", "connected", "busy", "expired", "denied", "unavailable"] },
                 "code": { "type": "string" },
                 "interval": { "type": "integer" },
                 "remaining": { "type": "integer" }
@@ -407,7 +407,6 @@
             } } }
           },
           "401": { "description": "Missing or expired session." },
-          "403": { "description": "Administrator access required." },
           "404": { "description": "Downloader disabled." },
           "422": { "description": "Invalid action." },
           "502": { "description": "Downloader unavailable." },

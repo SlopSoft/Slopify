@@ -72,17 +72,13 @@ internal fun MusicLogin(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Яндекс Музыка", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Подключение для общей библиотеки сервера. Действует до перезапуска загрузчика.",
+                "Подключение действует только для вашего аккаунта Slopify на всех ваших устройствах до перезапуска загрузчика.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when (status.state) {
                 "loading" -> {
                     Text("Проверяем подключение…")
-                }
-
-                "configured" -> {
-                    Text("Токен задан администратором в конфигурации сервера.")
                 }
 
                 "connected" -> {

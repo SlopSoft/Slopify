@@ -133,7 +133,7 @@ internal class SetupApi {
         action: String,
     ): MusicStatus {
         val response =
-            client.post(apiEndpoint(endpoint, "/admin/yandex")) {
+            client.post(apiEndpoint(endpoint, "/me/yandex")) {
                 bearerAuth(token)
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("action", action) }.toString())

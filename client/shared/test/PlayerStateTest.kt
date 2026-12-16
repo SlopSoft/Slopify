@@ -1,7 +1,6 @@
 package slopsoft.slopify
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -50,8 +49,9 @@ class PlayerStateTest {
         assertSame(current, player.request)
         player.removeDownload("a")
         player.shuffle()
-        assertEquals("1 из 2", player.position)
+        assertFalse(player.canPrevious)
         player.move(1)
         assertSame(tracks.last(), player.request?.track)
+        assertFalse(player.canNext)
     }
 }

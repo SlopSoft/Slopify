@@ -341,7 +341,6 @@ private fun PlaybackButtons(controls: PlayerControls) {
                 )
             }
         }
-        player?.let { Text(it.position, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) }
     }
 }
 

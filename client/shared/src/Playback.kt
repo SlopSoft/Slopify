@@ -84,7 +84,6 @@ internal class PlayerState {
     var repeatMode by mutableStateOf(RepeatMode.Off)
         private set
 
-    val position get() = "${index + 1} из ${queue.size}"
     val canNext get() = index < queue.lastIndex || repeatMode == RepeatMode.All
     val canPrevious get() = index > 0 || repeatMode == RepeatMode.All
 

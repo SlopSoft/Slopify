@@ -15,6 +15,50 @@ class OnlineSearchTest {
         """
 
     @Test
+    fun albumImportContinuesAfterUnavailableTrackAndRetriesOnlyMissingTracks() {
+        runBlocking {
+            val state = SearchState(this)
+            val song = onlineResults(response).items.last()
+            val tracks = listOf(song, song.copy(id = "yandex/4-2"), song.copy(id = "yandex/5-2"))
+            val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
+            val requested = mutableListOf<String>()
+            assertFailsWith<SetupError> {
+                state.importTracks(tracks) {
+                    assertEquals(it.id, state.adding)
+                    requested += it.id
+                    if (it == tracks[1]) throw TrackUnavailable()
+                    album
+                }
+            }
+            assertEquals(tracks.map { it.id }, requested)
+            assertEquals(null, state.adding)
+            requested.clear()
+            state.importTracks(tracks) {
+                requested += it.id
+                album
+            }
+            assertEquals(listOf(tracks[1].id), requested)
+            assertEquals(tracks.associate { it.id to album }, state.added.toMap())
+            assertEquals(null, state.adding)
+        }
+    }
+
+    @Test
+    fun albumImportStopsWhenSessionExpires() {
+        runBlocking {
+            val state = SearchState(this)
+            val song = onlineResults(response).items.last()
+            assertFailsWith<SessionExpired> {
+                state.importTracks(listOf(song, song.copy(id = "yandex/4-2"))) {
+                    assertEquals(song, it)
+                    throw SessionExpired()
+                }
+            }
+            assertEquals(null, state.adding)
+        }
+    }
+
+    @Test
     fun separatesCollectionsFromTracksAndRejectsUnsafeRoutes() {
         val results = onlineResults(response)
         assertEquals(listOf(SearchKind.Artist, SearchKind.Album, SearchKind.Track), results.items.map { it.kind })

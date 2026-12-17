@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,8 +66,30 @@ internal class SearchState(
     var kind by mutableStateOf(SearchKind.Track)
     var collection by mutableStateOf<SearchTrack?>(null)
     var tracks by mutableStateOf<List<SearchTrack>?>(null)
-    var added by mutableStateOf(emptyMap<String, LibraryAlbum>())
+    val added = mutableStateMapOf<String, LibraryAlbum>()
     var error by mutableStateOf<String?>(null)
+
+    suspend fun importTracks(
+        selection: List<SearchTrack>,
+        add: suspend (SearchTrack) -> LibraryAlbum,
+    ) {
+        var unavailable = 0
+        try {
+            for (track in selection) {
+                if (track.id in added) continue
+                adding = track.id
+                try {
+                    added[track.id] = add(track)
+                } catch (failure: TrackUnavailable) {
+                    if (selection.size == 1) throw failure
+                    unavailable++
+                }
+            }
+            if (unavailable > 0) throw SetupError("Недоступно треков: $unavailable из ${selection.size}.")
+        } finally {
+            adding = null
+        }
+    }
 
     fun closeCollection() {
         collection = null
@@ -81,7 +104,7 @@ internal fun Search(
     searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
     search: suspend (String, SearchTrack?) -> OnlineResults,
-    add: suspend (SearchTrack) -> LibraryAlbum,
+    add: suspend (List<SearchTrack>) -> Unit,
     loadCover: suspend (SearchTrack) -> ByteArray?,
     selectedPreview: String?,
     onPlay: (SearchTrack) -> Unit,
@@ -103,6 +126,13 @@ internal fun Search(
             state.error = failure.message
         } catch (_: Exception) {
             state.error = "Не удалось связаться с сервером. Попробуйте ещё раз."
+        }
+    }
+
+    fun download(selection: List<SearchTrack>) {
+        if (state.adding != null) return
+        state.scope.launch {
+            runRequest { add(selection) }
         }
     }
 
@@ -222,6 +252,22 @@ internal fun Search(
                 }
             }
             val tracks = state.tracks ?: results.items.filter { it.kind == state.kind }
+            if (collection?.kind == SearchKind.Album && tracks.isNotEmpty()) {
+                val count = tracks.count { it.id in state.added }
+                Button(
+                    enabled = state.adding == null && count < tracks.size,
+                    onClick = { download(tracks) },
+                ) {
+                    Text(
+                        when {
+                            count == tracks.size -> "Альбом в библиотеке"
+                            state.adding != null -> "В библиотеке $count из ${tracks.size}"
+                            count > 0 -> "Скачать оставшиеся (${tracks.size - count})"
+                            else -> "Скачать альбом"
+                        },
+                    )
+                }
+            }
             if (tracks.isEmpty()) Text("Ничего не найдено.")
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(tracks, key = SearchTrack::id) { track ->
@@ -250,16 +296,7 @@ internal fun Search(
                             if (album != null) {
                                 TextButton(onClick = { onOpen(album) }) { Text("Открыть") }
                             } else {
-                                IconButton(enabled = state.adding == null, onClick = {
-                                    state.adding = track.id
-                                    state.scope.launch {
-                                        try {
-                                            runRequest { state.added = state.added + (track.id to add(track)) }
-                                        } finally {
-                                            state.adding = null
-                                        }
-                                    }
-                                }) {
+                                IconButton(enabled = state.adding == null, onClick = { download(listOf(track)) }) {
                                     if (state.adding == track.id) {
                                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                                     } else {

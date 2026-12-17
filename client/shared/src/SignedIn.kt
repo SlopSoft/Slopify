@@ -315,7 +315,14 @@ internal fun SignedIn(
                             searchLibrary = { api.searchLibrary(endpoint, token, it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
                             search = { query, collection -> api.search(endpoint, token, query, collection) },
-                            add = { api.importTrack(endpoint, token, it).also { refresh++ } },
+                            add = { selection ->
+                                val before = search.added.size
+                                try {
+                                    search.importTracks(selection) { api.importTrack(endpoint, token, it) }
+                                } finally {
+                                    if (search.added.size > before) refresh++
+                                }
+                            },
                             loadCover = { api.searchCover(endpoint, token, it) },
                             selectedPreview = player.request?.track?.previewId,
                             onPlay = { track ->

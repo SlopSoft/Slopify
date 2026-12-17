@@ -38,7 +38,7 @@ import kotlinx.serialization.json.put
 internal const val MAX_COVER_BYTES = 5 * 1024 * 1024
 private const val MAX_PREVIEW_BYTES = 32 * 1024 * 1024
 
-internal class SetupError(
+internal open class SetupError(
     message: String,
 ) : Exception(message)
 
@@ -161,7 +161,7 @@ internal fun setupEndpoint(address: String): Url {
     return Url("$base/setup")
 }
 
-internal class TrackUnavailable : Exception()
+internal class TrackUnavailable : SetupError("Полная версия трека недоступна.")
 
 internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T): T {
     for (candidate in listOfNotNull(id, fallback)) {
@@ -171,7 +171,7 @@ internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T)
             continue
         }
     }
-    throw SetupError("Полная версия трека недоступна.")
+    throw TrackUnavailable()
 }
 
 internal class SetupApi {

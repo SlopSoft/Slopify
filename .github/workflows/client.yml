@@ -23,8 +23,8 @@ jobs:
 
       - name: Run Ktlint
         env:
-          KTLINT_VERSION: 1.8.0
-          KTLINT_SHA256: a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75
+          KTLINT_VERSION: 2.0.0
+          KTLINT_SHA256: 863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5
         run: |
           ktlint="$RUNNER_TEMP/ktlint"
           curl --fail --silent --show-error --location --retry 3 \

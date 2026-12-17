@@ -120,6 +120,14 @@ class CatalogTests(unittest.TestCase):
             result = downloader.SearchYandex(messages.SearchRequest(query=key, kind=kind), Mock())
             self.assertEqual(result.tracks[0], results.tracks[-1])
 
+    def test_album_includes_tracks_after_the_first_hundred(self):
+        tracks = [SimpleNamespace(**(vars(self.track) | {"id": str(i)})) for i in range(1, 102)]
+        self.album.volumes = [tracks[:60], tracks[60:]]
+        self.client.albums_with_tracks.return_value = self.album
+        request = messages.SearchRequest(query="321", kind="album")
+        result = Downloader(None, test_vault()).SearchYandex(request, Mock())
+        self.assertEqual([item.id for item in result.tracks], [track.id for track in tracks])
+
     def test_direct_yandex_download_never_calls_youtube(self):
         self.album.cover_uri = None
         self.client.tracks.return_value = [self.track]

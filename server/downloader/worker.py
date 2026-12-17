@@ -246,7 +246,7 @@ class Downloader(service.DownloaderServicer):
                     album=catalog.full_title(album)[:150], year=album.year or 0,
                     album_id=str(album.id), cover_url=catalog.cover_url(album),
                 )
-                if len(response.tracks) >= 100:
+                if request.kind != "album" and len(response.tracks) >= 100:
                     break
             return response
         except Exception:

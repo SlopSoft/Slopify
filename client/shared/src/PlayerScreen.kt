@@ -26,6 +26,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -273,15 +274,16 @@ private fun PlayerDetails(
             }
         }
         Column {
+            val slider = remember(track, duration) { SliderState(trackRange = 0f..duration.coerceAtLeast(1).toFloat()) }
+            slider.value = position.toFloat()
             Slider(
-                value = position.toFloat(),
+                state = slider,
                 onValueChange = { dragPosition = it },
                 onValueChangeFinished = {
                     dragPosition?.let { controls.seek(it.toLong()) }
                     dragPosition = null
                 },
                 enabled = controls.canSeek,
-                valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

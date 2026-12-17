@@ -187,7 +187,6 @@ internal fun Search(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
                     ListItem(
-                        headlineContent = { TrackTitle(song.track.title, song.track.providers) },
                         supportingContent = {
                             Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
@@ -198,7 +197,7 @@ internal fun Search(
                             Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Воспроизвести") {
                                 playSongs(songs, index)
                             },
-                    )
+                    ) { TrackTitle(song.track.title, song.track.providers) }
                 }
             }
         }
@@ -228,16 +227,14 @@ internal fun Search(
                 items(tracks, key = SearchTrack::id) { track ->
                     if (track.kind != SearchKind.Track) {
                         ListItem(
-                            headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(listOf(track.artist, track.source).filter { it.isNotBlank() }.joinToString(" · ")) },
                             trailingContent = { Text("Треки", color = MaterialTheme.colorScheme.primary) },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { submit(track) },
-                        )
+                        ) { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         return@items
                     }
                     ListItem(
-                        headlineContent = { TrackTitle(track.title, track.providers) },
                         supportingContent = {
                             val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
                             Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -274,7 +271,7 @@ internal fun Search(
                                 }
                             }
                         },
-                    )
+                    ) { TrackTitle(track.title, track.providers) }
                 }
             }
         }

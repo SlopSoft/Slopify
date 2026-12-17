@@ -283,24 +283,22 @@ internal fun Playlists(
         if (selected == null) {
             items(lists, key = Playlist::id) { list ->
                 ListItem(
-                    headlineContent = { Text(list.name) },
                     supportingContent = { Text(if (list.members.isEmpty()) "Личный" else "Совместный · ${list.owner}") },
                     modifier =
                         Modifier.clickable(enabled = !busy) {
                             if (adding == null) onSelect(list.id) else change("add", adding.id.toString(), list.id)
                         },
-                )
+                ) { Text(list.name) }
             }
         } else if (current != null) {
             items(current.members) { member ->
                 ListItem(
-                    headlineContent = { Text(member) },
                     trailingContent = {
                         if (current.owner == username) {
                             TextButton(onClick = { change("revoke", member) }, enabled = !busy) { Text("Убрать доступ") }
                         }
                     },
-                )
+                ) { Text(member) }
             }
             if (songs.isEmpty() && !busy && error == null) {
                 item { Text("Откройте альбом и нажмите «+» рядом с треком.") }

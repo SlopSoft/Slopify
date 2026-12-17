@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -368,15 +370,15 @@ private fun CredentialsForm(
 ) {
     val register = step == SetupStep.Register || step == SetupStep.Invited
     var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    val canSubmit = !busy && username.isNotBlank() && password.isNotEmpty() && (!register || code.isNotBlank())
+    val password = remember { TextFieldState() }
+    val code = remember { TextFieldState() }
+    val canSubmit = !busy && username.isNotBlank() && password.text.isNotEmpty() && (!register || code.text.isNotBlank())
 
     fun send() {
-        if (canSubmit) submit(username.trim(), password, code.trim())
+        if (canSubmit) submit(username.trim(), password.text.toString(), code.text.trim().toString())
     }
 
-    val actions = KeyboardActions(onDone = { send() })
+    val passwordAction = if (register && !canSubmit) ImeAction.Next else ImeAction.Done
     val title =
         when (step) {
             SetupStep.Register -> "Первый администратор"
@@ -389,14 +391,13 @@ private fun CredentialsForm(
         onValueChange = { username = it },
         label = { Text("Имя пользователя") },
         keyboardOptions = KeyboardOptions(imeAction = if (canSubmit) ImeAction.Done else ImeAction.Next),
-        keyboardActions = actions,
+        keyboardActions = KeyboardActions(onDone = { send() }),
         singleLine = true,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
-        value = password,
-        onValueChange = { password = it },
+    OutlinedSecureTextField(
+        state = password,
         label = { Text("Пароль") },
         supportingText =
             if (register) {
@@ -404,26 +405,23 @@ private fun CredentialsForm(
             } else {
                 null
             },
-        visualTransformation = PasswordVisualTransformation(),
+        textObfuscationMode = TextObfuscationMode.Hidden,
         keyboardOptions =
             KeyboardOptions(
                 keyboardType = KeyboardType.Password,
-                imeAction = if (register && !canSubmit) ImeAction.Next else ImeAction.Done,
+                imeAction = passwordAction,
             ),
-        keyboardActions = actions,
-        singleLine = true,
+        onKeyboardAction = { if (passwordAction == ImeAction.Next) it() else send() },
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
     if (register) {
-        OutlinedTextField(
-            value = code,
-            onValueChange = { code = it },
+        OutlinedSecureTextField(
+            state = code,
             label = { Text(if (step == SetupStep.Invited) "Код приглашения" else "Одноразовый код сервера") },
-            visualTransformation = PasswordVisualTransformation(),
+            textObfuscationMode = TextObfuscationMode.Hidden,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = actions,
-            singleLine = true,
+            onKeyboardAction = { send() },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         )

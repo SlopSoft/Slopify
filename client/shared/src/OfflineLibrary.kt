@@ -109,7 +109,6 @@ internal fun OfflineLibrary(
         LazyColumn {
             items(matches, key = DownloadedTrack::id) { entry ->
                 ListItem(
-                    headlineContent = { Text(entry.track.title) },
                     supportingContent = { Text("${entry.artist} · ${entry.album}") },
                     trailingContent = {
                         TextButton(enabled = !removal.removing, onClick = {
@@ -118,7 +117,7 @@ internal fun OfflineLibrary(
                         }) { Text("Удалить") }
                     },
                     modifier = Modifier.clickable(onClickLabel = "Воспроизвести") { onPlay(matches, matches.indexOf(entry)) },
-                )
+                ) { Text(entry.track.title) }
             }
         }
     }

@@ -101,7 +101,13 @@ internal fun MusicLogin(
                         }
                         val seconds = status.remaining
                         Text("Осталось ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
-                        Button(onClick = { runCatching { browser.openUri("https://ya.ru/device") } }) { Text("Открыть Яндекс") }
+                        var browserFailed by remember { mutableStateOf(false) }
+                        Button(onClick = {
+                            browserFailed = runCatching { browser.openUri("https://ya.ru/device") }.isFailure
+                        }) { Text("Открыть Яндекс") }
+                        if (browserFailed) {
+                            Text("Не удалось открыть браузер. Перейдите на ya.ru/device вручную.")
+                        }
                         TextButton(onClick = { action = "cancel" }) { Text("Отмена") }
                     }
                 }

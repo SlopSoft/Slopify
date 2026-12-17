@@ -140,13 +140,12 @@ internal fun Library(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(artists, key = { it }) { name ->
                         ListItem(
-                            headlineContent = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier =
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClickLabel = "Открыть артиста") { onArtist(name) },
-                        )
+                        ) { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -157,7 +156,6 @@ internal fun Library(
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(releases, key = LibraryAlbum::id) { album ->
                         ListItem(
-                            headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text("${album.artist} · ${album.releaseYear}") },
                             leadingContent = {
                                 val cover = rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails)
@@ -168,7 +166,7 @@ internal fun Library(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClickLabel = "Открыть альбом") { onAlbum(album) },
-                        )
+                        ) { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -281,7 +279,6 @@ internal fun AlbumScreen(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(tracks, key = LibraryTrack::id) { track ->
                         ListItem(
-                            headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { Text(track.number.toString()) },
                             trailingContent = {
                                 TrackActions(Song(album, track), isSaved(track), saving, onAdd, onSave)
@@ -291,7 +288,7 @@ internal fun AlbumScreen(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClickLabel = "Воспроизвести") { onPlay(tracks, tracks.indexOf(track)) },
-                        )
+                        ) { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }

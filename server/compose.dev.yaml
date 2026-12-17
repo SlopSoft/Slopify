@@ -62,7 +62,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp:size=192m,mode=1777
+      - /tmp:size=512m,mode=1777
     networks: [downloader]
     develop:
       watch:

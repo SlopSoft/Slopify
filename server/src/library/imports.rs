@@ -57,10 +57,33 @@ struct Imports {
     root: PathBuf,
     searches: Semaphore,
     connections: Semaphore,
-    downloads: Semaphore,
+    downloads: DownloadSlots,
+    publication: Mutex<()>,
     previews: Semaphore,
     thumbnails: Semaphore,
     prepared: Mutex<VecDeque<(String, Arc<PreparedTrack>)>>,
+}
+
+struct DownloadSlots {
+    youtube: Semaphore,
+    yandex: Semaphore,
+}
+
+impl DownloadSlots {
+    fn new() -> Self {
+        Self {
+            youtube: Semaphore::new(2),
+            yandex: Semaphore::new(2),
+        }
+    }
+
+    fn for_track(&self, id: &str) -> &Semaphore {
+        if yandex_ids(id).is_some() {
+            &self.yandex
+        } else {
+            &self.youtube
+        }
+    }
 }
 
 struct PreparedTrack {
@@ -86,7 +109,8 @@ pub(crate) async fn routes(
         root,
         searches: Semaphore::new(2),
         connections: Semaphore::new(2),
-        downloads: Semaphore::new(1),
+        downloads: DownloadSlots::new(),
+        publication: Mutex::new(()),
         previews: Semaphore::new(1),
         thumbnails: Semaphore::new(1),
         prepared: Mutex::new(VecDeque::new()),
@@ -441,7 +465,7 @@ async fn add(
     let (tx, rx) = mpsc::channel(8);
     // Finish publishing even if the HTTP client cancels or disconnects.
     tokio::spawn(async move {
-        let result = match imports.downloads.try_acquire() {
+        let result = match imports.downloads.for_track(&id).try_acquire() {
             Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
             Err(error) => Err(busy(error)),
         };
@@ -570,20 +594,19 @@ async fn import_track(
     account_id: i64,
     updates: &Updates,
 ) -> Result<JsonValue, StatusCode> {
-    let (provider, external) =
-        yandex_ids(id).map_or(("youtube", id), |(track, _)| ("yandex_music", track));
-    if let Some(album) = linked_album(pool, provider, external)
-        .await
-        .map_err(internal)?
     {
-        return Ok(album);
+        let _guard = imports.publication.lock().await;
+        if let Some(album) = existing_album(pool, imports, id).await? {
+            return Ok(album);
+        }
     }
-    if let Some(single) = existing_import(pool, imports, id).await? {
-        return index_single(pool, &imports.root, id, &single).await;
-    }
-
     let prepared = prepare_track(pool, imports, id, account_id, Some(updates)).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
+    // Another request may have published the same recording while we downloaded.
+    let _guard = imports.publication.lock().await;
+    if let Some(album) = existing_album(pool, imports, id).await? {
+        return Ok(album);
+    }
     if let Some(key) = &single.yandex_id
         && let Some(album) = linked_album(pool, "yandex_music", key)
             .await
@@ -604,6 +627,28 @@ async fn import_track(
         internal(error);
     }
     result
+}
+
+async fn existing_album(
+    pool: &PgPool,
+    imports: &Imports,
+    id: &str,
+) -> Result<Option<JsonValue>, StatusCode> {
+    let (provider, external) =
+        yandex_ids(id).map_or(("youtube", id), |(track, _)| ("yandex_music", track));
+    if let Some(album) = linked_album(pool, provider, external)
+        .await
+        .map_err(internal)?
+    {
+        return Ok(Some(album));
+    }
+    if let Some(single) = existing_import(pool, imports, id).await? {
+        return index_single(pool, &imports.root, id, &single)
+            .await
+            .map(Some);
+    }
+
+    Ok(None)
 }
 
 async fn linked_album(
@@ -1052,6 +1097,22 @@ async fn link_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_slots_are_independent_per_service() {
+        let slots = DownloadSlots::new();
+        let youtube = slots.for_track("abcdefghijk");
+        let yandex = slots.for_track("yandex:12-34");
+        let _first = youtube.try_acquire().unwrap();
+        let second = youtube.try_acquire().unwrap();
+        let _third = yandex.try_acquire().unwrap();
+        let _fourth = yandex.try_acquire().unwrap();
+        assert!(slots.for_track("12345678901").try_acquire().is_err());
+        assert!(slots.for_track("yandex:13-34").try_acquire().is_err());
+        drop(second);
+        assert!(youtube.try_acquire().is_ok());
+        assert!(yandex.try_acquire().is_err());
+    }
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]

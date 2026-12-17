@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from urllib.parse import urlsplit
 
 import downloader_pb2 as messages
@@ -202,6 +202,8 @@ class Downloader(service.DownloaderServicer):
         self.proxy = proxy
         self.logins = {}
         self.logins_lock = Lock()
+        self.yandex_downloads = BoundedSemaphore(2)
+        self.youtube_downloads = BoundedSemaphore(2)
 
     def YandexLogin(self, request, context):
         if request.account_id <= 0 or not request.session:
@@ -359,9 +361,9 @@ class Downloader(service.DownloaderServicer):
                 try:
                     # Leave room for the cover and ID3 frames in the final MP3.
                     limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
-                    source = yield from report_transfer(
-                        yandex_audio(track, root, context, deadline, limit),
-                    )
+                    # YouTube matches and previews can also download Yandex audio.
+                    with self.yandex_downloads:
+                        source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
                 except Exception as error:
                     print(f"Yandex Music audio unavailable ({type(error).__name__})")
             if source:
@@ -382,7 +384,8 @@ class Downloader(service.DownloaderServicer):
 
                 size = info.get("filesize")
                 total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0
-                yield from report_transfer(youtube_transfer(fetch, root, total))
+                with self.youtube_downloads:
+                    yield from report_transfer(youtube_transfer(fetch, root, total))
                 sources = list(root.glob("source.*"))
                 if len(sources) != 1:
                     context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")
@@ -416,7 +419,7 @@ if __name__ == "__main__":
     proxy = proxy_config(os.environ.pop("SLOPIFY_YOUTUBE_PROXY", ""))
     if proxy is None:
         print("YouTube search and download require a valid SLOPIFY_YOUTUBE_PROXY")
-    server = grpc.server(ThreadPoolExecutor(max_workers=4), maximum_concurrent_rpcs=4)
+    server = grpc.server(ThreadPoolExecutor(max_workers=8), maximum_concurrent_rpcs=8)
     service.add_DownloaderServicer_to_server(Downloader(proxy, Vault.load()), server)
     server.add_insecure_port("0.0.0.0:50051")
     server.start()

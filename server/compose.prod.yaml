@@ -2,6 +2,7 @@ name: slopify
 
 services:
   api:
+    container_name: slopify-api
     build:
       context: .
       target: release
@@ -24,6 +25,7 @@ services:
     networks: [postgres-net, downloader]
 
   downloader:
+    container_name: slopify-downloader
     build:
       context: .
       dockerfile: downloader/Dockerfile

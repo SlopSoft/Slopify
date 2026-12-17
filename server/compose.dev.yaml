@@ -2,6 +2,7 @@ name: slopify-dev
 
 services:
   api:
+    container_name: slopify-dev-api
     build:
       context: .
       target: dev
@@ -46,6 +47,7 @@ services:
           path: ./Dockerfile
 
   downloader:
+    container_name: slopify-dev-downloader
     build:
       context: .
       dockerfile: downloader/Dockerfile
@@ -70,6 +72,7 @@ services:
           path: ./proto
 
   postgres:
+    container_name: slopify-dev-postgres
     image: postgres:18-alpine
     command: ["postgres", "-c", "config_file=/etc/slopify/postgresql.conf"]
     environment:

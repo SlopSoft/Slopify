@@ -116,6 +116,31 @@ class CatalogTests(unittest.TestCase):
         self.track.albums.append(SimpleNamespace(id=789))
         self.assertIsNone(catalog.match_track(None, self.info))
 
+    def test_official_audio_requires_matching_channel_and_recording(self):
+        info = {
+            "channel": "NIGYL", "title": "NIGYL - UNDERTAKER (Official Audio) | Aggressive Phonk",
+            "duration": 137,
+        }
+        self.track.duration_ms = 137000
+        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
+        self.client.search.assert_called_once_with("NIGYL UNDERTAKER", type_="track", nocorrect=True, timeout=catalog.TIMEOUT)
+        for override in [
+            {"channel": "Other"}, {"artist": "Other"}, {"duration": 145}, {"album": "Other"},
+            {"track": "Other"}, {"title": "NIGYL - UNDERTAKER (Live) (Official Audio)"},
+            {"title": "NIGYL - UNDERTAKER (Official Audio) | Slowed"},
+        ]:
+            with self.subTest(override=override):
+                self.assertIsNone(catalog.match_track(None, {**info, **override}))
+
+    def test_topic_uploader_with_separate_channel(self):
+        info = {"uploader": "NIGYL - Topic", "channel": "NIGYL", "title": "UNDERTAKER", "duration": 180}
+        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
+
+    def test_structured_artists_preserve_commas(self):
+        self.track.artists_name = lambda: ["A, B", "C"]
+        info = {**self.info, "artists": ["A, B", "C"], "artist": "A， B, C"}
+        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
+
     def test_continuous_numbering(self):
         self.album.track_position.volume = 2
         self.client.albums_with_tracks.return_value = SimpleNamespace(

@@ -53,11 +53,31 @@ def search_tracks(client, query):
             and t.duration_ms and str(t.id).isascii() and str(t.id).isdigit()]
 
 
-def match_track(token, info):
+def recording(info):
+    artists = info.get("artists")
+    artist = ", ".join(artists) if artists else info.get("artist")
     name = info.get("track") or info.get("title")
-    artist = info.get("artist")
-    if not artist and (uploader := info.get("uploader", "")) and uploader.endswith(" - Topic"):
+    uploader = info.get("uploader") or ""
+    channel = info.get("channel") or uploader
+    if not artist and uploader.endswith(" - Topic"):
         artist = uploader.removesuffix(" - Topic")
+    if info.get("track") or not name:
+        return artist, name
+
+    # Only trust an artist prefix confirmed by the channel or structured metadata.
+    match = re.fullmatch(
+        r"(.+?)\s+[-–—]\s+(.+?)\s+\(official audio\)(?:\s*\|\s*([^|]+))?",
+        name, re.IGNORECASE,
+    )
+    if match and normalize(match[1]) == normalize(artist or channel):
+        if match[3] and re.search(r"\b(remix|mix|live|edit|version|slowed|sped|acoustic|cover)\b", match[3], re.IGNORECASE):
+            return None, None
+        return artist or channel, match[2]
+    return artist, name
+
+
+def match_track(token, info):
+    artist, name = recording(info)
     duration = info.get("duration")
     if not name or not artist or not duration:
         return None

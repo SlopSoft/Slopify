@@ -36,6 +36,15 @@ def audio_url(url):
     )
 
 
+class AudioRedirect(HTTPRedirectHandler):
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not audio_url(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def audio_variants(track):
     variants = [
         item for item in track.get_download_info(timeout=TIMEOUT)
@@ -50,7 +59,7 @@ def download_audio(variant, path, limit, deadline, active):
     url = variant.get_direct_link(timeout=TIMEOUT, allow_redirects=False)
     if not audio_url(url):
         return False
-    with build_opener(NoRedirect).open(url, timeout=TIMEOUT) as response:
+    with build_opener(AudioRedirect).open(url, timeout=TIMEOUT) as response:
         if response.status != 200 or (response.length or 0) > limit:
             return False
         with path.open("wb") as target:

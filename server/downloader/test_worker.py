@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.request import Request
 
 import grpc
 from cryptography.exceptions import InvalidTag
@@ -198,10 +199,21 @@ class CatalogTests(unittest.TestCase):
             response.length = None
             opener.return_value.open.return_value = response
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context))
+            if parts[0].metadata.yandex_audio:
+                opener.assert_called_with(catalog.AudioRedirect)
         self.assertIn("--simulate", fetch.call_args_list[0].args)
         self.assertEqual(fetch.call_count, 1 if parts[0].metadata.yandex_audio else 2)
         self.assertEqual(parts[0].metadata.yandex_id, "123")
         return parts[0].metadata.yandex_audio, b"".join(part.audio for part in parts)
+
+    def test_audio_redirect_checks_each_destination(self):
+        handler = catalog.AudioRedirect()
+        request = Request("https://api.music.yandex.net/get-mp3/test")
+        target = "https://strm-m9-53.strm.yandex.net/audio"
+        redirected = handler.redirect_request(request, None, 308, "", {}, target)
+        self.assertEqual(redirected.full_url, target)
+        for url in ["http://strm.yandex.net/audio", "https://strm.yandex.net.example.com/audio", "https://127.0.0.1/"]:
+            self.assertIsNone(handler.redirect_request(redirected, None, 302, "", {}, url))
 
     def test_rejects_untrusted_urls_and_short_http_responses(self):
         item = self.audio_variant(320)

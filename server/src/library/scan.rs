@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error,
     fs::{self, DirEntry, File},
     io::{self, Read, Seek, SeekFrom},
@@ -31,6 +31,22 @@ struct Track {
     path: String,
 }
 
+fn shared_directory(roots: &MediaRoots) -> io::Result<bool> {
+    let (Some(local), Some(downloads)) = (&roots.local, &roots.downloads) else {
+        return Ok(false);
+    };
+    // Two Docker bind mounts of the same host directory have different paths.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let a = fs::metadata(local)?;
+        let b = fs::metadata(downloads)?;
+        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
+    }
+    #[cfg(not(unix))]
+    Ok(fs::canonicalize(local)? == fs::canonicalize(downloads)?)
+}
+
 pub(crate) async fn import_at_startup(
     pool: &PgPool,
     roots: MediaRoots,
@@ -46,6 +62,17 @@ pub(crate) async fn import_at_startup(
         sqlx::query_scalar("SELECT DISTINCT cover_path FROM albums WHERE cover_path IS NOT NULL")
             .fetch_all(&mut *transaction)
             .await?;
+    let shared = shared_directory(&roots)?;
+    let mut imports = HashSet::new();
+    if shared {
+        imports = super::imports::download_paths(&mut transaction).await?;
+        imports.extend(
+            track_paths
+                .iter()
+                .filter(|path| path.starts_with(DOWNLOAD_PREFIX))
+                .cloned(),
+        );
+    }
     let (artists, missing_tracks, missing_covers) = tokio::task::spawn_blocking(move || {
         let mut artists = Vec::new();
         let mut missing_tracks = Vec::new();
@@ -59,7 +86,33 @@ pub(crate) async fn import_at_startup(
             };
             missing_tracks.extend(missing_paths(&root, prefix, &track_paths));
             missing_covers.extend(missing_paths(&root, prefix, &cover_paths));
-            artists.extend(scan(&root, prefix, root_entries));
+            if !shared || !prefix.is_empty() {
+                artists.extend(scan(&root, prefix, root_entries));
+            }
+        }
+        if shared {
+            // Keep the download prefix for imports, including files awaiting crash recovery.
+            for album in artists.iter_mut().flat_map(|artist| &mut artist.albums) {
+                for track in &mut album.tracks {
+                    if !imports.contains(&track.path) {
+                        track.path.drain(..DOWNLOAD_PREFIX.len());
+                    }
+                }
+                if let Some(cover) = &mut album.cover
+                    && !album.tracks.iter().any(|t| t.path.starts_with(DOWNLOAD_PREFIX))
+                {
+                    cover.drain(..DOWNLOAD_PREFIX.len());
+                }
+            }
+        }
+        if let Some(archive) = roots.archive {
+            let absent = |stored: &String| {
+                stored.strip_prefix(DOWNLOAD_PREFIX).is_none_or(|path| {
+                    matches!(fs::symlink_metadata(archive.join(path)), Err(e) if e.kind() == io::ErrorKind::NotFound)
+                })
+            };
+            missing_tracks.retain(absent);
+            missing_covers.retain(absent);
         }
         (artists, missing_tracks, missing_covers)
     })

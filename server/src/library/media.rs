@@ -152,7 +152,20 @@ pub(super) async fn open(
     roots: &MediaRoots,
     relative: &str,
 ) -> Result<(File, std::fs::Metadata), StatusCode> {
-    let (root, relative) = roots.resolve(relative).ok_or(StatusCode::NOT_FOUND)?;
+    let (root, path) = roots.resolve(relative).ok_or(StatusCode::NOT_FOUND)?;
+    match open_under(root, path).await {
+        Err(StatusCode::NOT_FOUND) if relative.starts_with(super::DOWNLOAD_PREFIX) => {
+            let archive = roots.archive.as_deref().ok_or(StatusCode::NOT_FOUND)?;
+            open_under(archive, path).await
+        }
+        result => result,
+    }
+}
+
+async fn open_under(
+    root: &FilePath,
+    relative: &str,
+) -> Result<(File, std::fs::Metadata), StatusCode> {
     let relative = FilePath::new(relative);
     if !relative
         .components()

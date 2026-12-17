@@ -385,6 +385,7 @@ async fn preview(
             let roots = MediaRoots {
                 local: None,
                 downloads: Some(imports.root.clone()),
+                archive: None,
             };
             open(&roots, &single.audio_path()).await?
         }
@@ -667,6 +668,20 @@ async fn linked_album(
     .bind(external_id)
     .fetch_optional(pool)
     .await
+}
+
+pub(super) async fn download_paths(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+    let imports = sqlx::query_as::<_, Single>(
+        "SELECT artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(imports
+        .into_iter()
+        .map(|single| single.audio_path())
+        .collect())
 }
 
 async fn existing_import(
@@ -1238,6 +1253,7 @@ mod tests {
             MediaRoots {
                 local: None,
                 downloads: Some(root.clone()),
+                archive: None,
             },
         )
         .await
@@ -1259,6 +1275,39 @@ mod tests {
         let links: i64 = sqlx::query_scalar("SELECT count(*) FROM track_sources JOIN tracks ON tracks.id=track_id WHERE track_number=104")
             .fetch_one(&pool).await.unwrap();
         assert_eq!(links, 1);
+        // The same directory can contain manual files and new downloads.
+        // Old downloads may still be available only in the read-only volume.
+        let music = root.join("music");
+        let release = music.join("A, B, C/[2025] Release");
+        fs::create_dir_all(&release).await.unwrap();
+        let mp3 = [0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0];
+        fs::write(release.join("[02] Track 2.mp3"), mp3)
+            .await
+            .unwrap();
+        fs::write(release.join("[03] Manual.mp3"), mp3)
+            .await
+            .unwrap();
+        let roots = MediaRoots {
+            local: Some(music.clone()),
+            downloads: Some(music),
+            archive: Some(root.clone()),
+        };
+        crate::library::scan::import_at_startup(&pool, roots.clone())
+            .await
+            .unwrap();
+        let paths: Vec<String> =
+            sqlx::query_scalar("SELECT audio_path FROM tracks ORDER BY track_number")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(paths.len(), 4);
+        assert_eq!(
+            paths[0],
+            "/downloads/A, B, C/[2025] Release/[02] Track 2.mp3"
+        );
+        assert_eq!(paths[1], "A, B, C/[2025] Release/[03] Manual.mp3");
+        assert_eq!(open(&roots, &paths[0]).await.unwrap().1.len(), 10);
+        assert_eq!(open(&roots, &paths[2]).await.unwrap().1.len(), 11);
         fs::remove_dir_all(root).await.unwrap();
     }
 

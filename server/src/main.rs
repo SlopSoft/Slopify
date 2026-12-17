@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let roots = library::MediaRoots {
         local: env::var_os("SLOPIFY_LIBRARY_DIR").map(PathBuf::from),
         downloads: env::var_os("SLOPIFY_DOWNLOAD_DIR").map(PathBuf::from),
+        archive: env::var_os("SLOPIFY_DOWNLOAD_ARCHIVE").map(PathBuf::from),
     };
     let imports = library::imports::routes(
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),

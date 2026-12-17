@@ -25,6 +25,7 @@ const STAGING_DIR: &str = ".slopify-staging";
 pub(crate) struct MediaRoots {
     pub local: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
+    pub archive: Option<PathBuf>,
 }
 
 impl MediaRoots {

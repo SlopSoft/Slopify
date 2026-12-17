@@ -383,8 +383,7 @@ async fn preview(
     let (file, metadata) = match existing_import(&pool, &imports, &id).await? {
         Some(single) => {
             let roots = MediaRoots {
-                local: None,
-                downloads: Some(imports.root.clone()),
+                local: Some(imports.root.clone()),
                 archive: None,
             };
             open(&roots, &single.audio_path()).await?
@@ -1251,8 +1250,7 @@ mod tests {
         crate::library::scan::import_at_startup(
             &pool,
             MediaRoots {
-                local: None,
-                downloads: Some(root.clone()),
+                local: Some(root.clone()),
                 archive: None,
             },
         )
@@ -1288,8 +1286,7 @@ mod tests {
             .await
             .unwrap();
         let roots = MediaRoots {
-            local: Some(music.clone()),
-            downloads: Some(music),
+            local: Some(music),
             archive: Some(root.clone()),
         };
         crate::library::scan::import_at_startup(&pool, roots.clone())

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path as FilePath, PathBuf};
+use std::path::PathBuf;
 
 use axum::{
     Extension, Json, Router,
@@ -24,18 +24,7 @@ const STAGING_DIR: &str = ".slopify-staging";
 #[derive(Clone)]
 pub(crate) struct MediaRoots {
     pub local: Option<PathBuf>,
-    pub downloads: Option<PathBuf>,
     pub archive: Option<PathBuf>,
-}
-
-impl MediaRoots {
-    fn resolve<'a>(&self, path: &'a str) -> Option<(&FilePath, &'a str)> {
-        if let Some(relative) = path.strip_prefix(DOWNLOAD_PREFIX) {
-            Some((self.downloads.as_deref()?, relative))
-        } else {
-            Some((self.local.as_deref()?, path))
-        }
-    }
 }
 
 pub(crate) fn routes(roots: MediaRoots) -> Router<PgPool> {

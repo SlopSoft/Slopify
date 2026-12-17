@@ -11,7 +11,6 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       SLOPIFY_LIBRARY_DIR: /library
-      SLOPIFY_DOWNLOAD_DIR: /downloads
       SLOPIFY_DOWNLOAD_ARCHIVE: /previous-downloads
       SLOPIFY_DOWNLOADER_ENDPOINT: http://downloader:50051
       SLOPIFY_LISTEN_ADDR: 0.0.0.0:8067
@@ -23,8 +22,7 @@ services:
     ports:
       - "127.0.0.1:${SLOPIFY_DEV_PORT:-8068}:8067"
     volumes:
-      - "${SLOPIFY_LIBRARY_DIR:-../library}:/library:ro"
-      - "${SLOPIFY_DEV_DOWNLOAD_DIR:-downloads_data}:/downloads"
+      - "${SLOPIFY_LIBRARY_DIR:-../library}:/library"
       - downloads_data:/previous-downloads:ro
     networks: [default, downloader]
     develop:

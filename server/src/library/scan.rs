@@ -31,29 +31,13 @@ struct Track {
     path: String,
 }
 
-fn shared_directory(roots: &MediaRoots) -> io::Result<bool> {
-    let (Some(local), Some(downloads)) = (&roots.local, &roots.downloads) else {
-        return Ok(false);
-    };
-    // Two Docker bind mounts of the same host directory have different paths.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let a = fs::metadata(local)?;
-        let b = fs::metadata(downloads)?;
-        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
-    }
-    #[cfg(not(unix))]
-    Ok(fs::canonicalize(local)? == fs::canonicalize(downloads)?)
-}
-
 pub(crate) async fn import_at_startup(
     pool: &PgPool,
     roots: MediaRoots,
 ) -> Result<(), Box<dyn Error>> {
-    if roots.local.is_none() && roots.downloads.is_none() {
+    let Some(root) = roots.local else {
         return Ok(());
-    }
+    };
     let mut transaction = pool.begin().await?;
     let track_paths: Vec<String> = sqlx::query_scalar("SELECT audio_path FROM tracks")
         .fetch_all(&mut *transaction)
@@ -62,49 +46,22 @@ pub(crate) async fn import_at_startup(
         sqlx::query_scalar("SELECT DISTINCT cover_path FROM albums WHERE cover_path IS NOT NULL")
             .fetch_all(&mut *transaction)
             .await?;
-    let shared = shared_directory(&roots)?;
-    let mut imports = HashSet::new();
-    if shared {
-        imports = super::imports::download_paths(&mut transaction).await?;
-        imports.extend(
-            track_paths
-                .iter()
-                .filter(|path| path.starts_with(DOWNLOAD_PREFIX))
-                .cloned(),
-        );
-    }
+    // Preserve catalog paths for existing downloads and interrupted imports.
+    let mut imports = super::imports::download_paths(&mut transaction).await?;
+    imports.extend(
+        track_paths
+            .iter()
+            .chain(&cover_paths)
+            .filter(|path| path.starts_with(DOWNLOAD_PREFIX))
+            .cloned(),
+    );
     let (artists, missing_tracks, missing_covers) = tokio::task::spawn_blocking(move || {
-        let mut artists = Vec::new();
-        let mut missing_tracks = Vec::new();
-        let mut missing_covers = Vec::new();
-        for (root, prefix) in [(roots.local, ""), (roots.downloads, DOWNLOAD_PREFIX)] {
-            let Some(root) = root else {
-                continue;
-            };
-            let Some(root_entries) = entries(&root) else {
-                continue;
-            };
-            missing_tracks.extend(missing_paths(&root, prefix, &track_paths));
-            missing_covers.extend(missing_paths(&root, prefix, &cover_paths));
-            if !shared || !prefix.is_empty() {
-                artists.extend(scan(&root, prefix, root_entries));
-            }
-        }
-        if shared {
-            // Keep the download prefix for imports, including files awaiting crash recovery.
-            for album in artists.iter_mut().flat_map(|artist| &mut artist.albums) {
-                for track in &mut album.tracks {
-                    if !imports.contains(&track.path) {
-                        track.path.drain(..DOWNLOAD_PREFIX.len());
-                    }
-                }
-                if let Some(cover) = &mut album.cover
-                    && !album.tracks.iter().any(|t| t.path.starts_with(DOWNLOAD_PREFIX))
-                {
-                    cover.drain(..DOWNLOAD_PREFIX.len());
-                }
-            }
-        }
+        let Some(root_entries) = entries(&root) else {
+            return (Vec::new(), Vec::new(), Vec::new());
+        };
+        let artists = scan(&root, &imports, root_entries);
+        let mut missing_tracks = missing_paths(&root, &track_paths);
+        let mut missing_covers = missing_paths(&root, &cover_paths);
         if let Some(archive) = roots.archive {
             let absent = |stored: &String| {
                 stored.strip_prefix(DOWNLOAD_PREFIX).is_none_or(|path| {
@@ -240,21 +197,11 @@ pub(crate) async fn import_at_startup(
     Ok(())
 }
 
-fn missing_paths(root: &Path, prefix: &str, paths: &[String]) -> Vec<String> {
+fn missing_paths(root: &Path, paths: &[String]) -> Vec<String> {
     paths
         .iter()
         .filter(|stored| {
-            let relative = if prefix.is_empty() {
-                if stored.starts_with(DOWNLOAD_PREFIX) {
-                    return false;
-                }
-                stored
-            } else {
-                let Some(relative) = stored.strip_prefix(prefix) else {
-                    return false;
-                };
-                relative
-            };
+            let relative = stored.strip_prefix(DOWNLOAD_PREFIX).unwrap_or(stored);
             let components = Path::new(relative).components();
             if !components
                 .clone()
@@ -277,10 +224,10 @@ fn missing_paths(root: &Path, prefix: &str, paths: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn scan(root: &Path, prefix: &str, root_entries: Vec<DirEntry>) -> Vec<Artist> {
+fn scan(root: &Path, imports: &HashSet<String>, root_entries: Vec<DirEntry>) -> Vec<Artist> {
     let mut artists = Vec::new();
     for artist_dir in root_entries {
-        if !prefix.is_empty() && artist_dir.file_name() == STAGING_DIR {
+        if artist_dir.file_name() == STAGING_DIR {
             continue;
         }
         let Some(name) = directory_name(&artist_dir) else {
@@ -302,7 +249,7 @@ fn scan(root: &Path, prefix: &str, root_entries: Vec<DirEntry>) -> Vec<Artist> {
                 warn(&path, "release year must be between 0001 and 9999");
                 continue;
             }
-            if let Some(album) = scan_album(root, prefix, &path, year, title) {
+            if let Some(album) = scan_album(root, imports, &path, year, title) {
                 albums.push(album);
             }
         }
@@ -313,7 +260,13 @@ fn scan(root: &Path, prefix: &str, root_entries: Vec<DirEntry>) -> Vec<Artist> {
     artists
 }
 
-fn scan_album(root: &Path, prefix: &str, album: &Path, year: i16, title: &str) -> Option<Album> {
+fn scan_album(
+    root: &Path,
+    imports: &HashSet<String>,
+    album: &Path,
+    year: i16,
+    title: &str,
+) -> Option<Album> {
     let mut tracks = Vec::new();
     let mut covers = Vec::new();
     for entry in entries(album).unwrap_or_default() {
@@ -333,9 +286,17 @@ fn scan_album(root: &Path, prefix: &str, album: &Path, year: i16, title: &str) -
             warn(&path, "media path must be valid UTF-8");
             continue;
         };
+        let catalog_path = || {
+            let download = format!("{DOWNLOAD_PREFIX}{relative}");
+            if imports.contains(&download) {
+                download
+            } else {
+                relative.to_owned()
+            }
+        };
         if let Some(mime) = cover_mime(&path) {
             match check_cover(&path, mime) {
-                Ok(()) => covers.push(format!("{prefix}{relative}")),
+                Ok(()) => covers.push(catalog_path()),
                 Err(error) => warn(&path, error),
             }
         } else if path
@@ -361,7 +322,7 @@ fn scan_album(root: &Path, prefix: &str, album: &Path, year: i16, title: &str) -
                 Ok(()) => tracks.push(Track {
                     number,
                     title: name.to_owned(),
-                    path: format!("{prefix}{relative}"),
+                    path: catalog_path(),
                 }),
                 Err(error) => warn(&path, error),
             }

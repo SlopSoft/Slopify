@@ -43,6 +43,10 @@
           {
             "type": "object",
             "properties": {
+              "providers": {
+                "description": "Distinct external platforms linked to this library search result.",
+                "type": "array", "uniqueItems": true, "items": { "type": "string" }
+              },
               "album": {
                 "$ref": "#/components/schemas/LibraryAlbum"
               }

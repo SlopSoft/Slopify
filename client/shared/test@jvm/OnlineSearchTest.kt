@@ -22,6 +22,18 @@ class OnlineSearchTest {
     }
 
     @Test
+    fun mergedTrackKeepsBothPlatformsWhenUsingFallback() {
+        val track = onlineResults(response).items.last()
+        assertEquals(setOf("yandex_music", "youtube"), track.providers)
+        runBlocking {
+            track.withFallback { if (it == track.id) throw TrackUnavailable() }
+        }
+        assertEquals(setOf("yandex_music", "youtube"), track.providers)
+        assertEquals(setOf("yandex_music"), track.copy(fallback = null).providers)
+        assertEquals(setOf("youtube"), track.copy(id = "youtube/abcdefghijk", fallback = null).providers)
+    }
+
+    @Test
     fun onlyRetriesMissingFullAudio() {
         val track = onlineResults(response).items.last()
         runBlocking {

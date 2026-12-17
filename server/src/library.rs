@@ -126,7 +126,9 @@ async fn search(
 
 async fn matching_songs(pool: &PgPool, query: &str) -> Result<Vec<JsonValue>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT song FROM (
+        "SELECT song || jsonb_build_object('providers', ARRAY(
+             SELECT DISTINCT provider FROM track_sources WHERE track_id = m.id ORDER BY provider
+         )) FROM (
             SELECT t.id, nullif(strpos(lower(t.title), lower($1)), 0) AS hit,
                    r.name, a.release_year, a.id AS album, t.track_number
             FROM tracks t JOIN albums a ON a.id=t.album_id JOIN artists r ON r.id=a.artist_id
@@ -152,7 +154,9 @@ mod tests {
             "INSERT INTO artists(name) VALUES ('Артист');
              INSERT INTO albums(artist_id,title,release_year) VALUES (1,'Album',2025);
              INSERT INTO tracks(album_id,title,track_number,audio_path)
-             SELECT 1,'Song '||i,i,'path'||i FROM generate_series(1,101) i;",
+             SELECT 1,'Song '||i,i,'path'||i FROM generate_series(1,101) i;
+             INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
+             VALUES (101, 'youtube', 'video', true, false), (101, 'yandex_music', 'track', false, true);",
         )
         .execute(&pool)
         .await
@@ -163,6 +167,16 @@ mod tests {
         let songs = matching_songs(&pool, "SONG 101").await.unwrap();
         assert_eq!(songs.len(), 1);
         assert_eq!(songs[0]["album"]["id"], 1);
+        assert_eq!(
+            songs[0]["providers"],
+            JsonValue::from(vec!["yandex_music", "youtube"])
+        );
+        assert!(
+            matching_songs(&pool, "Song 99").await.unwrap()[0]["providers"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert!(matching_songs(&pool, "%").await.unwrap().is_empty());
     }
 }

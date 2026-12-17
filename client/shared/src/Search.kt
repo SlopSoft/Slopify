@@ -50,6 +50,8 @@ import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
 import slopsoft.slopify.resources.ic_play
+import slopsoft.slopify.resources.ic_yandex_music
+import slopsoft.slopify.resources.ic_youtube
 
 internal class SearchState(
     val scope: CoroutineScope,
@@ -185,7 +187,7 @@ internal fun Search(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
                     ListItem(
-                        headlineContent = { Text(song.track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        headlineContent = { TrackTitle(song.track.title, song.track.providers) },
                         supportingContent = {
                             Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
@@ -235,8 +237,7 @@ internal fun Search(
                         return@items
                     }
                     ListItem(
-                        headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        overlineContent = { Text(if (track.fallback == null) track.source else "${track.source} · YouTube") },
+                        headlineContent = { TrackTitle(track.title, track.providers) },
                         supportingContent = {
                             val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
                             Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -277,6 +278,22 @@ internal fun Search(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackTitle(
+    title: String,
+    providers: Set<String>,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if ("yandex_music" in providers) {
+            Image(painterResource(Res.drawable.ic_yandex_music), "Яндекс Музыка", Modifier.size(20.dp))
+        }
+        if ("youtube" in providers) {
+            Image(painterResource(Res.drawable.ic_youtube), "YouTube", Modifier.size(20.dp))
+        }
+        Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

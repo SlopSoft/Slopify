@@ -67,6 +67,7 @@ internal data class LibraryTrack(
     val id: Long,
     val title: String,
     val number: Int,
+    val providers: Set<String> = emptySet(),
 )
 
 internal enum class SearchKind(
@@ -91,6 +92,12 @@ internal data class SearchTrack(
     val coverUrl: String = "",
     val fallback: String? = null,
 ) {
+    val providers =
+        buildSet {
+            if (id.startsWith("yandex/")) add("yandex_music")
+            if (id.startsWith("youtube/") || fallback != null) add("youtube")
+        }
+
     val kind =
         when (id.substringBefore('/')) {
             "artist" -> SearchKind.Artist
@@ -526,6 +533,11 @@ internal class SetupApi {
             track.getValue("id").jsonPrimitive.long,
             track.getValue("title").jsonPrimitive.content,
             track.getValue("track_number").jsonPrimitive.int,
+            track["providers"]
+                ?.jsonArray
+                ?.map { it.jsonPrimitive.content }
+                ?.toSet()
+                .orEmpty(),
         )
 
     private suspend fun libraryResponse(

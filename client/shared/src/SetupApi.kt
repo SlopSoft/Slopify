@@ -11,7 +11,7 @@ import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
-import io.ktor.client.request.put
+import io.ktor.client.request.preparePut
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
@@ -21,8 +21,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.contentType
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
+import io.ktor.utils.io.readLineStrict
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -172,6 +174,22 @@ internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T)
         }
     }
     throw TrackUnavailable()
+}
+
+internal data class ImportProgress(
+    val received: Long = 0,
+    val total: Long = 0,
+    val processing: Boolean = false,
+) {
+    val fraction = if (!processing && total > 0) (received.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
+
+    val label =
+        when {
+            processing -> "Обработка аудио"
+            fraction != null -> "${(fraction * 100).toInt()} %"
+            received > 0 -> "${received / 1024} КиБ"
+            else -> "Подготовка загрузки"
+        }
 }
 
 internal class SetupApi {
@@ -354,22 +372,48 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         track: SearchTrack,
+        onProgress: (ImportProgress) -> Unit,
     ): LibraryAlbum =
         track.withFallback { id ->
-            val response =
-                client.put(apiEndpoint(endpoint, "/library/imports/$id")) {
+            onProgress(ImportProgress())
+            client
+                .preparePut(apiEndpoint(endpoint, "/library/imports/$id")) {
                     bearerAuth(token)
                     timeout {
                         requestTimeoutMillis = 170_000
                         socketTimeoutMillis = 170_000
                     }
+                }.execute { response ->
+                    when (response.status) {
+                        HttpStatusCode.OK -> readImport(response.bodyAsChannel(), onProgress)
+                        HttpStatusCode.NotFound -> throw TrackUnavailable()
+                        else -> throw importError(response.status)
+                    }
                 }
-            when (response.status) {
-                HttpStatusCode.OK, HttpStatusCode.Created -> album(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
-                HttpStatusCode.NotFound -> throw TrackUnavailable()
-                else -> throw importError(response.status)
-            }
         }
+
+    private suspend fun readImport(
+        channel: ByteReadChannel,
+        onProgress: (ImportProgress) -> Unit,
+    ): LibraryAlbum {
+        while (true) {
+            val line = channel.readLineStrict(16_384) ?: throw SetupError("Загрузка прервалась.")
+            val event = Json.parseToJsonElement(line).jsonObject
+            event["album"]?.let { return album(it.jsonObject) }
+            event["error"]?.let {
+                val status = HttpStatusCode.fromValue(it.jsonPrimitive.int)
+                if (status == HttpStatusCode.NotFound) throw TrackUnavailable()
+                throw importError(status)
+            }
+            onProgress(
+                ImportProgress(
+                    event.getValue("received").jsonPrimitive.long,
+                    event.getValue("total").jsonPrimitive.long,
+                    event.getValue("processing").jsonPrimitive.boolean,
+                ),
+            )
+        }
+    }
 
     suspend fun downloadSearchAudio(
         endpoint: Url,

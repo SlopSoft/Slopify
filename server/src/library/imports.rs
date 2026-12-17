@@ -18,10 +18,11 @@ use sqlx::{PgPool, types::JsonValue};
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::{Mutex, OnceCell, Semaphore},
+    sync::{Mutex, OnceCell, Semaphore, mpsc},
     time::timeout,
 };
 use tokio_util::io::ReaderStream;
+use tonic::codegen::tokio_stream::wrappers::ReceiverStream;
 use tonic::{Code, Request, Streaming, transport::Channel};
 
 use super::{
@@ -34,7 +35,7 @@ use crate::session::authenticated_username;
 mod online;
 
 mod proto {
-    tonic::include_proto!("slopify.downloader.v3");
+    tonic::include_proto!("slopify.downloader.v4");
 }
 
 use proto::{
@@ -364,7 +365,7 @@ async fn preview(
             open(&roots, &single.audio_path()).await?
         }
         None => {
-            let prepared = prepare_track(&pool, &imports, &id, account_id).await?;
+            let prepared = prepare_track(&pool, &imports, &id, account_id, None).await?;
             let single = prepared.single.get().ok_or(INTERNAL)?;
             let file = File::open(prepared.directory.join(single.filename()))
                 .await
@@ -422,30 +423,40 @@ async fn thumbnail(
         .map_err(internal)
 }
 
+type Updates = mpsc::Sender<Result<String, std::convert::Infallible>>;
+
+fn event(fields: impl IntoIterator<Item = (&'static str, JsonValue)>) -> String {
+    let object = JsonValue::Object(fields.into_iter().map(|(k, v)| (k.into(), v)).collect());
+    format!("{object}\n")
+}
+
 async fn add(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
     Path((provider, id)): Path<(String, String)>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<Response, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
     let id = import_key(&provider, &id)?;
+    let (tx, rx) = mpsc::channel(8);
     // Finish publishing even if the HTTP client cancels or disconnects.
-    let (album, added) = tokio::spawn(async move {
-        let _permit = imports.downloads.try_acquire().map_err(busy)?;
-        import_track(&pool, &imports, &id, account_id).await
-    })
-    .await
-    .map_err(internal)??;
-    Ok((
-        if added {
-            StatusCode::CREATED
-        } else {
-            StatusCode::OK
-        },
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(album),
-    ))
+    tokio::spawn(async move {
+        let result = match imports.downloads.try_acquire() {
+            Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
+            Err(error) => Err(busy(error)),
+        };
+        let line = match result {
+            Ok(album) => event([("album", album)]),
+            Err(status) => event([("error", status.as_u16().into())]),
+        };
+        let _ = tx.send(Ok(line)).await;
+    });
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/x-ndjson")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(ReceiverStream::new(rx)))
+        .map_err(internal)
 }
 
 fn catalog_id(id: &str) -> bool {
@@ -557,27 +568,28 @@ async fn import_track(
     imports: &Arc<Imports>,
     id: &str,
     account_id: i64,
-) -> Result<(JsonValue, bool), StatusCode> {
+    updates: &Updates,
+) -> Result<JsonValue, StatusCode> {
     let (provider, external) =
         yandex_ids(id).map_or(("youtube", id), |(track, _)| ("yandex_music", track));
     if let Some(album) = linked_album(pool, provider, external)
         .await
         .map_err(internal)?
     {
-        return Ok((album, false));
+        return Ok(album);
     }
     if let Some(single) = existing_import(pool, imports, id).await? {
-        return Ok((index_single(pool, &imports.root, id, &single).await?, false));
+        return index_single(pool, &imports.root, id, &single).await;
     }
 
-    let prepared = prepare_track(pool, imports, id, account_id).await?;
+    let prepared = prepare_track(pool, imports, id, account_id, Some(updates)).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
     if let Some(key) = &single.yandex_id
         && let Some(album) = linked_album(pool, "yandex_music", key)
             .await
             .map_err(internal)?
     {
-        return Ok((album, false));
+        return Ok(album);
     }
     if let Some((track, _)) = yandex_ids(id)
         && (!single.yandex_audio || single.yandex_id.as_deref() != Some(track))
@@ -591,7 +603,7 @@ async fn import_track(
     if let Err(error) = reset_staging(&stage).await {
         internal(error);
     }
-    result.map(|album| (album, true))
+    result
 }
 
 async fn linked_album(
@@ -643,6 +655,7 @@ async fn prepare_track(
     imports: &Arc<Imports>,
     id: &str,
     account_id: i64,
+    updates: Option<&Updates>,
 ) -> Result<Arc<PreparedTrack>, StatusCode> {
     // Finish eviction and update the map even if the initiating client disconnects.
     let cache = imports.clone();
@@ -680,6 +693,7 @@ async fn prepare_track(
             download_to_stage(
                 download(pool, imports, id, account_id).await?,
                 &track.directory,
+                updates,
             )
             .await
         }),
@@ -836,14 +850,28 @@ async fn download(
 async fn download_to_stage(
     mut stream: Streaming<DownloadPart>,
     stage: &FilePath,
+    updates: Option<&Updates>,
 ) -> Result<Single, StatusCode> {
-    let Some(Part::Metadata(meta)) = stream
-        .message()
-        .await
-        .map_err(upstream)?
-        .and_then(|part| part.part)
-    else {
-        return Err(BAD_GATEWAY);
+    let meta = loop {
+        match stream
+            .message()
+            .await
+            .map_err(upstream)?
+            .and_then(|part| part.part)
+        {
+            Some(Part::Metadata(meta)) => break meta,
+            Some(Part::Progress(progress)) => {
+                if let Some(tx) = updates {
+                    // A slow client must not delay the download or publication.
+                    let _ = tx.try_send(Ok(event([
+                        ("received", progress.received.into()),
+                        ("total", progress.total.into()),
+                        ("processing", progress.processing.into()),
+                    ])));
+                }
+            }
+            _ => return Err(BAD_GATEWAY),
+        }
     };
     let single = Single::from_metadata(meta)?;
     let cover_path = stage.join("cover.jpg");

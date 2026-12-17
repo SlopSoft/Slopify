@@ -318,7 +318,9 @@ internal fun SignedIn(
                             add = { selection ->
                                 val before = search.added.size
                                 try {
-                                    search.importTracks(selection) { api.importTrack(endpoint, token, it) }
+                                    search.importTracks(selection) { track ->
+                                        api.importTrack(endpoint, token, track) { search.progress = it }
+                                    }
                                 } finally {
                                     if (search.added.size > before) refresh++
                                 }

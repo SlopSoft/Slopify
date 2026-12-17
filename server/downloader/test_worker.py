@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ import grpc
 from cryptography.exceptions import InvalidTag
 
 import catalog
+import worker
 from vault import Vault
 from worker import Downloader, messages, proxy_config, run
 
@@ -60,6 +62,26 @@ class ProxyTests(unittest.TestCase):
 
 
 class DownloadTests(unittest.TestCase):
+    def test_youtube_progress_while_file_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            finish = threading.Event()
+
+            def fetch():
+                part = root / "source.m4a.part"
+                part.write_bytes(b"abc")
+                self.assertTrue(finish.wait(5))
+                part.write_bytes(b"abcdef")
+                part.rename(root / "source.m4a")
+
+            transfer = worker.youtube_transfer(fetch, root, 6)
+            self.assertEqual(next(transfer), (0, 6))
+            try:
+                self.assertEqual(next(transfer), (3, 6))
+            finally:
+                finish.set()
+            self.assertEqual(list(transfer), [(6, 6), None])
+
     def test_download_can_return_audio_when_the_thumbnail_is_missing(self):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
@@ -77,6 +99,9 @@ class DownloadTests(unittest.TestCase):
 
         run.assert_called_once()
         self.assertEqual(parts, [
+            messages.DownloadPart(progress=messages.DownloadProgress()),
+            messages.DownloadPart(progress=messages.DownloadProgress(received=6)),
+            messages.DownloadPart(progress=messages.DownloadProgress(processing=True)),
             messages.DownloadPart(metadata=messages.TrackMetadata(title="Track", artist="Artist", year=2026, album="Track", number=1)),
             messages.DownloadPart(audio=b"audio"),
         ])
@@ -139,6 +164,7 @@ class CatalogTests(unittest.TestCase):
         def audio(_track, root, *_args):
             source = root / "yandex.mp3"
             source.write_bytes(b"mp3")
+            yield 3, 3
             return source
 
         def encode(_context, _deadline, *args):
@@ -147,6 +173,7 @@ class CatalogTests(unittest.TestCase):
         with patch.object(downloader, "youtube") as youtube, patch("worker.yandex_audio", side_effect=audio), \
                 patch("worker.run", side_effect=encode):
             parts = list(downloader.Download(request, context))
+            self.assertEqual(parts.pop(0).progress.received, 3)
             self.assertTrue(parts[0].metadata.yandex_audio)
             self.assertEqual(parts[0].metadata.yandex_id, "123")
             self.assertEqual(parts[1].audio, b"tagged")
@@ -218,8 +245,8 @@ class CatalogTests(unittest.TestCase):
         downloader = Downloader("unused", test_vault())
         with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg):
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
-        self.assertEqual([p.WhichOneof("part") for p in parts], ["metadata", "audio"])
-        self.assertFalse(parts[0].metadata.yandex_id)
+        self.assertEqual([p.WhichOneof("part") for p in parts], ["progress", "progress", "progress", "metadata", "audio"])
+        self.assertFalse(parts[3].metadata.yandex_id)
 
     def audio_variant(self, bitrate, preview=False, codec="mp3"):
         item = Mock(codec=codec, bitrate_in_kbps=bitrate, preview=preview,
@@ -248,7 +275,8 @@ class CatalogTests(unittest.TestCase):
             response.status = 200
             response.length = None
             opener.return_value.open.return_value = response
-            parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context))
+            parts = [part for part in downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context)
+                     if not part.HasField("progress")]
             if parts[0].metadata.yandex_audio:
                 opener.assert_called_with(catalog.AudioRedirect)
         self.assertIn("--simulate", fetch.call_args_list[0].args)
@@ -266,11 +294,18 @@ class CatalogTests(unittest.TestCase):
             self.assertIsNone(handler.redirect_request(redirected, None, 302, "", {}, url))
 
     def test_rejects_untrusted_urls_and_short_http_responses(self):
+        def rejected(*args):
+            with self.assertRaises(StopIteration) as done:
+                transfer = catalog.download_audio(*args)
+                while True:
+                    next(transfer)
+            self.assertFalse(done.exception.value)
+
         item = self.audio_variant(320)
         with tempfile.TemporaryDirectory() as root, patch("catalog.build_opener") as opener:
             args = (item, Path(root) / "audio", 10, time.monotonic() + 5, lambda: True)
             item.get_direct_link.return_value = "https://music.yandex.net.example.com/audio"
-            self.assertFalse(catalog.download_audio(*args))
+            rejected(*args)
             opener.assert_not_called()
             item.get_direct_link.return_value = "https://music.storage.yandex.net/audio"
             for data, length in [(b"small", 8), (b"too much data", None), (b"large", 15)]:
@@ -278,7 +313,27 @@ class CatalogTests(unittest.TestCase):
                 response.status = 200
                 response.length = length
                 opener.return_value.open.return_value = response
-                self.assertFalse(catalog.download_audio(*args))
+                rejected(*args)
+
+    def test_source_progress_counts_actual_bytes(self):
+        for size in (None, 150000):
+            with tempfile.TemporaryDirectory() as root, patch("catalog.build_opener") as opener:
+                response = io.BytesIO(b"x" * 150000)
+                response.status = 200
+                response.length = size
+                opener.return_value.open.return_value = response
+                transfer = catalog.download_audio(
+                    self.audio_variant(320), Path(root) / "audio", 200000, time.monotonic() + 5, lambda: True,
+                )
+                parts = worker.report_transfer(transfer)
+                self.assertEqual(next(parts).progress.received, 0)
+                update = next(parts).progress
+                self.assertEqual((update.received, update.total), (131072, size or 0))
+                response.length = 0
+                self.assertEqual(next(parts).progress.received, 150000)
+                with self.assertRaises(StopIteration) as done:
+                    next(parts)
+                self.assertTrue(done.exception.value)
 
     def test_best_full_mp3_is_copied_without_downloading_youtube_audio(self):
         low, high, preview = self.audio_variant(128), self.audio_variant(320), self.audio_variant(320, True)
@@ -350,7 +405,8 @@ class CatalogTests(unittest.TestCase):
             response.read.return_value = jpeg("640x360")
             self.assertIsNone(catalog.cover_bytes(self.album, 100000))
             image = response.read.return_value = jpeg("600x600")
-            parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context))
+            parts = [part for part in downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context)
+                     if not part.HasField("progress")]
         self.assertEqual(parts[0].metadata.yandex_id, "123")
         self.assertEqual(b"".join(p.cover for p in parts), image)
         audio = b"".join(p.audio for p in parts)

@@ -6,6 +6,17 @@
   },
   "components": {
     "securitySchemes": { "sessionToken": { "type": "http", "scheme": "bearer" } },
+    "responses": {
+      "ImportStream": {
+        "description": "One JSON object per line. Progress events contain received and total source bytes (zero total means unknown) and a processing flag. A new source attempt resets the counters. The final event contains either album (LibraryAlbum) or error (HTTP status code). A stream ending without either is incomplete.",
+        "content": {
+          "application/x-ndjson": {
+            "schema": { "type": "string" },
+            "example": "{\"received\":1024,\"total\":4096,\"processing\":false}\n{\"error\":502}\n"
+          }
+        }
+      }
+    },
     "schemas": {
       "Playlist": {
         "type": "object",
@@ -648,22 +659,10 @@
           "schema": { "type": "string", "pattern": "^[0-9]{1,32}-[0-9]{1,32}$" }
         }],
         "responses": {
-          "200": {
-            "description": "The track is already in the library.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
-          },
-          "201": {
-            "description": "The track has been imported into the library.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
-          },
+          "200": { "$ref": "#/components/responses/ImportStream" },
           "401": { "description": "Missing or expired session." },
-          "404": { "description": "Import is disabled or the full track is unavailable." },
-          "409": { "description": "A different release already uses this library location." },
-          "422": { "description": "Invalid track or album ID." },
-          "429": { "description": "An import is already in progress." },
-          "502": { "description": "Yandex Music or downloader request failed." },
-          "503": { "description": "The downloader could not accept the request." },
-          "504": { "description": "The import timed out." }
+          "404": { "description": "Import is disabled." },
+          "422": { "description": "Invalid provider ID." }
         }
       }
     },
@@ -679,22 +678,10 @@
           "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" }
         }],
         "responses": {
-          "200": {
-            "description": "The track is already in the library.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
-          },
-          "201": {
-            "description": "The track has been imported as a single.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
-          },
+          "200": { "$ref": "#/components/responses/ImportStream" },
           "401": { "description": "Missing or expired session." },
-          "404": { "description": "Import is disabled or the video has no downloadable audio." },
-          "409": { "description": "A different release already uses this library location." },
-          "422": { "description": "Invalid video ID." },
-          "429": { "description": "An import is already in progress." },
-          "502": { "description": "YouTube or downloader request failed." },
-          "503": { "description": "The downloader could not accept the request." },
-          "504": { "description": "The import timed out." }
+          "404": { "description": "Import is disabled." },
+          "422": { "description": "Invalid provider ID." }
         }
       }
     },

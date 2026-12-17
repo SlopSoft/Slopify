@@ -45,14 +45,49 @@ def yandex_audio(track, root, context, deadline, limit):
         with tempfile.TemporaryDirectory(dir=root) as directory:
             source = Path(directory) / "source"
             try:
-                if not catalog.download_audio(variant, source, MAX_AUDIO_BYTES, deadline, context.is_active):
+                if not (yield from catalog.download_audio(variant, source, MAX_AUDIO_BYTES, deadline, context.is_active)):
                     continue
+                yield None
                 audio = verified_audio(source, variant.codec, track.duration_ms, deadline, limit)
                 if audio and audio.stat().st_size <= limit:
                     return audio.rename(root / "yandex.mp3")
             except Exception as error:
                 print(f"Yandex Music variant unavailable ({type(error).__name__})")
     return None
+
+
+def report_transfer(transfer):
+    while True:
+        try:
+            update = next(transfer)
+        except StopIteration as result:
+            return result.value
+        progress = messages.DownloadProgress(processing=True) if update is None else messages.DownloadProgress(
+            received=update[0], total=update[1],
+        )
+        yield messages.DownloadPart(progress=progress)
+
+
+def youtube_transfer(fetch, root, total):
+    # yt-dlp writes the HTTPS stream to a .part file before renaming it.
+    yield 0, total
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(fetch)
+        reported = 0
+        while not future.done():
+            try:
+                future.result(timeout=0.2)
+            except TimeoutError:
+                for path in root.glob("source.*.part"):
+                    with suppress(FileNotFoundError):
+                        size = path.stat().st_size
+                        if size != reported:
+                            reported = size
+                            yield size, total
+        future.result()
+    for path in root.glob("source.*"):
+        yield path.stat().st_size, total
+    yield None
 
 
 def verified_audio(source, codec, duration_ms, deadline, limit):
@@ -324,7 +359,9 @@ class Downloader(service.DownloaderServicer):
                 try:
                     # Leave room for the cover and ID3 frames in the final MP3.
                     limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
-                    source = yandex_audio(track, root, context, deadline, limit)
+                    source = yield from report_transfer(
+                        yandex_audio(track, root, context, deadline, limit),
+                    )
                 except Exception as error:
                     print(f"Yandex Music audio unavailable ({type(error).__name__})")
             if source:
@@ -336,10 +373,16 @@ class Downloader(service.DownloaderServicer):
                 # Reuse the resolved formats instead of extracting the video a second time.
                 details = root / "video.json"
                 details.write_text(json.dumps(info))
-                self.youtube(
-                    context, deadline, *options, "--no-simulate",
-                    "-o", str(root / "source.%(ext)s"), "--load-info-json", str(details),
-                )
+
+                def fetch():
+                    self.youtube(
+                        context, deadline, *options, "--no-simulate",
+                        "-o", str(root / "source.%(ext)s"), "--load-info-json", str(details),
+                    )
+
+                size = info.get("filesize")
+                total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0
+                yield from report_transfer(youtube_transfer(fetch, root, total))
                 sources = list(root.glob("source.*"))
                 if len(sources) != 1:
                     context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")

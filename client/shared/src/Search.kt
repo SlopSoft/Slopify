@@ -23,6 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +62,8 @@ internal class SearchState(
     var songs by mutableStateOf<List<Song>?>(null)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
-    var adding by mutableStateOf<String?>(null)
+    var adding by mutableStateOf<SearchTrack?>(null)
+    var progress by mutableStateOf(ImportProgress())
     var results by mutableStateOf<OnlineResults?>(null)
     var kind by mutableStateOf(SearchKind.Track)
     var collection by mutableStateOf<SearchTrack?>(null)
@@ -77,7 +79,8 @@ internal class SearchState(
         try {
             for (track in selection) {
                 if (track.id in added) continue
-                adding = track.id
+                progress = ImportProgress()
+                adding = track
                 try {
                     added[track.id] = add(track)
                 } catch (failure: TrackUnavailable) {
@@ -208,6 +211,16 @@ internal fun Search(
             )
             Button(enabled = canSearch, onClick = { submit() }) { Text("Найти") }
         }
+        state.adding?.let { current ->
+            val progress = state.progress
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(current.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(progress.label)
+            }
+            progress.fraction?.let { value ->
+                LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth())
+            }
+        }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.searching) {
             CircularProgressIndicator()
@@ -297,8 +310,13 @@ internal fun Search(
                                 TextButton(onClick = { onOpen(album) }) { Text("Открыть") }
                             } else {
                                 IconButton(enabled = state.adding == null, onClick = { download(listOf(track)) }) {
-                                    if (state.adding == track.id) {
-                                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    val fraction = state.progress.fraction
+                                    if (state.adding?.id == track.id && fraction != null) {
+                                        CircularProgressIndicator(
+                                            progress = { fraction },
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.dp,
+                                        )
                                     } else {
                                         Icon(
                                             painterResource(Res.drawable.ic_download),

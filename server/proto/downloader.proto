@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package slopify.downloader.v3;
+package slopify.downloader.v4;
 
 service Downloader {
   rpc Search(SearchRequest) returns (SearchResponse);
@@ -55,11 +55,18 @@ message TrackMetadata {
   bool yandex_audio = 7;
 }
 
+message DownloadProgress {
+  uint64 received = 1;
+  uint64 total = 2; // Zero when the source does not provide a size.
+  bool processing = 3;
+}
+
 message DownloadPart {
   oneof part {
     TrackMetadata metadata = 1;
     bytes cover = 2;
     bytes audio = 3;
+    DownloadProgress progress = 4;
   }
 }
 

@@ -1,6 +1,10 @@
 package slopsoft.slopify
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,6 +19,44 @@ class OnlineSearchTest {
         """
 
     @Test
+    fun importReportsBytesBeforeTheServerFinishes() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val api = SetupApi()
+        val received = CountDownLatch(1)
+        val track = onlineResults(response).items.last()
+        server.createContext("/library/imports/${track.id}") { request ->
+            request.responseHeaders.add("Content-Type", "application/x-ndjson")
+            request.sendResponseHeaders(200, 0)
+            request.responseBody.bufferedWriter().use { writer ->
+                writer.appendLine("""{"received":1024,"total":4096,"processing":false}""")
+                writer.flush()
+                if (received.await(5, TimeUnit.SECONDS)) {
+                    writer.appendLine("""{"received":2048,"total":0,"processing":false}""")
+                    writer.appendLine("""{"received":0,"total":0,"processing":true}""")
+                    writer.appendLine("""{"album":{"id":7,"title":"A","artist":"B","release_year":2026,"has_cover":false}}""")
+                }
+            }
+        }
+        server.start()
+        try {
+            val updates = mutableListOf<ImportProgress>()
+            val endpoint = setupEndpoint("http://127.0.0.1:${server.address.port}")
+            val result =
+                runBlocking {
+                    api.importTrack(endpoint, "token", track) {
+                        updates += it
+                        if (it.fraction == 0.25f) received.countDown()
+                    }
+                }
+            assertEquals(7L, result.id)
+            assertEquals(listOf("Подготовка загрузки", "25 %", "2 КиБ", "Обработка аудио"), updates.map { it.label })
+        } finally {
+            api.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun albumImportContinuesAfterUnavailableTrackAndRetriesOnlyMissingTracks() {
         runBlocking {
             val state = SearchState(this)
@@ -24,7 +66,7 @@ class OnlineSearchTest {
             val requested = mutableListOf<String>()
             assertFailsWith<SetupError> {
                 state.importTracks(tracks) {
-                    assertEquals(it.id, state.adding)
+                    assertEquals(it, state.adding)
                     requested += it.id
                     if (it == tracks[1]) throw TrackUnavailable()
                     album

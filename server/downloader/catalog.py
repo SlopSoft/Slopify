@@ -62,16 +62,23 @@ def download_audio(variant, path, limit, deadline, active):
     with build_opener(AudioRedirect).open(url, timeout=TIMEOUT) as response:
         if response.status != 200 or (response.length or 0) > limit:
             return False
+        total = response.length or 0
         with path.open("wb") as target:
+            yield 0, total
+            reported = 0
             while active() and time.monotonic() < deadline:
                 chunk = response.read1(65536)
                 if not chunk:
                     if response.length in (0, None) and target.tell():
+                        yield target.tell(), total
                         return True
                     break
                 if target.tell() + len(chunk) > limit:
                     break
                 target.write(chunk)
+                if target.tell() - reported >= 128 * 1024:
+                    reported = target.tell()
+                    yield reported, total
     return False
 
 

@@ -70,7 +70,7 @@ internal fun AppLayout(
     onTab: (AppTab) -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpen: (PlayerTrack, PlayerDestination) -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (expandPlayer: () -> Unit) -> Unit,
 ) {
     val track = player.request?.track ?: suggestedTrack
     val controls = track?.let { rememberPlayerControls(player, it, storage, onSessionExpired) }
@@ -100,7 +100,7 @@ internal fun AppLayout(
                                 endY = with(LocalDensity.current) { 320.dp.toPx() },
                             )
                     Box(Modifier.weight(1f).fillMaxHeight().background(glow), contentAlignment = Alignment.TopCenter) {
-                        content()
+                        content { sheet.settle(true) }
                     }
                 }
                 if (track != null && controls != null) {

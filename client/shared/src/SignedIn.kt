@@ -125,15 +125,19 @@ internal fun SignedIn(
         player.start(songs.map { albumTrack(it.album, it.track) }, index, wave)
     }
 
-    fun wave() {
+    fun wave(expandPlayer: () -> Unit) {
         waveLoading = true
         waveError = null
         val previous = player.request
         scope.launch {
             try {
                 val songs = api.songs(endpoint, token)
-                if (songs.isEmpty()) waveError = "В библиотеке пока нет треков."
-                if (player.request === previous) playSongs(songs, 0, true)
+                if (songs.isEmpty()) {
+                    waveError = "В библиотеке пока нет треков."
+                } else if (player.request === previous) {
+                    playSongs(songs, 0, true)
+                    expandPlayer()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -301,7 +305,7 @@ internal fun SignedIn(
                 else -> openLibrary(release = track.album)
             }
         },
-    ) {
+    ) { expandPlayer ->
         ScreenBody(desktop, back) {
             val screenKey =
                 when {
@@ -422,7 +426,7 @@ internal fun SignedIn(
                                     onArtist = { openLibrary(selectedArtist = it) },
                                     onAlbum = { album = it },
                                     onPlaylists = { playlists = true },
-                                    onWave = ::wave,
+                                    onWave = { wave(expandPlayer) },
                                     waveLoading = waveLoading,
                                     waveError = waveError,
                                     onDownloads = { showDownloads = true },

@@ -167,10 +167,14 @@ pub(crate) async fn import_at_startup(
         .await?;
     }
     sqlx::query(
-        "INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
-         SELECT track_id, 'youtube', video_id, true, yandex_id IS NULL FROM unlinked_youtube_imports
+        "WITH pending AS (
+             SELECT u.*, y.yandex_audio FROM unlinked_youtube_imports u
+             JOIN youtube_imports y USING (video_id)
+         )
+         INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
+         SELECT track_id, 'youtube', video_id, NOT yandex_audio, yandex_id IS NULL FROM pending
          UNION ALL
-         SELECT track_id, 'yandex_music', yandex_id, false, true FROM unlinked_youtube_imports
+         SELECT track_id, 'yandex_music', yandex_id, yandex_audio, true FROM pending
          WHERE yandex_id IS NOT NULL
          ON CONFLICT DO NOTHING",
     )

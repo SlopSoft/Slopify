@@ -482,6 +482,7 @@ struct Single {
     album: String,
     track_number: i16,
     yandex_id: Option<String>,
+    yandex_audio: bool,
 }
 
 impl Single {
@@ -497,6 +498,7 @@ impl Single {
             || !safe(&meta.title)
             || !safe(&meta.album)
             || !(1..=32767).contains(&meta.number)
+            || (meta.yandex_audio && meta.yandex_id.is_empty())
             || meta.yandex_id.len() > 32
             || !meta.yandex_id.bytes().all(|c| c.is_ascii_digit())
             || meta.artist == STAGING_DIR
@@ -510,6 +512,7 @@ impl Single {
             release_year: meta.year as i16,
             album: meta.album,
             track_number: meta.number as i16,
+            yandex_audio: meta.yandex_audio,
             yandex_id: (!meta.yandex_id.is_empty()).then_some(meta.yandex_id),
         })
     }
@@ -573,7 +576,7 @@ async fn existing_import(
     id: &str,
 ) -> Result<Option<Single>, StatusCode> {
     let single = sqlx::query_as::<_, Single>(
-        "SELECT artist, title, release_year, album, track_number, yandex_id FROM youtube_imports WHERE video_id = $1",
+        "SELECT artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM youtube_imports WHERE video_id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -695,8 +698,8 @@ async fn publish_track(
         Err(e) => return Err(internal(e)),
     };
     let reserved = sqlx::query(
-        "INSERT INTO youtube_imports (video_id, artist, title, release_year, album, track_number, yandex_id)
-         SELECT $1, $2, $3, $4, $5, $6, $7
+        "INSERT INTO youtube_imports (video_id, artist, title, release_year, album, track_number, yandex_id, yandex_audio)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8
          WHERE NOT EXISTS (
              SELECT 1 FROM albums JOIN artists ON artists.id = albums.artist_id
              JOIN tracks ON tracks.album_id = albums.id
@@ -707,7 +710,8 @@ async fn publish_track(
          )
          ON CONFLICT (video_id) DO UPDATE
          SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year,
-             album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id",
+             album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id,
+             yandex_audio = EXCLUDED.yandex_audio",
     )
     .bind(id)
     .bind(&single.artist)
@@ -716,6 +720,7 @@ async fn publish_track(
     .bind(&single.album)
     .bind(single.track_number)
     .bind(&single.yandex_id)
+    .bind(single.yandex_audio)
     .execute(pool)
     .await
     .map_err(|error| match error.as_database_error() {
@@ -890,12 +895,20 @@ async fn index_single(
         track_id,
         "youtube",
         id,
-        true,
+        !single.yandex_audio,
         single.yandex_id.is_none(),
     )
     .await?;
     if let Some(key) = &single.yandex_id {
-        link_source(&mut tx, track_id, "yandex_music", key, false, true).await?;
+        link_source(
+            &mut tx,
+            track_id,
+            "yandex_music",
+            key,
+            single.yandex_audio,
+            true,
+        )
+        .await?;
     }
     tx.commit().await.map_err(internal)?;
     Ok(album)
@@ -1005,6 +1018,7 @@ mod tests {
                 release_year: 2025,
                 track_number: number,
                 yandex_id: Some(number.to_string()),
+                yandex_audio: number == 2,
             };
             let id = format!("{number:011}");
             let stage = root.join(&id);
@@ -1016,6 +1030,22 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(album["title"], "Release");
+            let provider: String = sqlx::query_scalar(
+                "SELECT provider FROM track_sources JOIN tracks ON tracks.id = track_id
+                 WHERE is_audio AND track_number = $1",
+            )
+            .bind(number)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                provider,
+                if number == 2 {
+                    "yandex_music"
+                } else {
+                    "youtube"
+                }
+            );
             assert_eq!(
                 linked_album(&pool, "yandex_music", &number.to_string())
                     .await
@@ -1029,7 +1059,6 @@ mod tests {
             b"00000000002"
         );
         assert!(dir.join("[103] Track 103.mp3").exists());
-        fs::remove_dir_all(root).await.unwrap();
         sqlx::query("DELETE FROM track_sources")
             .execute(&pool)
             .await
@@ -1039,6 +1068,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(recovered, 2);
+        crate::library::scan::import_at_startup(
+            &pool,
+            MediaRoots {
+                local: None,
+                downloads: Some(root.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        let providers: Vec<String> = sqlx::query_scalar(
+            "SELECT provider FROM track_sources JOIN tracks ON tracks.id = track_id
+             WHERE is_audio ORDER BY track_number",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(providers, ["yandex_music", "youtube"]);
+        fs::remove_dir_all(root).await.unwrap();
     }
 
     #[sqlx::test]
@@ -1051,6 +1098,7 @@ mod tests {
             album: "Album".into(),
             track_number: 1,
             yandex_id: None,
+            yandex_audio: false,
         };
         let id = "abcdefghijk";
         let album = index_single(&pool, FilePath::new(""), id, &single)

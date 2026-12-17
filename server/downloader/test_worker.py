@@ -1,7 +1,9 @@
+import io
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -59,9 +61,10 @@ class ProxyTests(unittest.TestCase):
 class DownloadTests(unittest.TestCase):
     def test_download_can_return_audio_when_the_thumbnail_is_missing(self):
         def download(_context, _deadline, *args):
+            if "--simulate" in args:
+                return {"title": "Track", "artist": "Artist", "release_year": 2026}
             template = args[args.index("-o") + 1]
             Path(template.replace("%(ext)s", "m4a")).write_bytes(b"source")
-            return {"title": "Track", "artist": "Artist", "release_year": 2026}
 
         def ffmpeg(_context, _deadline, *args):
             Path(args[-1]).write_bytes(b"audio")
@@ -87,7 +90,7 @@ class CatalogTests(unittest.TestCase):
         )
         self.track = SimpleNamespace(
             id="123", title="UNDERTAKER", version=None, duration_ms=180000,
-            artists_name=lambda: ["NIGYL"], artists=["NIGYL"], albums=[self.album],
+            get_download_info=lambda **kwargs: [], artists_name=lambda: ["NIGYL"], artists=["NIGYL"], albums=[self.album],
         )
         self.info = {"artist": "NIGYL", "track": "Undertaker", "duration": 181}
         self.client = Mock()
@@ -152,6 +155,8 @@ class CatalogTests(unittest.TestCase):
         self.client.search.side_effect = TimeoutError
 
         def download(_context, _deadline, *args):
+            if "--simulate" in args:
+                return self.info
             self.assertNotIn("--write-thumbnail", args)
             Path(args[args.index("-o") + 1].replace("%(ext)s", "m4a")).write_bytes(b"source")
             return self.info
@@ -165,9 +170,106 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([p.WhichOneof("part") for p in parts], ["metadata", "audio"])
         self.assertFalse(parts[0].metadata.yandex_id)
 
+    def audio_variant(self, bitrate, preview=False, codec="mp3"):
+        item = Mock(codec=codec, bitrate_in_kbps=bitrate, preview=preview,
+                    download_info_url="https://api.music.yandex.net/download")
+        item.get_direct_link.return_value = "https://music.storage.yandex.net/get-mp3/test"
+        return item
+
+    def import_audio(self, variants, data):
+        self.track.get_download_info = Mock(return_value=variants)
+        self.track.duration_ms = 3000
+        self.info["duration"] = 3
+        self.album.cover_uri = None
+        context = Mock()
+        context.time_remaining.return_value = None
+        downloader = Downloader("unused", test_vault())
+
+        def youtube(_context, _deadline, *args):
+            if "--simulate" not in args:
+                self.assertIn("--load-info-json", args)
+                path = args[args.index("-o") + 1].replace("%(ext)s", "wav")
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", path], check=True)
+            return self.info
+
+        with patch.object(downloader, "youtube", side_effect=youtube) as fetch, patch("catalog.build_opener") as opener:
+            response = io.BytesIO(data)
+            response.status = 200
+            response.length = None
+            opener.return_value.open.return_value = response
+            parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context))
+        self.assertIn("--simulate", fetch.call_args_list[0].args)
+        self.assertEqual(fetch.call_count, 1 if parts[0].metadata.yandex_audio else 2)
+        self.assertEqual(parts[0].metadata.yandex_id, "123")
+        return parts[0].metadata.yandex_audio, b"".join(part.audio for part in parts)
+
+    def test_rejects_untrusted_urls_and_short_http_responses(self):
+        item = self.audio_variant(320)
+        with tempfile.TemporaryDirectory() as root, patch("catalog.build_opener") as opener:
+            args = (item, Path(root) / "audio", 10, time.monotonic() + 5, lambda: True)
+            item.get_direct_link.return_value = "https://music.yandex.net.example.com/audio"
+            self.assertFalse(catalog.download_audio(*args))
+            opener.assert_not_called()
+            item.get_direct_link.return_value = "https://music.storage.yandex.net/audio"
+            for data, length in [(b"small", 8), (b"too much data", None), (b"large", 15)]:
+                response = io.BytesIO(data)
+                response.status = 200
+                response.length = length
+                opener.return_value.open.return_value = response
+                self.assertFalse(catalog.download_audio(*args))
+
+    def test_best_full_mp3_is_copied_without_downloading_youtube_audio(self):
+        low, high, preview = self.audio_variant(128), self.audio_variant(320), self.audio_variant(320, True)
+        data = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", "-b:a", "320k", "-f", "mp3", "-",
+        ])
+        expired = self.audio_variant(1000, codec="flac")
+        expired.get_direct_link.side_effect = TimeoutError
+        selected, audio = self.import_audio([preview, low, high, expired], data)
+        expired.get_direct_link.assert_called_once()
+        self.assertTrue(selected)
+        high.get_direct_link.assert_called_once()
+        low.get_direct_link.assert_not_called()
+        preview.get_direct_link.assert_not_called()
+        self.assertTrue(audio.startswith(b"ID3\x03"))
+
+        def audio_hash(mp3):
+            return subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", "-", "-map", "0:a", "-c", "copy", "-f", "hash", "-",
+            ], input=mp3)
+
+        self.assertEqual(audio_hash(audio), audio_hash(data))
+
+    def test_non_mp3_audio_is_converted(self):
+        for codec, container in [("flac", "flac"), ("aac", "adts")]:
+            with self.subTest(codec=codec):
+                data = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", "-f", container, "-",
+                ])
+                selected, audio = self.import_audio([self.audio_variant(900, codec=codec)], data)
+                self.assertTrue(selected)
+                self.assertTrue(audio.startswith(b"ID3\x03"))
+
+    def test_youtube_fallback_for_preview_partial_audio_and_unavailable_links(self):
+        short = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-f", "mp3", "-",
+        ])
+        preview = self.audio_variant(128, True)
+        expired = self.audio_variant(320)
+        expired.get_direct_link.side_effect = TimeoutError
+        unsafe = self.audio_variant(320)
+        unsafe.get_direct_link.return_value = "https://music.yandex.net.example.com/audio"
+        for item in [preview, self.audio_variant(320), expired, unsafe]:
+            with self.subTest(item=item):
+                selected, audio = self.import_audio([item], short)
+                self.assertFalse(selected)
+                self.assertTrue(audio.startswith(b"ID3\x03"))
+        preview.get_direct_link.assert_not_called()
 
     def test_mp3_tags_and_cover(self):
         def download(_context, _deadline, *args):
+            if "--simulate" in args:
+                return self.info
             path = args[args.index("-o") + 1].replace("%(ext)s", "wav")
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", path], check=True)
             return self.info

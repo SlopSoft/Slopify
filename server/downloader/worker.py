@@ -36,6 +36,45 @@ FFMPEG = ("ffmpeg", "-nostdin", "-v", "error")
 MP3 = ("-c:a", "libmp3lame", "-b:a", "192k")
 
 
+def yandex_audio(track, root, context, deadline, limit):
+    deadline = min(deadline, time.monotonic() + 30)
+    for variant in catalog.audio_variants(track):
+        if not context.is_active() or time.monotonic() >= deadline:
+            break
+        # Release partial files before trying another variant or falling back to YouTube.
+        with tempfile.TemporaryDirectory(dir=root) as directory:
+            source = Path(directory) / "source"
+            try:
+                if not catalog.download_audio(variant, source, MAX_AUDIO_BYTES, deadline, context.is_active):
+                    continue
+                audio = verified_audio(source, variant.codec, track.duration_ms, deadline, limit)
+                if audio and audio.stat().st_size <= limit:
+                    return audio.rename(root / "yandex.mp3")
+            except Exception as error:
+                print(f"Yandex Music variant unavailable ({type(error).__name__})")
+    return None
+
+
+def verified_audio(source, codec, duration_ms, deadline, limit):
+    # Decode to count actual samples. A truncated file can still advertise the full duration.
+    output = source.with_suffix(".mp3")
+    args = ("-f", "mp3") if codec == "mp3" else ("-format_whitelist", "aac,mov,flac")
+    if codec == "mp3":
+        target = ("-f", "null", "-")
+    else:
+        bitrate = next(rate for rate in (320, 256, 224, 192, 160) if rate * (duration_ms + 100) // 8 < limit)
+        target = ("-c:a", "libmp3lame", "-b:a", f"{bitrate}k", "-fs", str(limit), str(output))
+    result = subprocess.run(
+        [*FFMPEG, "-xerror", "-protocol_whitelist", "file", *args, "-i", str(source),
+         "-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-progress", "pipe:1", *target],
+        capture_output=True, timeout=min(15, deadline - time.monotonic()),
+    )
+    times = re.findall(rb"^out_time_us=(\d+)$", result.stdout, re.MULTILINE)
+    if result.returncode or not times or abs(int(times[-1]) - duration_ms * 1000) > 500000:
+        return None
+    return source if codec == "mp3" else output
+
+
 def audio_parts(path):
     with path.open("rb") as file:
         while chunk := file.read(CHUNK_BYTES):
@@ -223,20 +262,17 @@ class Downloader(service.DownloaderServicer):
         deadline = time.monotonic() + 140
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            info = self.youtube(
-                context, deadline, "--no-playlist", "--no-simulate",
-                "--dump-single-json", "--no-progress",
+            options = (
+                "--no-playlist", "--dump-single-json", "--no-progress",
                 "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                 "--max-filesize", "64M",
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
-                "-o", str(root / "source.%(ext)s"),
-                "--",
+            )
+            info = self.youtube(
+                context, deadline, *options, "--simulate", "--",
                 f"https://www.youtube.com/watch?v={request.video_id}",
             )
-            sources = list(root.glob("source.*"))
-            if len(sources) != 1:
-                context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")
             audio = root / "track.mp3"
             metadata = messages.TrackMetadata(
                 title=title(info), artist=artist(info), year=year(info),
@@ -256,6 +292,30 @@ class Downloader(service.DownloaderServicer):
                     image = catalog.cover_bytes(album, MAX_COVER_BYTES)
             except Exception as error:
                 print(f"Yandex Music metadata unavailable ({type(error).__name__})")
+            source = None
+            if metadata.yandex_id:
+                try:
+                    # Leave room for the cover and ID3 frames in the final MP3.
+                    limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
+                    source = yandex_audio(track, root, context, deadline, limit)
+                except Exception as error:
+                    print(f"Yandex Music audio unavailable ({type(error).__name__})")
+            if source:
+                metadata.yandex_audio = True
+                encoding = ("-c:a", "copy")
+            else:
+                # Reuse the resolved formats instead of extracting the video a second time.
+                details = root / "video.json"
+                details.write_text(json.dumps(info))
+                self.youtube(
+                    context, deadline, *options, "--no-simulate",
+                    "-o", str(root / "source.%(ext)s"), "--load-info-json", str(details),
+                )
+                sources = list(root.glob("source.*"))
+                if len(sources) != 1:
+                    context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")
+                source = sources[0]
+                encoding = MP3
             cover_input = ()
             cover_map = ()
             if image:
@@ -265,8 +325,8 @@ class Downloader(service.DownloaderServicer):
                 cover_map = ("-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic")
             run(
                 context, deadline, *FFMPEG, "-protocol_whitelist", "file,pipe",
-                "-i", str(sources[0]), *cover_input, "-map", "0:a:0", *cover_map,
-                "-map_metadata", "-1", *MP3,
+                "-i", str(source), *cover_input, "-map", "0:a:0", *cover_map,
+                "-map_metadata", "-1", *encoding,
                 "-id3v2_version", "3", "-metadata", f"title={metadata.title}",
                 "-metadata", f"album={metadata.album}", "-metadata", f"artist={metadata.artist}",
                 "-metadata", f"date={metadata.year}", "-metadata", f"track={metadata.number}", str(audio),

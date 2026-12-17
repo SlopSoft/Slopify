@@ -48,6 +48,7 @@ message TrackMetadata {
   string album = 4;
   uint32 number = 5;
   string yandex_id = 6;
+  bool yandex_audio = 7;
 }
 
 message DownloadPart {

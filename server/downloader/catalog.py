@@ -1,5 +1,7 @@
 import re
 import subprocess
+import time
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from yandex_music import Client
@@ -25,6 +27,43 @@ def cover_url(album):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+def audio_url(url):
+    parsed = urlsplit(url)
+    return parsed.scheme == "https" and re.fullmatch(
+        r"(?:[a-zA-Z0-9-]+\.)+(?:yandex\.net|yandex\.ru)", parsed.netloc,
+    )
+
+
+def audio_variants(track):
+    variants = [
+        item for item in track.get_download_info(timeout=TIMEOUT)
+        if item.preview is False and item.codec in ("mp3", "aac", "flac")
+        and audio_url(item.download_info_url)
+    ]
+    return sorted(variants, key=lambda item: (item.codec == "flac", item.bitrate_in_kbps, item.codec == "mp3"),
+                  reverse=True)
+
+
+def download_audio(variant, path, limit, deadline, active):
+    url = variant.get_direct_link(timeout=TIMEOUT, allow_redirects=False)
+    if not audio_url(url):
+        return False
+    with build_opener(NoRedirect).open(url, timeout=TIMEOUT) as response:
+        if response.status != 200 or (response.length or 0) > limit:
+            return False
+        with path.open("wb") as target:
+            while active() and time.monotonic() < deadline:
+                chunk = response.read1(65536)
+                if not chunk:
+                    if response.length in (0, None) and target.tell():
+                        return True
+                    break
+                if target.tell() + len(chunk) > limit:
+                    break
+                target.write(chunk)
+    return False
 
 
 def cover_bytes(album, limit):

@@ -511,7 +511,7 @@
     "/search/youtube/{id}/audio": {
       "get": {
         "operationId": "playYouTubeTrack",
-        "summary": "Get YouTube audio for playback from search",
+        "summary": "Play a YouTube search result, preferring a matching full track from Yandex Music",
         "security": [{ "sessionToken": [] }],
         "parameters": [{
           "in": "path",
@@ -562,7 +562,7 @@
     "/library/imports/youtube/{id}": {
       "put": {
         "operationId": "importYouTubeTrack",
-        "summary": "Add one YouTube track to the shared library",
+        "summary": "Import a YouTube search result, preferring a matching full track from Yandex Music",
         "security": [{ "sessionToken": [] }],
         "parameters": [{
           "in": "path",

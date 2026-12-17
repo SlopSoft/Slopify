@@ -69,12 +69,60 @@ internal data class LibraryTrack(
     val number: Int,
 )
 
+internal enum class SearchKind(
+    val label: String,
+) {
+    Track("Треки"),
+    Album("Альбомы"),
+    Artist("Артисты"),
+}
+
+internal data class OnlineResults(
+    val items: List<SearchTrack>,
+    val unavailable: String,
+)
+
 internal data class SearchTrack(
     val id: String,
     val title: String,
     val artist: String,
     val source: String,
-)
+    val album: String = "",
+    val coverUrl: String = "",
+    val fallback: String? = null,
+) {
+    val kind =
+        when (id.substringBefore('/')) {
+            "artist" -> SearchKind.Artist
+            "album" -> SearchKind.Album
+            else -> SearchKind.Track
+        }
+}
+
+internal fun onlineResults(body: String): OnlineResults {
+    val root = Json.parseToJsonElement(body).jsonObject
+    val items =
+        root.getValue("results").jsonArray.map { element ->
+            val item = element.jsonObject
+
+            fun field(name: String) = item[name]?.jsonPrimitive?.content.orEmpty()
+            val id = field("id")
+            require(onlineId.matches(id))
+            SearchTrack(
+                id,
+                field("title"),
+                field("artist"),
+                field("source"),
+                field("album"),
+                field("cover_url"),
+                field("fallback").takeIf { id.startsWith("yandex/") && it.startsWith("youtube/") && onlineId.matches(it) },
+            )
+        }
+    return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)
+}
+
+private val onlineId = Regex("youtube/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
+private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
 internal sealed interface TrackAudio {
     data class Local(
@@ -104,6 +152,19 @@ internal fun setupEndpoint(address: String): Url {
         throw SetupError("Для удалённого сервера нужен адрес с HTTPS.")
     }
     return Url("$base/setup")
+}
+
+internal class TrackUnavailable : Exception()
+
+internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T): T {
+    for (candidate in listOfNotNull(id, fallback)) {
+        try {
+            return action(candidate)
+        } catch (_: TrackUnavailable) {
+            continue
+        }
+    }
+    throw SetupError("Полная версия трека недоступна.")
 }
 
 internal class SetupApi {
@@ -197,7 +258,7 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         query: String,
-    ): List<Song> = searchResults(endpoint, token, "/library/search", query).map { song(it.jsonObject) }
+    ): List<Song> = Json.parseToJsonElement(searchResults(endpoint, token, "/library/search", query)).jsonArray.map { song(it.jsonObject) }
 
     suspend fun changePlaylist(
         endpoint: Url,
@@ -250,73 +311,68 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         query: String,
-    ): List<SearchTrack> =
-        searchResults(endpoint, token, "/search", query).map {
-            val result = it.jsonObject
-            SearchTrack(
-                result.getValue("id").jsonPrimitive.content,
-                result.getValue("title").jsonPrimitive.content,
-                result.getValue("artist").jsonPrimitive.content,
-                result.getValue("source").jsonPrimitive.content,
-            )
-        }
+        collection: SearchTrack?,
+    ): OnlineResults {
+        val kind = collection?.id?.substringBefore('/') ?: "all"
+        val value = collection?.id?.substringAfter('/') ?: query
+        return onlineResults(searchResults(endpoint, token, "/search/online", value, kind))
+    }
 
     private suspend fun searchResults(
         endpoint: Url,
         token: String,
         path: String,
         query: String,
-    ): JsonArray {
+        kind: String? = null,
+    ): String {
+        val fields =
+            buildJsonObject {
+                put("query", query)
+                if (kind != null) put("kind", kind)
+            }
         val response =
             client.post(apiEndpoint(endpoint, path)) {
                 bearerAuth(token)
                 contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put("query", query) }.toString())
+                setBody(fields.toString())
             }
         return when (response.status) {
-            HttpStatusCode.OK -> {
-                Json.parseToJsonElement(response.bodyAsText()).jsonArray
-            }
-
-            HttpStatusCode.NotFound -> {
-                throw SetupError("Поиск на этом сервере недоступен.")
-            }
-
-            else -> {
-                throw importError(response.status)
-            }
-        }
-    }
-
-    suspend fun importYouTubeTrack(
-        endpoint: Url,
-        token: String,
-        id: String,
-    ): LibraryAlbum {
-        val response =
-            client.put(apiEndpoint(endpoint, "/library/imports/youtube/$id")) {
-                bearerAuth(token)
-                timeout {
-                    requestTimeoutMillis = 170_000
-                    socketTimeoutMillis = 170_000
-                }
-            }
-        return when (response.status) {
-            HttpStatusCode.OK, HttpStatusCode.Created -> album(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
-            HttpStatusCode.NotFound -> throw SetupError("Этот трек недоступен для загрузки.")
+            HttpStatusCode.OK -> response.bodyAsText()
+            HttpStatusCode.NotFound -> throw SetupError("Поиск на этом сервере недоступен.")
             else -> throw importError(response.status)
         }
     }
 
-    suspend fun downloadYouTubeAudio(
+    suspend fun importTrack(
         endpoint: Url,
         token: String,
-        id: String,
+        track: SearchTrack,
+    ): LibraryAlbum =
+        track.withFallback { id ->
+            val response =
+                client.put(apiEndpoint(endpoint, "/library/imports/$id")) {
+                    bearerAuth(token)
+                    timeout {
+                        requestTimeoutMillis = 170_000
+                        socketTimeoutMillis = 170_000
+                    }
+                }
+            when (response.status) {
+                HttpStatusCode.OK, HttpStatusCode.Created -> album(Json.parseToJsonElement(response.bodyAsText()).jsonObject)
+                HttpStatusCode.NotFound -> throw TrackUnavailable()
+                else -> throw importError(response.status)
+            }
+        }
+
+    suspend fun downloadSearchAudio(
+        endpoint: Url,
+        token: String,
+        track: SearchTrack,
         progress: DownloadProgress,
         write: (ByteArray, Int) -> Unit,
-    ) {
+    ) = track.withFallback { id ->
         client
-            .prepareGet(apiEndpoint(endpoint, "/search/youtube/$id/audio")) {
+            .prepareGet(apiEndpoint(endpoint, "/search/$id/audio")) {
                 bearerAuth(token)
                 timeout {
                     requestTimeoutMillis = 170_000
@@ -325,7 +381,7 @@ internal class SetupApi {
             }.execute { response ->
                 when (response.status) {
                     HttpStatusCode.OK -> Unit
-                    HttpStatusCode.NotFound -> throw SetupError("Этот трек недоступен для воспроизведения.")
+                    HttpStatusCode.NotFound -> throw TrackUnavailable()
                     else -> throw importError(response.status)
                 }
                 val channel = response.bodyAsChannel()
@@ -352,7 +408,7 @@ internal class SetupApi {
             HttpStatusCode.Unauthorized -> SessionExpired()
             HttpStatusCode.Conflict -> SetupError("В библиотеке уже есть релиз с таким названием, исполнителем и годом.")
             HttpStatusCode.TooManyRequests -> SetupError("Сервер занят. Попробуйте ещё раз чуть позже.")
-            HttpStatusCode.BadGateway, HttpStatusCode.ServiceUnavailable -> SetupError("YouTube или загрузчик сейчас недоступен.")
+            HttpStatusCode.BadGateway, HttpStatusCode.ServiceUnavailable -> SetupError("Сервис сейчас недоступен.")
             HttpStatusCode.GatewayTimeout -> SetupError("Сервер не успел обработать запрос. Попробуйте ещё раз.")
             else -> SetupError("Не удалось обработать запрос. HTTP ${status.value}.")
         }
@@ -366,8 +422,16 @@ internal class SetupApi {
     suspend fun searchCover(
         endpoint: Url,
         token: String,
-        id: String,
-    ): ByteArray? = cover(endpoint, token, "/search/youtube/$id/cover")
+        track: SearchTrack,
+    ): ByteArray? {
+        if (track.id.startsWith("youtube/")) return cover(endpoint, token, "/search/${track.id}/cover")
+        if (!yandexCover.matches(track.coverUrl)) return null
+        return client.prepareGet(track.coverUrl).execute { response ->
+            val length = response.headers[HttpHeaders.ContentLength]?.toIntOrNull()
+            if (response.status != HttpStatusCode.OK || length == null || length !in 1..MAX_COVER_BYTES) return@execute null
+            response.bodyAsChannel().readByteArray(length)
+        }
+    }
 
     private suspend fun cover(
         endpoint: Url,

@@ -3,6 +3,7 @@ package slopsoft.slopify
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,9 +59,18 @@ internal class SearchState(
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var adding by mutableStateOf<String?>(null)
-    var results by mutableStateOf<List<SearchTrack>?>(null)
+    var results by mutableStateOf<OnlineResults?>(null)
+    var kind by mutableStateOf(SearchKind.Track)
+    var collection by mutableStateOf<SearchTrack?>(null)
+    var tracks by mutableStateOf<List<SearchTrack>?>(null)
     var added by mutableStateOf(emptyMap<String, LibraryAlbum>())
     var error by mutableStateOf<String?>(null)
+
+    fun closeCollection() {
+        collection = null
+        tracks = null
+        error = null
+    }
 }
 
 @Composable
@@ -67,9 +78,9 @@ internal fun Search(
     state: SearchState,
     searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
-    search: suspend (String) -> List<SearchTrack>,
-    add: suspend (String) -> LibraryAlbum,
-    loadCover: suspend (String) -> ByteArray?,
+    search: suspend (String, SearchTrack?) -> OnlineResults,
+    add: suspend (SearchTrack) -> LibraryAlbum,
+    loadCover: suspend (SearchTrack) -> ByteArray?,
     selectedPreview: String?,
     onPlay: (SearchTrack) -> Unit,
     onOpen: (LibraryAlbum) -> Unit,
@@ -93,12 +104,13 @@ internal fun Search(
         }
     }
 
-    fun submit() {
-        if (!canSearch) return
+    fun submit(collection: SearchTrack? = null) {
+        if (state.searching || state.adding != null || (collection == null && !canSearch)) return
         val submitted = state.query.trim()
         focus.clearFocus()
         state.searching = true
-        state.results = null
+        state.closeCollection()
+        if (collection == null) state.results = null
         state.songs = null
         state.scope.launch {
             try {
@@ -106,7 +118,21 @@ internal fun Search(
                     if (state.library) {
                         state.songs = searchLibrary(submitted)
                     } else {
-                        state.results = search(submitted)
+                        val results = search(submitted, collection)
+                        if (collection == null) {
+                            state.results = results
+                            state.kind =
+                                SearchKind.entries.firstOrNull { kind -> results.items.any { it.kind == kind } } ?: SearchKind.Track
+                        } else {
+                            state.collection = collection
+                            val matches =
+                                state.results
+                                    ?.items
+                                    .orEmpty()
+                                    .filter { it.fallback != null }
+                                    .associateBy { it.id }
+                            state.tracks = results.items.map { matches[it.id] ?: it }
+                        }
                     }
                 }
             } finally {
@@ -125,12 +151,12 @@ internal fun Search(
                     onClick = {
                         if (state.library != library) {
                             state.library = library
-                            state.error = null
+                            state.closeCollection()
                             state.songs = null
                             state.results = null
                         }
                     },
-                    label = { Text(if (library) "Библиотека" else "YouTube") },
+                    label = { Text(if (library) "Библиотека" else "Онлайн") },
                 )
             }
         }
@@ -142,13 +168,13 @@ internal fun Search(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = { if (it.length <= 150) state.query = it },
-                label = { Text(if (state.library) "Трек, альбом или артист" else "Поиск на YouTube") },
+                label = { Text("Трек, альбом или артист") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 modifier = Modifier.weight(1f),
             )
-            Button(enabled = canSearch, onClick = ::submit) { Text("Найти") }
+            Button(enabled = canSearch, onClick = { submit() }) { Text("Найти") }
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.searching) {
@@ -174,19 +200,51 @@ internal fun Search(
                 }
             }
         }
-        state.results?.let { tracks ->
-            if (tracks.isEmpty()) {
-                Text("Подходящих треков не найдено.")
+        state.results?.takeUnless { state.searching }?.let { results ->
+            val collection = state.collection
+            if (collection == null) {
+                if (results.unavailable.isNotBlank()) Text("Сервис «${results.unavailable}» недоступен.")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (kind in SearchKind.entries) {
+                        FilterChip(
+                            selected = kind == state.kind,
+                            onClick = { state.kind = kind },
+                            enabled = state.adding == null && results.items.any { it.kind == kind },
+                            label = { Text(kind.label) },
+                        )
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = state::closeCollection) { Text("К результатам") }
+                    Text(collection.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
+            val tracks = state.tracks ?: results.items.filter { it.kind == state.kind }
+            if (tracks.isEmpty()) Text("Ничего не найдено.")
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(tracks, key = SearchTrack::id) { track ->
+                    if (track.kind != SearchKind.Track) {
+                        ListItem(
+                            headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(listOf(track.artist, track.source).filter { it.isNotBlank() }.joinToString(" · ")) },
+                            trailingContent = { Text("Треки", color = MaterialTheme.colorScheme.primary) },
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { submit(track) },
+                        )
+                        return@items
+                    }
                     ListItem(
                         headlineContent = { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text("${track.artist} · ${track.source}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        overlineContent = { Text(if (track.fallback == null) track.source else "${track.source} · YouTube") },
+                        supportingContent = {
+                            val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
+                            Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         modifier = Modifier.clip(RoundedCornerShape(12.dp)),
                         leadingContent = {
-                            val cover = rememberCover(track.id, { loadCover(track.id) }, onSessionExpired)
+                            val cover = rememberCover(track.id, { loadCover(track) }, onSessionExpired)
                             SearchPlayButton(track.title, cover, enabled = selectedPreview != track.id) { onPlay(track) }
                         },
                         trailingContent = {
@@ -198,7 +256,7 @@ internal fun Search(
                                     state.adding = track.id
                                     state.scope.launch {
                                         try {
-                                            runRequest { state.added = state.added + (track.id to add(track.id)) }
+                                            runRequest { state.added = state.added + (track.id to add(track)) }
                                         } finally {
                                             state.adding = null
                                         }

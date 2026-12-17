@@ -375,6 +375,53 @@
         }
       }
     },
+    "/search/online": {
+      "post": {
+        "operationId": "searchOnline",
+        "summary": "Search YouTube and Yandex Music or list tracks for a Yandex album or artist",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "required": ["query"],
+            "properties": {
+              "query": { "type": "string", "minLength": 1, "maxLength": 150, "description": "Search text or numeric album or artist ID." },
+              "kind": { "type": "string", "enum": ["all", "album", "artist"], "default": "all" }
+            }
+          } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Results grouped by ID prefix. An unavailable service is named if only one search succeeded.",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["results", "unavailable"],
+              "properties": {
+                "unavailable": { "type": "string", "enum": ["", "YouTube", "Яндекс Музыка"] },
+                "results": { "type": "array", "items": {
+                  "type": "object", "required": ["id", "title", "artist", "source"],
+                  "properties": {
+                    "id": { "type": "string", "pattern": "^(youtube/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(album|artist)/[0-9]{1,32})$" },
+                    "title": { "type": "string" },
+                    "artist": { "type": "string" },
+                    "album": { "type": "string" },
+                    "source": { "type": "string", "enum": ["YouTube", "Яндекс Музыка"] },
+                    "cover_url": { "type": "string" },
+                    "fallback": { "type": "string", "pattern": "^youtube/[A-Za-z0-9_-]{11}$" }
+                  }
+                } }
+              }
+            } } }
+          },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "Search is disabled." },
+          "422": { "description": "Invalid query or kind." },
+          "429": { "description": "Too many active searches." },
+          "502": { "description": "Search failed." },
+          "503": { "description": "Search is unavailable." },
+          "504": { "description": "Search timed out." }
+        }
+      }
+    },
     "/search": {
       "post": {
         "operationId": "searchTracks",
@@ -508,6 +555,32 @@
         }
       }
     },
+    "/search/yandex/{id}/audio": {
+      "get": {
+        "operationId": "playYandexTrack",
+        "summary": "Play a Yandex Music track by track ID and album ID",
+        "security": [{ "sessionToken": [] }],
+        "parameters": [{
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": { "type": "string", "pattern": "^[0-9]{1,32}-[0-9]{1,32}$" }
+        }],
+        "responses": {
+          "200": {
+            "description": "MP3 audio for playback without creating a library entry.",
+            "content": { "audio/mpeg": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "Playback is disabled or the full track is unavailable." },
+          "422": { "description": "Invalid track or album ID." },
+          "429": { "description": "A playback request is already in progress." },
+          "502": { "description": "Yandex Music or downloader request failed." },
+          "503": { "description": "The downloader could not accept the request." },
+          "504": { "description": "The playback request timed out." }
+        }
+      }
+    },
     "/search/youtube/{id}/audio": {
       "get": {
         "operationId": "playYouTubeTrack",
@@ -556,6 +629,37 @@
           "502": { "description": "YouTube or downloader request failed." },
           "503": { "description": "The downloader could not accept the request." },
           "504": { "description": "The thumbnail request timed out." }
+        }
+      }
+    },
+    "/library/imports/yandex/{id}": {
+      "put": {
+        "operationId": "importYandexTrack",
+        "summary": "Import a Yandex Music track by track ID and album ID",
+        "security": [{ "sessionToken": [] }],
+        "parameters": [{
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": { "type": "string", "pattern": "^[0-9]{1,32}-[0-9]{1,32}$" }
+        }],
+        "responses": {
+          "200": {
+            "description": "The track is already in the library.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
+          },
+          "201": {
+            "description": "The track has been imported into the library.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LibraryAlbum" } } }
+          },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "Import is disabled or the full track is unavailable." },
+          "409": { "description": "A different release already uses this library location." },
+          "422": { "description": "Invalid track or album ID." },
+          "429": { "description": "An import is already in progress." },
+          "502": { "description": "Yandex Music or downloader request failed." },
+          "503": { "description": "The downloader could not accept the request." },
+          "504": { "description": "The import timed out." }
         }
       }
     },

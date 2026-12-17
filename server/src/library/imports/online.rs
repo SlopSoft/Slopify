@@ -1,0 +1,218 @@
+use std::collections::HashSet;
+
+use super::*;
+
+pub(super) async fn search(
+    State(pool): State<PgPool>,
+    Extension(imports): Extension<Arc<Imports>>,
+    headers: HeaderMap,
+    Json(fields): Json<HashMap<String, String>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (account, _) = music_session(&pool, &headers).await?;
+    let mut request = search_request(&fields, account)?;
+    let kind = fields.get("kind").map_or("all", String::as_str);
+    match kind {
+        "all" => (),
+        "artist" | "album" if catalog_id(&request.get_ref().query) => (),
+        _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+    }
+    request.get_mut().kind = kind.to_owned();
+    let _permit = imports.searches.try_acquire().map_err(busy)?;
+    let yandex = async {
+        request.get_mut().credential = credential(&pool, &imports, account).await?;
+        imports
+            .downloader
+            .clone()
+            .search_yandex(request)
+            .await
+            .map(|r| r.into_inner().tracks)
+            .map_err(upstream)
+    };
+    let youtube = async {
+        if kind != "all" {
+            return Ok(vec![]);
+        }
+        imports
+            .downloader
+            .clone()
+            .search(search_request(&fields, account)?)
+            .await
+            .map(|r| r.into_inner().results)
+            .map_err(upstream)
+    };
+    let (music, videos) = tokio::join!(
+        timeout(SEARCH_TIMEOUT, yandex),
+        timeout(SEARCH_TIMEOUT, youtube)
+    );
+    let music = music.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    let videos = videos.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    if let Err(status) = &music
+        && (kind != "all" || videos.is_err())
+    {
+        return Err(*status);
+    }
+    let missing = if music.is_err() {
+        "Яндекс Музыка"
+    } else if videos.is_err() {
+        "YouTube"
+    } else {
+        ""
+    };
+    let results = merge(music.unwrap_or_default(), videos.unwrap_or_default());
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(HashMap::from([
+            ("results", JsonValue::Array(results)),
+            ("unavailable", missing.into()),
+        ])),
+    ))
+}
+
+fn normalized(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn same_recording(track: &proto::YandexTrack, video: &proto::SearchResult) -> bool {
+    if track.kind != "track"
+        || video.duration_ms == 0
+        || track.duration_ms.abs_diff(video.duration_ms) > 2000
+    {
+        return false;
+    }
+    let artist = normalized(&track.artist);
+    if normalized(video.artist.trim_end_matches(" - Topic")) != artist {
+        return false;
+    }
+    let title = normalized(&video.title);
+    let title = title.strip_suffix(" (official audio)").unwrap_or(&title);
+    let expected = normalized(&track.title);
+    title == expected
+        || [" - ", " — ", " – "]
+            .iter()
+            .any(|sep| title == format!("{artist}{sep}{expected}"))
+}
+
+fn merge(music: Vec<proto::YandexTrack>, videos: Vec<proto::SearchResult>) -> Vec<JsonValue> {
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+    let mut tracks = Vec::new();
+    for item in &music {
+        if !catalog_id(&item.id) {
+            continue;
+        }
+        let id = match item.kind.as_str() {
+            "track" if catalog_id(&item.album_id) => {
+                format!("yandex/{}-{}", item.id, item.album_id)
+            }
+            "artist" | "album" => format!("{}/{}", item.kind, item.id),
+            _ => continue,
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if item.kind == "track" {
+            tracks.push((results.len(), item));
+        }
+        results.push(JsonValue::Object(
+            [
+                ("id".into(), id.into()),
+                ("title".into(), item.title.clone().into()),
+                ("artist".into(), item.artist.clone().into()),
+                ("album".into(), item.album.clone().into()),
+                ("source".into(), "Яндекс Музыка".into()),
+                ("cover_url".into(), item.cover_url.clone().into()),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+    }
+    for video in videos {
+        let id = format!("youtube/{}", video.video_id);
+        if !video_id(&video.video_id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        let mut matches = tracks
+            .iter()
+            .filter(|(_, track)| same_recording(track, &video));
+        if let Some((index, _)) = matches.next()
+            && matches.next().is_none()
+        {
+            if results[*index].get("fallback").is_none() {
+                results[*index]["fallback"] = id.into();
+            }
+            continue;
+        }
+        results.push(JsonValue::Object(
+            [
+                ("id".into(), id.into()),
+                ("title".into(), video.title.into()),
+                ("artist".into(), video.artist.into()),
+                ("source".into(), "YouTube".into()),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_versions_separate_and_merges_only_unique_matches() {
+        let song = proto::YandexTrack {
+            kind: "track".into(),
+            id: "12".into(),
+            album_id: "34".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            duration_ms: 135000,
+            ..Default::default()
+        };
+        let video = proto::SearchResult {
+            video_id: "abcdefghijk".into(),
+            title: "ARTIST - Song (Official Audio)".into(),
+            artist: "Artist - Topic".into(),
+            duration_ms: 136000,
+        };
+        let results = merge(vec![song.clone()], vec![video.clone()]);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], "yandex/12-34");
+        assert_eq!(results[0]["fallback"], "youtube/abcdefghijk");
+        for different in [
+            proto::SearchResult {
+                duration_ms: 138000,
+                ..video.clone()
+            },
+            proto::SearchResult {
+                artist: "Other".into(),
+                ..video.clone()
+            },
+            proto::SearchResult {
+                title: "Song (Live)".into(),
+                ..video.clone()
+            },
+        ] {
+            assert_eq!(merge(vec![song.clone()], vec![different]).len(), 2);
+        }
+        let other = proto::YandexTrack {
+            album_id: "35".into(),
+            ..song.clone()
+        };
+        assert_eq!(merge(vec![song, other], vec![video]).len(), 3);
+    }
+
+    #[test]
+    fn validates_external_ids_before_using_them_as_paths() {
+        assert_eq!(import_key("yandex", "12-34").unwrap(), "yandex:12-34");
+        assert!(import_key("yandex", "../34").is_err());
+        assert!(import_key("youtube", "12-34").is_err());
+        assert!(import_key("unknown", "abcdefghijk").is_err());
+    }
+}

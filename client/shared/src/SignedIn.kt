@@ -238,6 +238,10 @@ internal fun SignedIn(
     val inLibrary = tab == AppTab.Library
     val back: (() -> Unit)? =
         when {
+            tab == AppTab.Search && search.collection != null && !search.searching -> {
+                search::closeCollection
+            }
+
             inLibrary && adding != null -> {
                 ::finishAdding
             }
@@ -310,8 +314,8 @@ internal fun SignedIn(
                             state = search,
                             searchLibrary = { api.searchLibrary(endpoint, token, it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
-                            search = { api.search(endpoint, token, it) },
-                            add = { api.importYouTubeTrack(endpoint, token, it).also { refresh++ } },
+                            search = { query, collection -> api.search(endpoint, token, query, collection) },
+                            add = { api.importTrack(endpoint, token, it).also { refresh++ } },
                             loadCover = { api.searchCover(endpoint, token, it) },
                             selectedPreview = player.request?.track?.previewId,
                             onPlay = { track ->
@@ -321,10 +325,10 @@ internal fun SignedIn(
                                         artist = track.artist,
                                         collection = track.source,
                                         previewId = track.id,
-                                        cover = { api.searchCover(endpoint, token, track.id) },
+                                        cover = { api.searchCover(endpoint, token, track) },
                                         load = { file, progress ->
                                             storage.loadPreview(checkNotNull(file)) { write ->
-                                                api.downloadYouTubeAudio(endpoint, token, track.id, progress, write)
+                                                api.downloadSearchAudio(endpoint, token, track, progress, write)
                                             }
                                         },
                                     ),

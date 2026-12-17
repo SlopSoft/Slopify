@@ -31,6 +31,8 @@ use super::{
 };
 use crate::session::authenticated_username;
 
+mod online;
+
 mod proto {
     tonic::include_proto!("slopify.downloader.v3");
 }
@@ -90,17 +92,18 @@ pub(crate) async fn routes(
     });
     Ok(Router::new()
         .route("/search", post(search))
+        .route("/search/online", post(online::search))
         .route("/search/yandex", post(search_yandex))
         .route("/me/yandex", post(yandex_login))
         .route(
-            "/search/youtube/{id}/audio",
+            "/search/{provider}/{id}/audio",
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route(
             "/search/youtube/{id}/cover",
             get(thumbnail).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
-        .route("/library/imports/youtube/{id}", put(add))
+        .route("/library/imports/{provider}/{id}", put(add))
         .layer(DefaultBodyLimit::max(2048))
         .layer(Extension(imports)))
 }
@@ -264,6 +267,7 @@ fn search_request(
     let mut request = Request::new(SearchRequest {
         query: query.to_owned(),
         credential: None,
+        kind: String::new(),
         account_id,
     });
     request.set_timeout(SEARCH_TIMEOUT);
@@ -345,13 +349,11 @@ async fn search(
 async fn preview(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
-    Path(id): Path<String>,
+    Path((provider, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
-    if !video_id(&id) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let id = import_key(&provider, &id)?;
     let _permit = imports.previews.try_acquire().map_err(busy)?;
     let (file, metadata) = match existing_import(&pool, &imports, &id).await? {
         Some(single) => {
@@ -423,13 +425,11 @@ async fn thumbnail(
 async fn add(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
-    Path(id): Path<String>,
+    Path((provider, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
-    if !video_id(&id) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let id = import_key(&provider, &id)?;
     // Finish publishing even if the HTTP client cancels or disconnects.
     let (album, added) = tokio::spawn(async move {
         let _permit = imports.downloads.try_acquire().map_err(busy)?;
@@ -446,6 +446,28 @@ async fn add(
         [(header::CACHE_CONTROL, "no-store")],
         Json(album),
     ))
+}
+
+fn catalog_id(id: &str) -> bool {
+    (1..=32).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn import_key(provider: &str, id: &str) -> Result<String, StatusCode> {
+    match provider {
+        "youtube" if video_id(id) => Ok(id.to_owned()),
+        "yandex"
+            if id
+                .split_once('-')
+                .is_some_and(|(t, a)| catalog_id(t) && catalog_id(a)) =>
+        {
+            Ok(format!("yandex:{id}"))
+        }
+        _ => Err(StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+fn yandex_ids(key: &str) -> Option<(&str, &str)> {
+    key.strip_prefix("yandex:")?.split_once('-')
 }
 
 fn video_id(id: &str) -> bool {
@@ -536,7 +558,12 @@ async fn import_track(
     id: &str,
     account_id: i64,
 ) -> Result<(JsonValue, bool), StatusCode> {
-    if let Some(album) = linked_album(pool, "youtube", id).await.map_err(internal)? {
+    let (provider, external) =
+        yandex_ids(id).map_or(("youtube", id), |(track, _)| ("yandex_music", track));
+    if let Some(album) = linked_album(pool, provider, external)
+        .await
+        .map_err(internal)?
+    {
         return Ok((album, false));
     }
     if let Some(single) = existing_import(pool, imports, id).await? {
@@ -545,6 +572,18 @@ async fn import_track(
 
     let prepared = prepare_track(pool, imports, id, account_id).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
+    if let Some(key) = &single.yandex_id
+        && let Some(album) = linked_album(pool, "yandex_music", key)
+            .await
+            .map_err(internal)?
+    {
+        return Ok((album, false));
+    }
+    if let Some((track, _)) = yandex_ids(id)
+        && (!single.yandex_audio || single.yandex_id.as_deref() != Some(track))
+    {
+        return Err(BAD_GATEWAY);
+    }
     let stage = imports.root.join(STAGING_DIR).join(id);
     reset_staging(&stage).await.map_err(internal)?;
     fs::create_dir(&stage).await.map_err(internal)?;
@@ -576,9 +615,11 @@ async fn existing_import(
     id: &str,
 ) -> Result<Option<Single>, StatusCode> {
     let single = sqlx::query_as::<_, Single>(
-        "SELECT artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM youtube_imports WHERE video_id = $1",
+        "SELECT artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports
+         WHERE import_key = $1 OR yandex_id = $2",
     )
     .bind(id)
+    .bind(yandex_ids(id).map(|(track, _)| track))
     .fetch_optional(pool)
     .await
     .map_err(internal)?;
@@ -698,7 +739,7 @@ async fn publish_track(
         Err(e) => return Err(internal(e)),
     };
     let reserved = sqlx::query(
-        "INSERT INTO youtube_imports (video_id, artist, title, release_year, album, track_number, yandex_id, yandex_audio)
+        "INSERT INTO media_imports (import_key, artist, title, release_year, album, track_number, yandex_id, yandex_audio)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8
          WHERE NOT EXISTS (
              SELECT 1 FROM albums JOIN artists ON artists.id = albums.artist_id
@@ -708,7 +749,7 @@ async fn publish_track(
          ) AND NOT EXISTS (
              SELECT 1 FROM track_sources WHERE provider = 'yandex_music' AND external_id = $7
          )
-         ON CONFLICT (video_id) DO UPDATE
+         ON CONFLICT (import_key) DO UPDATE
          SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year,
              album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id,
              yandex_audio = EXCLUDED.yandex_audio",
@@ -770,8 +811,15 @@ async fn download(
     id: &str,
     account_id: i64,
 ) -> Result<Streaming<DownloadPart>, StatusCode> {
+    let (track, album) = yandex_ids(id).unwrap_or_default();
     let mut request = Request::new(DownloadRequest {
-        video_id: id.to_owned(),
+        video_id: if track.is_empty() {
+            id.to_owned()
+        } else {
+            String::new()
+        },
+        yandex_id: track.to_owned(),
+        album_id: album.to_owned(),
         credential: credential(pool, imports, account_id).await?,
         account_id,
     });
@@ -890,15 +938,17 @@ async fn index_single(
     if stored != audio {
         return Err(StatusCode::CONFLICT);
     }
-    link_source(
-        &mut tx,
-        track_id,
-        "youtube",
-        id,
-        !single.yandex_audio,
-        single.yandex_id.is_none(),
-    )
-    .await?;
+    if yandex_ids(id).is_none() {
+        link_source(
+            &mut tx,
+            track_id,
+            "youtube",
+            id,
+            !single.yandex_audio,
+            single.yandex_id.is_none(),
+        )
+        .await?;
+    }
     if let Some(key) = &single.yandex_id {
         link_source(
             &mut tx,
@@ -1010,7 +1060,7 @@ mod tests {
     async fn publish_album(pool: PgPool) {
         let root = std::env::temp_dir().join(format!("slopify-album-{}", std::process::id()));
         fs::create_dir(&root).await.unwrap();
-        for number in [2, 103] {
+        for number in [2, 103, 104] {
             let single = Single {
                 artist: "Artist".into(),
                 title: format!("Track {number}"),
@@ -1018,9 +1068,13 @@ mod tests {
                 release_year: 2025,
                 track_number: number,
                 yandex_id: Some(number.to_string()),
-                yandex_audio: number == 2,
+                yandex_audio: number != 103,
             };
-            let id = format!("{number:011}");
+            let id = if number == 104 {
+                "yandex:104-25".to_owned()
+            } else {
+                format!("{number:011}")
+            };
             let stage = root.join(&id);
             fs::create_dir(&stage).await.unwrap();
             fs::write(root.join(single.filename()), id.as_bytes())
@@ -1040,7 +1094,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 provider,
-                if number == 2 {
+                if number != 103 {
                     "yandex_music"
                 } else {
                     "youtube"
@@ -1063,11 +1117,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM unlinked_youtube_imports")
+        let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM unlinked_media_imports")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(recovered, 2);
+        assert_eq!(recovered, 3);
         crate::library::scan::import_at_startup(
             &pool,
             MediaRoots {
@@ -1084,7 +1138,10 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(providers, ["yandex_music", "youtube"]);
+        assert_eq!(providers, ["yandex_music", "youtube", "yandex_music"]);
+        let links: i64 = sqlx::query_scalar("SELECT count(*) FROM track_sources JOIN tracks ON tracks.id=track_id WHERE track_number=104")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(links, 1);
         fs::remove_dir_all(root).await.unwrap();
     }
 

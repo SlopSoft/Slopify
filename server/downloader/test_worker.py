@@ -105,6 +105,48 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(result.tracks[0].id, "123")
         self.assertEqual(result.tracks[0].cover_url, "https://avatars.yandex.net/get-music-content/123/abc/600x600")
 
+    def test_online_search_and_open_collections(self):
+        self.album.artists = self.track.artists
+        self.album.artists_name = self.track.artists_name
+        self.album.volumes = [[self.track]]
+        self.client.albums_with_tracks.return_value = self.album
+        self.client.artists_tracks.return_value.tracks = [self.track]
+        self.client.search.return_value.albums.results = [self.album]
+        self.client.search.return_value.artists.results = [SimpleNamespace(id=9, name="NIGYL")]
+        downloader = Downloader(None, test_vault())
+        results = downloader.SearchYandex(messages.SearchRequest(query="NIGYL", kind="all"), Mock())
+        self.assertEqual([t.kind for t in results.tracks], ["artist", "album", "track"])
+        for kind, key in [("artist", "9"), ("album", "321")]:
+            result = downloader.SearchYandex(messages.SearchRequest(query=key, kind=kind), Mock())
+            self.assertEqual(result.tracks[0], results.tracks[-1])
+
+    def test_direct_yandex_download_never_calls_youtube(self):
+        self.album.cover_uri = None
+        self.client.tracks.return_value = [self.track]
+        downloader = Downloader(None, test_vault())
+        request = messages.DownloadRequest(yandex_id="123", album_id="321")
+        context = Mock()
+        context.abort.side_effect = RuntimeError
+
+        def audio(_track, root, *_args):
+            source = root / "yandex.mp3"
+            source.write_bytes(b"mp3")
+            return source
+
+        def encode(_context, _deadline, *args):
+            Path(args[-1]).write_bytes(b"tagged")
+
+        with patch.object(downloader, "youtube") as youtube, patch("worker.yandex_audio", side_effect=audio), \
+                patch("worker.run", side_effect=encode):
+            parts = list(downloader.Download(request, context))
+            self.assertTrue(parts[0].metadata.yandex_audio)
+            self.assertEqual(parts[0].metadata.yandex_id, "123")
+            self.assertEqual(parts[1].audio, b"tagged")
+            request.album_id = "999"
+            with self.assertRaises(RuntimeError):
+                list(downloader.Download(request, context))
+            youtube.assert_not_called()
+
     def test_cover_hosts(self):
         self.album.cover_uri = "music-avatars.music.yandex.net/get-music-content/123/abc/%%"
         self.assertEqual(catalog.cover_url(self.album), "https://music-avatars.music.yandex.net/get-music-content/123/abc/600x600")

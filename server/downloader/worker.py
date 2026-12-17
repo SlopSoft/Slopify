@@ -215,7 +215,7 @@ class Downloader(service.DownloaderServicer):
             ):
                 seen.add(video_id)
                 results.append(messages.SearchResult(
-                    video_id=video_id, title=title(entry), artist=artist(entry),
+                    video_id=video_id, title=title(entry), artist=artist(entry), duration_ms=round(duration * 1000),
                 ))
         return messages.SearchResponse(results=results)
 
@@ -223,16 +223,32 @@ class Downloader(service.DownloaderServicer):
         query = request.query.strip()
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
+        if request.kind in ("artist", "album") and not re.fullmatch(r"[0-9]{1,32}", query):
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid catalog ID")
         try:
-            tracks = catalog.search_tracks(catalog.Client(self.vault.access(request)), query)
-            return messages.YandexResults(tracks=[
-                messages.YandexTrack(
-                    id=str(track.id), title=catalog.full_title(track),
-                    artist=", ".join(track.artists_name()), duration_ms=track.duration_ms,
-                    album=catalog.full_title(track.albums[0]), year=track.albums[0].year or 0,
-                    cover_url=catalog.cover_url(track.albums[0]),
-                ) for track in tracks[:15]
-            ])
+            client = catalog.Client(self.vault.access(request))
+            response = messages.YandexResults()
+            for kind, item, album in catalog.online_results(client, query, request.kind):
+                if not re.fullmatch(r"[0-9]{1,32}", str(item.id)):
+                    continue
+                if kind == "artist":
+                    if item.name:
+                        response.tracks.add(kind=kind, id=str(item.id), title=label(item.name, ""))
+                    continue
+                if not item.title or not album.title or not item.artists:
+                    continue
+                if kind == "track" and not 0 < (item.duration_ms or 0) <= MAX_DURATION * 1000:
+                    continue
+                response.tracks.add(
+                    kind=kind, id=str(item.id), title=catalog.full_title(item)[:150],
+                    artist=", ".join(item.artists_name())[:150],
+                    duration_ms=item.duration_ms if kind == "track" else 0,
+                    album=catalog.full_title(album)[:150], year=album.year or 0,
+                    album_id=str(album.id), cover_url=catalog.cover_url(album),
+                )
+                if len(response.tracks) >= 100:
+                    break
+            return response
         except Exception:
             context.abort(grpc.StatusCode.UNAVAILABLE, "Yandex Music search failed")
 
@@ -257,7 +273,12 @@ class Downloader(service.DownloaderServicer):
         return messages.ThumbnailResponse(jpeg=jpeg)
 
     def Download(self, request, context):
-        if not VIDEO_ID.fullmatch(request.video_id):
+        direct = bool(request.yandex_id)
+        if direct:
+            if request.video_id or not all(re.fullmatch(r"[0-9]{1,32}", value)
+                                           for value in (request.yandex_id, request.album_id)):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid Yandex Music ID")
+        elif not VIDEO_ID.fullmatch(request.video_id):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube video ID")
         deadline = time.monotonic() + 140
         with tempfile.TemporaryDirectory() as directory:
@@ -269,7 +290,7 @@ class Downloader(service.DownloaderServicer):
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
             )
-            info = self.youtube(
+            info = {} if direct else self.youtube(
                 context, deadline, *options, "--simulate", "--",
                 f"https://www.youtube.com/watch?v={request.video_id}",
             )
@@ -280,7 +301,13 @@ class Downloader(service.DownloaderServicer):
             )
             image = None
             try:
-                match = catalog.match_track(self.vault.access(request), info)
+                token = self.vault.access(request)
+                if direct:
+                    match = catalog.direct_track(catalog.Client(token), request.yandex_id, request.album_id)
+                    if match and not 0 < (match[0].duration_ms or 0) <= MAX_DURATION * 1000:
+                        match = None
+                else:
+                    match = catalog.match_track(token, info)
                 if match:
                     track, album, number = match
                     metadata = messages.TrackMetadata(
@@ -304,6 +331,8 @@ class Downloader(service.DownloaderServicer):
                 metadata.yandex_audio = True
                 encoding = ("-c:a", "copy")
             else:
+                if direct:
+                    context.abort(grpc.StatusCode.NOT_FOUND, "Full track unavailable on Yandex Music")
                 # Reuse the resolved formats instead of extracting the video a second time.
                 details = root / "video.json"
                 details.write_text(json.dumps(info))

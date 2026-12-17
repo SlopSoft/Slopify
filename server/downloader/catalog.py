@@ -143,6 +143,10 @@ def match_track(token, info):
     if len(candidates) != 1:
         return None
     track, album = next(iter(candidates.values()))
+    return release_track(client, track, album)
+
+
+def release_track(client, track, album):
     if not album.title or not album.year:
         return None
     position = album.track_position
@@ -159,3 +163,43 @@ def match_track(token, info):
     if not 1 <= number <= 32767 or not 1 <= album.year <= 9999:
         return None
     return track, album, number
+
+
+def direct_track(client, track_id, album_id):
+    tracks = client.tracks([f"{track_id}:{album_id}"], timeout=TIMEOUT)
+    for track in tracks:
+        if str(track.id) != track_id or not track.title or not track.artists:
+            continue
+        for album in track.albums:
+            if str(album.id) == album_id:
+                return release_track(client, track, album)
+    return None
+
+
+def online_results(client, query, kind):
+    if kind == "album":
+        album = client.albums_with_tracks(query, timeout=TIMEOUT)
+        if album and str(album.id) == query:
+            for volume in album.volumes or []:
+                for track in volume:
+                    yield "track", track, album
+        return
+    if kind == "artist":
+        page = client.artists_tracks(query, page_size=50, timeout=TIMEOUT)
+        tracks = page.tracks if page else []
+    elif kind == "all":
+        result = client.search(query, type_="all", nocorrect=True, timeout=TIMEOUT)
+        if not result:
+            return
+        if result.artists:
+            for artist in (result.artists.results or [])[:10]:
+                yield "artist", artist, None
+        if result.albums:
+            for album in (result.albums.results or [])[:10]:
+                yield "album", album, album
+        tracks = result.tracks.results if result.tracks else []
+    else:
+        tracks = search_tracks(client, query)
+    for track in (tracks or [])[:50 if kind == "artist" else 15]:
+        if track.albums:
+            yield "track", track, track.albums[0]

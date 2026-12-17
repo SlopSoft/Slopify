@@ -7,6 +7,8 @@ services:
       target: release
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-slopify}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       SLOPIFY_LIBRARY_DIR: /library
       SLOPIFY_DOWNLOAD_DIR: /downloads
@@ -14,15 +16,12 @@ services:
       SLOPIFY_LISTEN_ADDR: 0.0.0.0:8067
     secrets:
       - postgres_password
-    depends_on:
-      postgres:
-        condition: service_healthy
     ports:
       - "127.0.0.1:${SLOPIFY_PORT:-8067}:8067"
     volumes:
       - "${SLOPIFY_LIBRARY_DIR:-../library}:/library:ro"
       - downloads_data:/downloads
-    networks: [default, downloader]
+    networks: [postgres-net, downloader]
 
   downloader:
     build:
@@ -42,21 +41,6 @@ services:
       - /tmp:size=192m,mode=1777
     networks: [downloader, xray-net]
 
-  postgres:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_DB: slopify
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets:
-      - postgres_password
-    volumes:
-      - postgres_data:/var/lib/postgresql
-    healthcheck:
-      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, slopify]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
 secrets:
   music_keys:
     file: ../config/secrets-prod/music_keys.json
@@ -64,10 +48,11 @@ secrets:
     environment: POSTGRES_PASSWORD
 
 volumes:
-  postgres_data:
   downloads_data:
 
 networks:
   downloader:
+  postgres-net:
+    external: true
   xray-net:
     external: true

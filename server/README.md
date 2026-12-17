@@ -2,17 +2,19 @@
 
 ## Подготовка
 
-Выполняйте команды из корня проекта. При первом запуске скопируйте `config/postgres.env.example` и заполните `POSTGRES_PASSWORD` в `config/postgres.env`. Случайный пароль можно сгенерировать командой `openssl rand -hex 32`.
+Выполняйте команды из корня проекта. При первом запуске скопируйте `config/postgres.env.example` и заполните `POSTGRES_PASSWORD` в `config/postgres.env`.
 
 ```sh
 (umask 077 && set -C && cat config/postgres.env.example > config/postgres.env)
 ```
 
-PostgreSQL устанавливает пароль при первой инициализации базы. Для уже созданной базы смените пароль роли в PostgreSQL и обновите файл.
-
 ## Production
 
-Для режима `prod` нужна существующая сеть Docker `xray-net`. Соберите и запустите API, PostgreSQL и загрузчик. Сервер применяет миграции при запуске.
+Для режима `prod` нужны существующие сети Docker `postgres-net` и `xray-net`. До запуска API убедитесь, что внешний PostgreSQL доступен в `postgres-net` по адресу `postgres:5432`. К этой сети из сервисов Slopify подключается только API.
+
+Заранее создайте базу и укажите в `config/postgres.env` её имя (`POSTGRES_DB`, по умолчанию `slopify`), роль (`POSTGRES_USER`, по умолчанию `postgres`) и её пароль (`POSTGRES_PASSWORD`). Роли нужны права на применение миграций при запуске API.
+
+Если вы переходите со встроенного PostgreSQL, остановите старый стек командой `make down` до обновления и перенесите данные из `slopify_postgres_data` во внешнюю базу. Автоматического переноса данных нет.
 
 ```sh
 make up
@@ -21,18 +23,17 @@ curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8067/health
 
 API доступен на `127.0.0.1:8067`. Запрос `GET /health` возвращает `200`, если база отвечает, и `503`, если база недоступна. Для другого локального порта задайте `SLOPIFY_PORT`.
 
-Production использует оптимизированную сборку Rust без Swagger. Финальный образ API на `scratch` запускается от непривилегированного пользователя. PostgreSQL и загрузчик доступны внутри сетей Compose.
+Production использует оптимизированную сборку Rust без Swagger. Финальный образ API на `scratch` запускается от непривилегированного пользователя.
 
 Для сборки загрузчика в обоих режимах и API в режиме `prod` нужен Docker BuildKit. Он сохраняет реестр Cargo, Git-зависимости и каталог `target` между сборками на одном сборщике. После изменения исходников `make up` повторно использует скомпилированные зависимости. Кеш остаётся на машине сборки и не входит в итоговый образ. После очистки кеша первая сборка снова займёт больше времени.
 
 При изменении Python-кода или `downloader.proto` Docker повторно использует слои с зависимостями загрузчика. Если изменились `pyproject.toml` или `uv.lock`, BuildKit предоставляет `uv` кеш ранее загруженных пакетов.
 
 ```sh
-docker compose --env-file config/postgres.env -f server/compose.prod.yaml exec postgres psql -U postgres -d slopify
 make down
 ```
 
-`make up` и `make down` по умолчанию работают в режиме prod. Остановка сохраняет том `slopify_postgres_data`.
+`make up` и `make down` по умолчанию работают в режиме prod. Остановка сервисов Slopify не затрагивает внешний PostgreSQL.
 
 ### Публичный HTTPS
 
@@ -65,7 +66,7 @@ make down COMPOSE_FILES="-f server/compose.prod.yaml -f /etc/slopify/https.yaml"
 
 ## Development
 
-Для автоматической перезагрузки нужен Docker Compose 2.32 или новее. Добавьте в `config/postgres.env` отдельный пароль `PGADMIN_PASSWORD`. Почту для входа в pgAdmin можно задать через `PGADMIN_DEFAULT_EMAIL`, по умолчанию используется `admin@example.com`.
+Для автоматической перезагрузки нужен Docker Compose 2.32 или новее. Compose запускает собственный PostgreSQL с базой `slopify` и ролью `postgres`. При первом создании тома PostgreSQL задаёт пароль из `POSTGRES_PASSWORD`. Используйте отдельный пароль для разработки.
 
 ```sh
 make up MODE=dev
@@ -73,9 +74,9 @@ make up MODE=dev
 
 Watch работает в текущем терминале. Чтобы остановить dev-сервисы из другого терминала, выполните `make down MODE=dev`.
 
-API работает на `http://127.0.0.1:8068`, Swagger UI открывается по пути `/swagger-ui/`, а спецификация OpenAPI — по `/openapi.json`. pgAdmin доступен на `http://127.0.0.1:5050`. Для подключения в pgAdmin используйте хост `postgres`, порт `5432`, базу `slopify`, пользователя `postgres` и пароль `POSTGRES_PASSWORD`. Внешние порты задаются через `SLOPIFY_DEV_PORT` и `PGADMIN_PORT`.
+API работает на `http://127.0.0.1:8068`, Swagger UI открывается по пути `/swagger-ui/`, а спецификация OpenAPI — по `/openapi.json`. Порт API задаётся через `SLOPIFY_DEV_PORT`.
 
-Compose Watch синхронизирует исходники API, миграции, gRPC-контракт и `build.rs` и перезапускает debug-сборку с фичей `swagger`. После изменения Cargo-манифеста, lock-файла или Dockerfile образ API пересобирается. Изменения в `server/downloader/` или `server/proto/` пересобирают загрузчик. Правки в `server/dev/postgres/` и `server/dev/pgadmin/` перезапускают соответствующие контейнеры. Dev использует собственные тома PostgreSQL, pgAdmin и загруженной музыки.
+Compose Watch синхронизирует исходники API, миграции, gRPC-контракт и `build.rs` и перезапускает debug-сборку с фичей `swagger`. После изменения Cargo-манифеста, lock-файла или Dockerfile образ API пересобирается. Изменения в `server/downloader/` или `server/proto/` пересобирают загрузчик. Правки в `server/dev/postgres/` перезапускают PostgreSQL. Dev использует собственные тома PostgreSQL и загруженной музыки.
 
 ## Регистрация первого администратора
 

@@ -211,15 +211,17 @@ internal class AppStorage(
         progress: DownloadProgress,
     ) {
         withContext(Dispatchers.IO) {
-            mutex.withLock {
-                if (readDownload(id) != null) return@withLock
-                val target = downloadDir.resolve("$id.mp3")
-                val existing = findCache(id, audio)
-                if (existing == null) {
-                    target.write { write -> api.download(audio, write, progress) }
-                } else {
+            val target = downloadDir.resolve("$id.mp3")
+            val copied =
+                mutex.withLock {
+                    if (readDownload(id) != null) return@withContext
+                    val existing = findCache(id, audio) ?: return@withLock false
                     target.copyFrom(existing)
+                    true
                 }
+            // Each track has its own atomic temporary file. Only cache access needs the shared lock.
+            if (!copied) target.write { write -> api.download(audio, write, progress) }
+            mutex.withLock {
                 try {
                     val details =
                         buildJsonObject {

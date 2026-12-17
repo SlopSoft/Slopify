@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
@@ -57,13 +58,14 @@ import slopsoft.slopify.resources.ic_youtube
 
 internal class SearchState(
     val scope: CoroutineScope,
+    private val downloads: TrackDownloads = TrackDownloads(),
 ) {
     var library by mutableStateOf(true)
     var songs by mutableStateOf<List<Song>?>(null)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
-    var adding by mutableStateOf<SearchTrack?>(null)
-    var progress by mutableStateOf(ImportProgress())
+    val pending = mutableStateMapOf<String, SearchTrack>()
+    val progress = mutableStateMapOf<String, ImportProgress>()
     var results by mutableStateOf<OnlineResults?>(null)
     var kind by mutableStateOf(SearchKind.Track)
     var collection by mutableStateOf<SearchTrack?>(null)
@@ -75,22 +77,25 @@ internal class SearchState(
         selection: List<SearchTrack>,
         add: suspend (SearchTrack) -> LibraryAlbum,
     ) {
+        val queue = selection.distinctBy { it.id }.filter { it.id !in added && it.id !in pending }
+        if (queue.isEmpty()) return
+        pending.putAll(queue.associateBy { it.id })
         var unavailable = 0
         try {
-            for (track in selection) {
-                if (track.id in added) continue
-                progress = ImportProgress()
-                adding = track
+            downloads.collect(queue.asFlow()) { track ->
+                progress[track.id] = ImportProgress()
                 try {
                     added[track.id] = add(track)
                 } catch (failure: TrackUnavailable) {
                     if (selection.size == 1) throw failure
                     unavailable++
+                } finally {
+                    progress.remove(track.id)
                 }
             }
             if (unavailable > 0) throw SetupError("Недоступно треков: $unavailable из ${selection.size}.")
         } finally {
-            adding = null
+            queue.forEach { pending.remove(it.id) }
         }
     }
 
@@ -115,7 +120,7 @@ internal fun Search(
     onSessionExpired: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    val canSearch = state.query.isNotBlank() && !state.searching && state.adding == null
+    val canSearch = state.query.isNotBlank() && !state.searching
 
     suspend fun runRequest(action: suspend () -> Unit) {
         state.error = null
@@ -133,14 +138,13 @@ internal fun Search(
     }
 
     fun download(selection: List<SearchTrack>) {
-        if (state.adding != null) return
         state.scope.launch {
             runRequest { add(selection) }
         }
     }
 
     fun submit(collection: SearchTrack? = null) {
-        if (state.searching || state.adding != null || (collection == null && !canSearch)) return
+        if (state.searching || (collection == null && !canSearch)) return
         val submitted = state.query.trim()
         focus.clearFocus()
         state.searching = true
@@ -182,7 +186,7 @@ internal fun Search(
             for (library in listOf(true, false)) {
                 FilterChip(
                     selected = state.library == library,
-                    enabled = !state.searching && state.adding == null,
+                    enabled = !state.searching,
                     onClick = {
                         if (state.library != library) {
                             state.library = library
@@ -211,8 +215,8 @@ internal fun Search(
             )
             Button(enabled = canSearch, onClick = { submit() }) { Text("Найти") }
         }
-        state.adding?.let { current ->
-            val progress = state.progress
+        for ((id, progress) in state.progress) {
+            val current = state.pending[id] ?: continue
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(current.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(progress.label)
@@ -253,7 +257,7 @@ internal fun Search(
                         FilterChip(
                             selected = kind == state.kind,
                             onClick = { state.kind = kind },
-                            enabled = state.adding == null && results.items.any { it.kind == kind },
+                            enabled = results.items.any { it.kind == kind },
                             label = { Text(kind.label) },
                         )
                     }
@@ -267,14 +271,15 @@ internal fun Search(
             val tracks = state.tracks ?: results.items.filter { it.kind == state.kind }
             if (collection?.kind == SearchKind.Album && tracks.isNotEmpty()) {
                 val count = tracks.count { it.id in state.added }
+                val downloading = tracks.any { it.id in state.pending }
                 Button(
-                    enabled = state.adding == null && count < tracks.size,
+                    enabled = !downloading && count < tracks.size,
                     onClick = { download(tracks) },
                 ) {
                     Text(
                         when {
                             count == tracks.size -> "Альбом в библиотеке"
-                            state.adding != null -> "В библиотеке $count из ${tracks.size}"
+                            downloading -> "В библиотеке $count из ${tracks.size}"
                             count > 0 -> "Скачать оставшиеся (${tracks.size - count})"
                             else -> "Скачать альбом"
                         },
@@ -309,9 +314,9 @@ internal fun Search(
                             if (album != null) {
                                 TextButton(onClick = { onOpen(album) }) { Text("Открыть") }
                             } else {
-                                IconButton(enabled = state.adding == null, onClick = { download(listOf(track)) }) {
-                                    val fraction = state.progress.fraction
-                                    if (state.adding?.id == track.id && fraction != null) {
+                                IconButton(enabled = track.id !in state.pending, onClick = { download(listOf(track)) }) {
+                                    val fraction = state.progress[track.id]?.fraction
+                                    if (fraction != null) {
                                         CircularProgressIndicator(
                                             progress = { fraction },
                                             modifier = Modifier.size(24.dp),

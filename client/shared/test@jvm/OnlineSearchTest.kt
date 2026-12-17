@@ -1,7 +1,12 @@
 package slopsoft.slopify
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -17,6 +22,41 @@ class OnlineSearchTest {
           {"id":"yandex/3-2","fallback":"youtube/abcdefghijk","title":"Song","artist":"Artist","source":"Яндекс Музыка"}
         ]}
         """
+
+    @Test
+    fun twoSlotsAreSharedByAlbumIndividualAndOfflineDownloads() {
+        runBlocking {
+            withTimeout(5000) {
+                val slots = TrackDownloads()
+                val state = SearchState(this, slots)
+                val song = onlineResults(response).items.last()
+                val tracks = (1..4).map { song.copy(id = "yandex/$it-2") }
+                val started = Channel<String>(Channel.UNLIMITED)
+                val gates = tracks.associate { it.id to CompletableDeferred<Unit>() }
+
+                suspend fun download(track: SearchTrack): LibraryAlbum {
+                    started.send(track.id)
+                    gates.getValue(track.id).await()
+                    return LibraryAlbum(1, "Album", "Artist", 2026, false)
+                }
+
+                launch { state.importTracks(tracks.take(3), ::download) }
+                assertEquals(tracks[0].id, started.receive())
+                assertEquals(tracks[1].id, started.receive())
+                assertEquals(2, state.progress.size)
+                launch { state.importTracks(listOf(tracks[0], tracks[3]), ::download) }
+                launch { slots.collect(flowOf("offline")) { started.send(it) } }
+                gates.getValue(tracks[1].id).complete(Unit)
+                assertEquals(tracks[2].id, started.receive())
+                assertEquals(setOf(tracks[0].id, tracks[2].id), state.progress.keys.toSet())
+                gates.getValue(tracks[2].id).complete(Unit)
+                assertEquals(tracks[3].id, started.receive())
+                gates.getValue(tracks[3].id).complete(Unit)
+                assertEquals("offline", started.receive())
+                gates.getValue(tracks[0].id).complete(Unit)
+            }
+        }
+    }
 
     @Test
     fun importReportsBytesBeforeTheServerFinishes() {
@@ -66,14 +106,15 @@ class OnlineSearchTest {
             val requested = mutableListOf<String>()
             assertFailsWith<SetupError> {
                 state.importTracks(tracks) {
-                    assertEquals(it, state.adding)
+                    assertEquals(it, state.pending[it.id])
                     requested += it.id
                     if (it == tracks[1]) throw TrackUnavailable()
                     album
                 }
             }
             assertEquals(tracks.map { it.id }, requested)
-            assertEquals(null, state.adding)
+            assertEquals(0, state.progress.size)
+            assertEquals(0, state.pending.size)
             requested.clear()
             state.importTracks(tracks) {
                 requested += it.id
@@ -81,7 +122,8 @@ class OnlineSearchTest {
             }
             assertEquals(listOf(tracks[1].id), requested)
             assertEquals(tracks.associate { it.id to album }, state.added.toMap())
-            assertEquals(null, state.adding)
+            assertEquals(0, state.progress.size)
+            assertEquals(0, state.pending.size)
         }
     }
 
@@ -96,7 +138,8 @@ class OnlineSearchTest {
                     throw SessionExpired()
                 }
             }
-            assertEquals(null, state.adding)
+            assertEquals(0, state.progress.size)
+            assertEquals(0, state.pending.size)
         }
     }
 

@@ -49,7 +49,7 @@ import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
 
 internal class SavingTrack(
-    val id: Long?,
+    val id: Long,
     val artist: String? = null,
 ) {
     val progress = DownloadProgress()
@@ -83,7 +83,7 @@ internal fun Library(
     waveLoading: Boolean,
     waveError: String?,
     onDownloads: () -> Unit,
-    saving: SavingTrack?,
+    saving: List<SavingTrack>,
     artistSaved: Boolean,
     downloadError: String?,
     onSaveArtist: (String, List<LibraryAlbum>) -> Unit,
@@ -102,8 +102,8 @@ internal fun Library(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (artist == null) "Артисты" else "Альбомы", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (artist != null && !releases.isNullOrEmpty() && error == null) {
-                val progress = saving?.takeIf { it.artist == artist }?.progress
-                TextButton(enabled = saving == null && !artistSaved, onClick = { onSaveArtist(artist, releases) }) {
+                val progress = saving.firstOrNull { it.artist == artist }?.progress
+                TextButton(enabled = saving.isEmpty() && !artistSaved, onClick = { onSaveArtist(artist, releases) }) {
                     when {
                         progress != null -> {
                             DownloadIndicator(progress, Modifier.semantics { contentDescription = "Скачиваются треки артиста" })
@@ -207,7 +207,7 @@ internal fun AlbumScreen(
     loadTracks: suspend () -> List<LibraryTrack>,
     loadCover: suspend () -> ByteArray?,
     isSaved: (LibraryTrack) -> Boolean,
-    saving: SavingTrack?,
+    saving: List<SavingTrack>,
     downloadError: String?,
     onSave: (List<Song>) -> Unit,
     onAdd: (LibraryTrack) -> Unit,
@@ -251,8 +251,8 @@ internal fun AlbumScreen(
                 DownloadButton(
                     "альбом",
                     tracks.all(isSaved),
-                    saving != null,
-                    saving?.takeIf { current -> tracks.any { it.id == current.id } }?.progress,
+                    saving.isNotEmpty(),
+                    saving.firstOrNull { current -> tracks.any { it.id == current.id } }?.progress,
                 ) {
                     onSave(tracks.map { Song(album, it) })
                 }
@@ -328,7 +328,7 @@ internal fun rememberCover(
 internal fun TrackActions(
     song: Song,
     saved: Boolean,
-    saving: SavingTrack?,
+    saving: List<SavingTrack>,
     onAdd: (LibraryTrack) -> Unit,
     onSave: (List<Song>) -> Unit,
 ) {
@@ -337,7 +337,8 @@ internal fun TrackActions(
         IconButton(onClick = { onAdd(track) }) {
             Icon(painterResource(Res.drawable.ic_add), "Добавить «${track.title}» в плейлист")
         }
-        DownloadButton("«${track.title}»", saved, saving != null, saving?.takeIf { it.id == track.id }?.progress) { onSave(listOf(song)) }
+        val progress = saving.firstOrNull { it.id == track.id }?.progress
+        DownloadButton("«${track.title}»", saved, progress != null || saving.size >= 2, progress) { onSave(listOf(song)) }
     }
 }
 

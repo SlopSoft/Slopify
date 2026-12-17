@@ -1,12 +1,18 @@
 package slopsoft.slopify
 
+import com.sun.net.httpserver.HttpServer
 import io.ktor.http.Url
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -28,6 +34,44 @@ class CacheTest {
     }
 
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
+
+    @Test
+    fun twoOfflineTransfersCanReceiveAudioAtOnce() =
+        withStorage { storage, root ->
+            val api = SetupApi()
+            val workers = Executors.newFixedThreadPool(2)
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val started = CountDownLatch(2)
+            server.executor = workers
+            server.createContext("/") { request ->
+                started.countDown()
+                val status = if (started.await(5, TimeUnit.SECONDS)) 200 else 503
+                request.sendResponseHeaders(status, 1)
+                request.responseBody.use {
+                    it.write(
+                        request.requestURI.path
+                            .last()
+                            .code,
+                    )
+                }
+            }
+            server.start()
+            try {
+                val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
+                TrackDownloads().collect(flowOf(1, 2)) { id ->
+                    val url = Url("http://127.0.0.1:${server.address.port}/$id")
+                    val audio = TrackAudio.Remote(url, "token", 1, null) { _, _ -> error("Unexpected range request") }
+                    val track = LibraryTrack(id.toLong(), "Track $id", id)
+                    storage.save("$id", album, track, audio, api, DownloadProgress())
+                }
+                assertEquals(listOf("1", "2"), storage.downloads().map { it.id })
+                for (id in 1..2) assertEquals("$id", root.resolve("data/downloads/$id.mp3").readText())
+            } finally {
+                server.stop(0)
+                workers.shutdownNow()
+                api.close()
+            }
+        }
 
     @Test
     fun coversPersistAndAreScopedToServerUserAndAlbum() =

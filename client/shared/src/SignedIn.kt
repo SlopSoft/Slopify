@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +34,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_back
@@ -57,7 +60,8 @@ internal fun SignedIn(
     val token = account.token
     val scope = rememberCoroutineScope()
     val player = remember { PlayerState() }
-    val search = remember { SearchState(scope) }
+    val trackDownloads = remember { TrackDownloads() }
+    val search = remember { SearchState(scope, trackDownloads) }
     val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
     val removal = remember { DownloadRemoval(scope, storage) }
     val screenState = rememberSaveableStateHolder()
@@ -76,7 +80,8 @@ internal fun SignedIn(
     var refresh by remember { mutableStateOf(0) }
     var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
     var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
-    var saving by remember { mutableStateOf<SavingTrack?>(null) }
+    val saving = remember { mutableStateListOf<SavingTrack>() }
+    val reloadDownloads = remember { Mutex() }
     var downloadError by remember { mutableStateOf<String?>(null) }
     val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
 
@@ -163,22 +168,24 @@ internal fun SignedIn(
         songs: Flow<Song>,
         downloadArtist: String? = null,
     ) {
-        if (saving != null) return
-        saving = SavingTrack(null, downloadArtist)
         downloadError = null
         scope.launch {
             try {
                 try {
-                    songs.collect { (release, track) ->
+                    trackDownloads.collect(songs) { (release, track) ->
                         val id = storage.trackId(endpoint, username, track.id)
-                        if (id in savedIds) return@collect
+                        if (id in savedIds || saving.any { it.id == track.id }) return@collect
                         val current = SavingTrack(track.id, downloadArtist)
-                        saving = current
-                        val audio = api.audio(endpoint, token, track.id)
-                        storage.save(id, release, track, audio, api, current.progress)
+                        saving.add(current)
+                        try {
+                            val audio = api.audio(endpoint, token, track.id)
+                            storage.save(id, release, track, audio, api, current.progress)
+                        } finally {
+                            saving.remove(current)
+                        }
                     }
                 } finally {
-                    onDownloadsChanged(storage.downloads())
+                    reloadDownloads.withLock { onDownloadsChanged(storage.downloads()) }
                 }
                 if (downloadArtist != null) savedArtists += downloadArtist
             } catch (cancelled: CancellationException) {
@@ -189,8 +196,6 @@ internal fun SignedIn(
                 downloadError = failure.message
             } catch (_: Exception) {
                 downloadError = "Не удалось сохранить трек на устройстве."
-            } finally {
-                saving = null
             }
         }
     }
@@ -319,7 +324,7 @@ internal fun SignedIn(
                                 val before = search.added.size
                                 try {
                                     search.importTracks(selection) { track ->
-                                        api.importTrack(endpoint, token, track) { search.progress = it }
+                                        api.importTrack(endpoint, token, track) { search.progress[track.id] = it }
                                     }
                                 } finally {
                                     if (search.added.size > before) refresh++

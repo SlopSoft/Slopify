@@ -77,7 +77,7 @@ internal fun Playlists(
     onAdd: (LibraryTrack) -> Unit,
     loadCover: suspend (LibraryAlbum) -> ByteArray?,
     isSaved: (LibraryTrack) -> Boolean,
-    saving: SavingTrack?,
+    saving: List<SavingTrack>,
     downloadError: String?,
     onSessionExpired: () -> Unit,
 ) {
@@ -246,8 +246,8 @@ internal fun Playlists(
                             DownloadButton(
                                 "плейлист",
                                 songs.all { isSaved(it.track) },
-                                saving != null,
-                                saving?.takeIf { current -> songs.any { it.track.id == current.id } }?.progress,
+                                saving.isNotEmpty(),
+                                saving.firstOrNull { current -> songs.any { it.track.id == current.id } }?.progress,
                             ) {
                                 onSave(songs)
                             }

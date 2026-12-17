@@ -23,6 +23,8 @@ API доступен на `127.0.0.1:8067`. Запрос `GET /health` возв�
 
 Production использует оптимизированную сборку Rust без Swagger. Финальный образ API на `scratch` запускается от непривилегированного пользователя. PostgreSQL и загрузчик доступны внутри сетей Compose.
 
+Для сборки API в режиме `prod` нужен Docker BuildKit. Он сохраняет реестр Cargo, Git-зависимости и каталог `target` между сборками на одном сборщике. После изменения исходников `make up` повторно использует скомпилированные зависимости. Кеш остаётся на машине сборки и не входит в итоговый образ. После очистки кеша первая сборка снова займёт больше времени.
+
 ```sh
 docker compose --env-file config/postgres.env -f server/compose.prod.yaml exec postgres psql -U postgres -d slopify
 make down

@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -507,7 +508,7 @@ private fun ScreenBody(
         Modifier
             .widthIn(max = 1000.dp)
             .fillMaxSize()
-            .padding(horizontal = if (desktop) 28.dp else 16.dp, vertical = 14.dp),
+            .padding(horizontal = if (desktop) 28.dp else 16.dp, vertical = if (desktop) 28.dp else 12.dp),
     ) {
         if (onBack != null) {
             TextButton(onClick = onBack) {
@@ -521,7 +522,12 @@ private fun ScreenBody(
 
 @Composable
 internal fun ScreenTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(
+        title,
+        style = MaterialTheme.typography.headlineMedium,
+        letterSpacing = (-0.8).sp,
+        fontWeight = FontWeight.ExtraBold,
+    )
 }
 
 @Composable
@@ -542,27 +548,29 @@ private fun Settings(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ScreenTitle("Настройки")
-        Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Учётная запись", style = MaterialTheme.typography.titleMedium)
-                Text(username)
-                Text(
-                    endpoint.toString().removeSuffix("/setup"),
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
-            }
+        Column(Modifier.fillMaxWidth().musicPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Учётная запись", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            Text(username, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                endpoint.toString().removeSuffix("/setup"),
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
         }
         musicLogin()
         CacheSettings(storage)
-        Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
+        ) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Цвета интерфейса", style = MaterialTheme.typography.titleMedium)
+                Text("Цвета интерфейса", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 themeFields()
             }
         }
-        Button(onClick = onLogout, enabled = !busy) { Text("Выйти") }
+        TextButton(onClick = onLogout, enabled = !busy) { Text("Выйти", color = if (busy) colors.onSurfaceVariant else colors.error) }
         error?.let { Text(it, color = colors.error) }
     }
 }
@@ -581,9 +589,13 @@ private fun CacheSettings(storage: AppStorage) {
     var clearing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Кеш", style = MaterialTheme.typography.titleMedium)
+            Text("Кеш", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             val usage = size
             if (usage == null) {
                 Text("Подсчёт размера…")

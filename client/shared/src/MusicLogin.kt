@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,9 +69,13 @@ internal fun MusicLogin(
         action = ""
     }
     if (status.state == "disabled") return
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Яндекс Музыка", style = MaterialTheme.typography.titleMedium)
+            Text("Яндекс Музыка", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
                 "Подключение сохраняется для вашего аккаунта Slopify и доступно на всех ваших устройствах.",
                 style = MaterialTheme.typography.bodyMedium,

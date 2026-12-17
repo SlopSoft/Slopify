@@ -1,9 +1,15 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -75,6 +81,8 @@ internal fun ThemeColorFields(
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Цвет фона") },
             placeholder = { Text(defaults.background.hexColor()) },
+            shape = RoundedCornerShape(14.dp),
+            leadingIcon = { ColorSample(backgroundValue) },
             isError = backgroundValue == null,
             keyboardOptions = KeyboardOptions(imeAction = if (canSave) ImeAction.Done else ImeAction.Next),
             keyboardActions = KeyboardActions(onDone = { save() }),
@@ -87,6 +95,8 @@ internal fun ThemeColorFields(
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Акцентный цвет") },
             placeholder = { Text(defaults.accent.hexColor()) },
+            shape = RoundedCornerShape(14.dp),
+            leadingIcon = { ColorSample(accentValue) },
             isError = accentValue == null,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { save() }),
@@ -117,3 +127,14 @@ private fun String.parseColor(): Int? =
         .takeIf { it.length == 6 }
         ?.toIntOrNull(16)
         ?.takeIf { it in 0..0xFFFFFF }
+
+@Composable
+private fun ColorSample(value: Int?) {
+    if (value == null) return
+    Box(
+        Modifier
+            .size(24.dp)
+            .background(Color(value or 0xFF000000.toInt()), CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), CircleShape),
+    )
+}

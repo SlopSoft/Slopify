@@ -17,15 +17,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -35,9 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -88,14 +87,19 @@ internal fun AppLayout(
     Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { sheet.height = it.height }) {
         if (!sheet.expanded || sheet.moving) {
             Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.35f * sheet.fraction }) {
-                BrandBar()
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                if (!desktop || tab == null) Brand(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (desktop && tab != null) {
                         DesktopNav(tab, onTab)
-                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    val colors = MaterialTheme.colorScheme
+                    val glow =
+                        Brush
+                            .verticalGradient(
+                                listOf(colors.primary.copy(alpha = 0.11f), Color.Transparent),
+                                endY = with(LocalDensity.current) { 320.dp.toPx() },
+                            )
+                    Box(Modifier.weight(1f).fillMaxHeight().background(glow), contentAlignment = Alignment.TopCenter) {
                         content()
                     }
                 }
@@ -135,13 +139,6 @@ internal fun Brand(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BrandBar() {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Brand(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
-    }
-}
-
-@Composable
 private fun DesktopNav(
     tab: AppTab,
     onTab: (AppTab) -> Unit,
@@ -149,22 +146,23 @@ private fun DesktopNav(
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier
-            .width(196.dp)
+            .width(208.dp)
             .fillMaxHeight()
-            .background(colors.surfaceContainerLow)
+            .background(colors.surface)
             .verticalScroll(rememberScrollState())
             .padding(12.dp)
             .selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Brand(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 26.dp))
         AppTab.entries.forEach { item ->
             val selected = tab == item
-            val tint = if (selected) colors.primary else colors.onSurfaceVariant
+            val tint = if (selected) colors.onPrimary else colors.onSurfaceVariant
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) colors.surfaceContainerHigh else Color.Transparent)
+                    .background(if (selected) colors.primary else Color.Transparent)
                     .selectable(selected = selected, role = Role.Tab, onClick = { onTab(item) })
                     .padding(horizontal = 12.dp, vertical = 13.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -195,9 +193,9 @@ private fun MobileNav(
                 label = { Text(item.label) },
                 colors =
                     NavigationBarItemDefaults.colors(
-                        selectedIconColor = colors.primary,
+                        selectedIconColor = colors.onPrimary,
                         selectedTextColor = colors.onSurface,
-                        indicatorColor = colors.surfaceContainerHigh,
+                        indicatorColor = colors.primary,
                     ),
             )
         }

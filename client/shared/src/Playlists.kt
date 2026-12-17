@@ -24,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -38,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_more
 import slopsoft.slopify.resources.ic_play
 
@@ -216,7 +217,7 @@ internal fun Playlists(
                 adding?.let { Text(it.title) }
                 Row {
                     if (selected == null) {
-                        TextButton(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
+                        Button(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
                     }
                     TextButton(onClick = { runAction { reload() } }, enabled = !busy) { Text("Обновить") }
                 }
@@ -224,9 +225,8 @@ internal fun Playlists(
                 val album = songs.firstOrNull { it.album.hasCover }?.album
                 val cover = album?.let { rememberCover(it.id, { loadCover(it) }, onSessionExpired) }
                 val colors = MaterialTheme.colorScheme
-                val gradient = Brush.linearGradient(listOf(colors.primary.copy(alpha = 0.22f), colors.surfaceContainerLow))
                 Column(
-                    Modifier.fillMaxWidth().background(gradient, RoundedCornerShape(20.dp)).padding(16.dp),
+                    Modifier.fillMaxWidth().musicPanel().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -283,9 +283,11 @@ internal fun Playlists(
         if (selected == null) {
             items(lists, key = Playlist::id) { list ->
                 ListItem(
+                    leadingContent = { MusicBadge(Res.drawable.ic_library) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     supportingContent = { Text(if (list.members.isEmpty()) "Личный" else "Совместный · ${list.owner}") },
                     modifier =
-                        Modifier.clickable(enabled = !busy) {
+                        Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = !busy) {
                             if (adding == null) onSelect(list.id) else change("add", adding.id.toString(), list.id)
                         },
                 ) { Text(list.name) }

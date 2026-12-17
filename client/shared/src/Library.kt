@@ -1,16 +1,25 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,8 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -41,12 +53,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_add
 import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
+import slopsoft.slopify.resources.ic_library
+import slopsoft.slopify.resources.ic_play
 
 internal class SavingTrack(
     val id: Long,
@@ -88,20 +103,60 @@ internal fun Library(
     downloadError: String?,
     onSaveArtist: (String, List<LibraryAlbum>) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenTitle(artist ?: "Библиотека")
-        if (artist == null) {
-            Row {
-                TextButton(onClick = onWave, enabled = !waveLoading) { Text(if (waveLoading) "Запуск…" else "Волна") }
-                TextButton(onClick = onPlaylists) { Text("Плейлисты") }
-                TextButton(onClick = onDownloads) { Text("Скачанные") }
+    if (artist == null) {
+        val artists = remember(albums) { albums?.artistNames() }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(236.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ScreenTitle("Библиотека")
+                    val colors = MaterialTheme.colorScheme
+                    WaveButton(waveLoading, onWave)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LibraryShortcut("Плейлисты", Res.drawable.ic_library, Modifier.weight(1f), onPlaylists)
+                        LibraryShortcut("Скачанные", Res.drawable.ic_download, Modifier.weight(1f), onDownloads)
+                    }
+                    waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Text("Артисты", style = MaterialTheme.typography.titleMedium)
+                    when {
+                        error != null -> {
+                            Text(error, color = colors.error)
+                            TextButton(onClick = onRetry) { Text("Повторить") }
+                        }
+
+                        artists == null -> {
+                            CircularProgressIndicator()
+                        }
+
+                        artists.isEmpty() -> {
+                            EmptyMusic(
+                                Res.drawable.ic_library,
+                                "В библиотеке пока нет альбомов",
+                                "Добавьте музыку через онлайн-поиск",
+                            )
+                        }
+                    }
+                }
             }
-            waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (artists != null && error == null) {
+                items(artists, key = { it }) { name ->
+                    ArtistCard(name) { onArtist(name) }
+                }
+            }
         }
-        val releases = remember(albums, artist) { if (artist == null) albums else albums?.albumsByArtist(artist) }
+        return
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScreenTitle(artist)
+        val releases = remember(albums, artist) { albums?.albumsByArtist(artist) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (artist == null) "Артисты" else "Альбомы", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (artist != null && !releases.isNullOrEmpty() && error == null) {
+            Text("Альбомы", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (!releases.isNullOrEmpty() && error == null) {
                 val progress = saving.firstOrNull { it.artist == artist }?.progress
                 TextButton(enabled = saving.isEmpty() && !artistSaved, onClick = { onSaveArtist(artist, releases) }) {
                     when {
@@ -120,7 +175,7 @@ internal fun Library(
                 }
             }
         }
-        if (artist != null && downloadError != null) Text(downloadError, color = MaterialTheme.colorScheme.error)
+        if (downloadError != null) Text(downloadError, color = MaterialTheme.colorScheme.error)
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)
@@ -132,22 +187,7 @@ internal fun Library(
             }
 
             releases.isEmpty() -> {
-                Text("В библиотеке пока нет альбомов.")
-            }
-
-            artist == null -> {
-                val artists = remember(releases) { releases.artistNames() }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(artists, key = { it }) { name ->
-                        ListItem(
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClickLabel = "Открыть артиста") { onArtist(name) },
-                        ) { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
-                }
+                EmptyMusic(Res.drawable.ic_library, "У артиста пока нет альбомов")
             }
 
             else -> {
@@ -159,7 +199,7 @@ internal fun Library(
                             supportingContent = { Text("${album.artist} · ${album.releaseYear}") },
                             leadingContent = {
                                 val cover = rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails)
-                                TrackArtwork(cover, Modifier.size(48.dp), 10)
+                                TrackArtwork(cover, Modifier.size(56.dp), 12)
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier =
@@ -171,6 +211,28 @@ internal fun Library(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryShortcut(
+    label: String,
+    icon: DrawableResource,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.085f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -234,8 +296,12 @@ internal fun AlbumScreen(
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            TrackArtwork(cover, Modifier.size(76.dp), 12)
+        Row(
+            Modifier.fillMaxWidth().musicPanel().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TrackArtwork(cover, Modifier.size(84.dp), 14)
             Column(Modifier.weight(1f)) {
                 ScreenTitle(album.title)
                 Row {
@@ -364,5 +430,65 @@ internal fun DownloadButton(
                 Icon(painterResource(Res.drawable.ic_download), "Скачать $label")
             }
         }
+    }
+}
+
+@Composable
+private fun ArtistCard(
+    name: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.onSurface.copy(alpha = 0.065f))
+            .clickable(onClickLabel = "Открыть артиста") { onClick() }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(46.dp).clearAndSetSemantics {}.background(colors.primary.copy(alpha = 0.16f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                name.firstOrNull()?.takeUnless { it.isSurrogate() }?.uppercase() ?: "♫",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.primary,
+            )
+        }
+        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun WaveButton(
+    waveLoading: Boolean,
+    onWave: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .musicPanel()
+            .soundWaves(colors.primary)
+            .clickable(role = Role.Button, enabled = !waveLoading, onClick = onWave)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            painterResource(Res.drawable.ic_play),
+            contentDescription = null,
+            tint = colors.onPrimary,
+            modifier = Modifier.size(44.dp).background(colors.primary, CircleShape).padding(10.dp),
+        )
+        Text(
+            if (waveLoading) "Запуск…" else "Волна",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }

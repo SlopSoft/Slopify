@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -19,10 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import slopsoft.slopify.resources.Res
+import slopsoft.slopify.resources.ic_download
+import slopsoft.slopify.resources.ic_play
 
 internal class DownloadRemoval(
     private val scope: CoroutineScope,
@@ -97,6 +104,7 @@ internal fun OfflineLibrary(
                 value = query,
                 onValueChange = { query = it },
                 label = { Text("Трек, альбом или артист") },
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -104,11 +112,13 @@ internal fun OfflineLibrary(
         }
         removal.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (downloads.isEmpty()) {
-            Text("Скачанных треков пока нет.")
+            EmptyMusic(Res.drawable.ic_download, "Скачанных треков пока нет")
         }
-        LazyColumn {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(matches, key = DownloadedTrack::id) { entry ->
                 ListItem(
+                    leadingContent = { MusicBadge(Res.drawable.ic_play) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     supportingContent = { Text("${entry.artist} · ${entry.album}") },
                     trailingContent = {
                         TextButton(enabled = !removal.removing, onClick = {
@@ -116,7 +126,10 @@ internal fun OfflineLibrary(
                             removal.remove(entry.id, onChange)
                         }) { Text("Удалить") }
                     },
-                    modifier = Modifier.clickable(onClickLabel = "Воспроизвести") { onPlay(matches, matches.indexOf(entry)) },
+                    modifier =
+                        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Воспроизвести") {
+                            onPlay(matches, matches.indexOf(entry))
+                        },
                 ) { Text(entry.track.title) }
             }
         }

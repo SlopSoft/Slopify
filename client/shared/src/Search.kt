@@ -15,12 +15,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +56,7 @@ import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
 import slopsoft.slopify.resources.ic_play
+import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_yandex_music
 import slopsoft.slopify.resources.ic_youtube
 
@@ -185,6 +189,12 @@ internal fun Search(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (library in listOf(true, false)) {
                 FilterChip(
+                    shape = CircleShape,
+                    colors =
+                        FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
                     selected = state.library == library,
                     enabled = !state.searching,
                     onClick = {
@@ -208,12 +218,15 @@ internal fun Search(
                 value = state.query,
                 onValueChange = { if (it.length <= 150) state.query = it },
                 label = { Text("Трек, альбом или артист") },
+                shape = CircleShape,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 modifier = Modifier.weight(1f),
             )
-            Button(enabled = canSearch, onClick = { submit() }) { Text("Найти") }
+            FilledIconButton(enabled = canSearch, onClick = { submit() }, modifier = Modifier.size(52.dp)) {
+                Icon(painterResource(Res.drawable.ic_search), contentDescription = "Найти")
+            }
         }
         for ((id, progress) in state.progress) {
             val current = state.pending[id] ?: continue
@@ -229,6 +242,13 @@ internal fun Search(
         if (state.searching) {
             CircularProgressIndicator()
         }
+        if (!state.searching && state.songs == null && state.results == null && state.error == null && state.progress.isEmpty()) {
+            EmptyMusic(
+                Res.drawable.ic_search,
+                if (state.library) "Поиск в библиотеке" else "Поиск онлайн",
+                "Введите название трека, альбома или имя артиста",
+            )
+        }
         state.songs?.let { songs ->
             if (songs.isEmpty()) Text("В библиотеке ничего не найдено.")
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -237,7 +257,7 @@ internal fun Search(
                         supportingContent = {
                             Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
-                        leadingContent = { Icon(painterResource(Res.drawable.ic_play), contentDescription = null) },
+                        leadingContent = { MusicBadge(Res.drawable.ic_play) },
                         trailingContent = { TextButton(onClick = { onOpen(song.album) }) { Text("Альбом") } },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         modifier =
@@ -255,6 +275,12 @@ internal fun Search(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (kind in SearchKind.entries) {
                         FilterChip(
+                            shape = CircleShape,
+                            colors =
+                                FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
                             selected = kind == state.kind,
                             onClick = { state.kind = kind },
                             enabled = results.items.any { it.kind == kind },

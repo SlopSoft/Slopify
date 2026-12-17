@@ -1,15 +1,18 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -36,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -248,13 +252,17 @@ fun App(
                     }
                     return@Box
                 }
+                val palette = MaterialTheme.colorScheme
+                Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(palette.primary.copy(alpha = 0.2f), palette.surface))))
                 Column(
                     modifier =
                         Modifier
-                            .widthIn(max = 460.dp)
+                            .widthIn(max = 480.dp)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(24.dp),
+                            .padding(12.dp)
+                            .background(palette.surfaceContainerLow, RoundedCornerShape(28.dp))
+                            .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -287,7 +295,9 @@ fun App(
                                 }
                             }
 
+                            ScreenTitle("Подключение")
                             OutlinedTextField(
+                                shape = RoundedCornerShape(14.dp),
                                 value = address,
                                 onValueChange = {
                                     address = it
@@ -301,7 +311,9 @@ fun App(
                                 enabled = !busy,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Button(enabled = canConnect, onClick = ::connect) { Text(if (busy) "Подключение…" else "Подключиться") }
+                            Button(enabled = canConnect, onClick = ::connect, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                                Text(if (busy) "Подключение…" else "Подключиться")
+                            }
                         }
 
                         SetupStep.Register, SetupStep.Invited -> {
@@ -385,8 +397,9 @@ private fun CredentialsForm(
             SetupStep.Invited -> "Регистрация по приглашению"
             else -> "Вход"
         }
-    Text(title, style = MaterialTheme.typography.titleLarge)
+    ScreenTitle(title)
     OutlinedTextField(
+        shape = RoundedCornerShape(14.dp),
         value = username,
         onValueChange = { username = it },
         label = { Text("Имя пользователя") },
@@ -397,6 +410,7 @@ private fun CredentialsForm(
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedSecureTextField(
+        shape = RoundedCornerShape(14.dp),
         state = password,
         label = { Text("Пароль") },
         supportingText =
@@ -417,6 +431,7 @@ private fun CredentialsForm(
     )
     if (register) {
         OutlinedSecureTextField(
+            shape = RoundedCornerShape(14.dp),
             state = code,
             label = { Text(if (step == SetupStep.Invited) "Код приглашения" else "Одноразовый код сервера") },
             textObfuscationMode = TextObfuscationMode.Hidden,
@@ -426,7 +441,7 @@ private fun CredentialsForm(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    Button(enabled = canSubmit, onClick = ::send) {
+    Button(enabled = canSubmit, onClick = ::send, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(
             when {
                 busy -> "Подождите…"

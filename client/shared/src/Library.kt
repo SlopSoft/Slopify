@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.painterResource
@@ -47,7 +49,8 @@ import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
 
 internal class SavingTrack(
-    val id: Long,
+    val id: Long?,
+    val artist: String? = null,
 ) {
     val progress = DownloadProgress()
 }
@@ -56,6 +59,13 @@ internal fun List<LibraryAlbum>.artistNames(): List<String> = map { it.artist }.
 
 internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
     filter { it.artist == artist }.sortedByDescending { it.releaseYear }
+
+internal fun List<LibraryAlbum>.artistSongs(loadTracks: suspend (Long) -> List<LibraryTrack>): Flow<Song> =
+    flow {
+        for (album in this@artistSongs) {
+            for (track in loadTracks(album.id)) emit(Song(album, track))
+        }
+    }
 
 @Composable
 internal fun Library(
@@ -73,6 +83,10 @@ internal fun Library(
     waveLoading: Boolean,
     waveError: String?,
     onDownloads: () -> Unit,
+    saving: SavingTrack?,
+    artistSaved: Boolean,
+    downloadError: String?,
+    onSaveArtist: (String, List<LibraryAlbum>) -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenTitle(artist ?: "Библиотека")
@@ -84,8 +98,29 @@ internal fun Library(
             }
             waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
-        Text(if (artist == null) "Артисты" else "Альбомы", style = MaterialTheme.typography.titleMedium)
         val releases = remember(albums, artist) { if (artist == null) albums else albums?.albumsByArtist(artist) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (artist == null) "Артисты" else "Альбомы", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (artist != null && !releases.isNullOrEmpty() && error == null) {
+                val progress = saving?.takeIf { it.artist == artist }?.progress
+                TextButton(enabled = saving == null && !artistSaved, onClick = { onSaveArtist(artist, releases) }) {
+                    when {
+                        progress != null -> {
+                            DownloadIndicator(progress, Modifier.semantics { contentDescription = "Скачиваются треки артиста" })
+                        }
+
+                        artistSaved -> {
+                            Text("Скачано")
+                        }
+
+                        else -> {
+                            Text("Скачать всё")
+                        }
+                    }
+                }
+            }
+        }
+        if (artist != null && downloadError != null) Text(downloadError, color = MaterialTheme.colorScheme.error)
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)

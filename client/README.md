@@ -33,7 +33,7 @@ Select **YouTube** in **Поиск** to search YouTube. Use the play button over
 
 As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
 
-Select the download arrow beside a track to keep it on the device. Open **Скачанные** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. The app caches up to 256 MiB of streamed audio and 64 MiB of album covers. Covers are refreshed on the next access after seven days. Open **Настройки → Кеш** to see disk usage and clear both caches. Saved tracks are kept.
+Select the download arrow beside a track to keep it on the device. On an artist’s page, select **Скачать всё** to save all their tracks from the library. If interrupted, select it again to skip tracks already saved. Open **Скачанные** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. The app caches up to 256 MiB of streamed audio and 64 MiB of album covers. Covers are refreshed on the next access after seven days. Open **Настройки → Кеш** to see disk usage and clear both caches. Saved tracks are kept.
 
 Use **Цвета интерфейса** in **Настройки** to set the background and accent colors in `#RRGGBB` format. The app keeps these settings between launches.
 

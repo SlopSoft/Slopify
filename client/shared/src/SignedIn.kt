@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
@@ -73,6 +75,7 @@ internal fun SignedIn(
     var libraryError by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
+    var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
     var saving by remember { mutableStateOf<SavingTrack?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
     val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
@@ -156,17 +159,20 @@ internal fun SignedIn(
         tab = AppTab.Library
     }
 
-    fun save(songs: List<Song>) {
+    fun save(
+        songs: Flow<Song>,
+        downloadArtist: String? = null,
+    ) {
         if (saving != null) return
-        saving = SavingTrack(songs.firstOrNull()?.track?.id ?: return)
+        saving = SavingTrack(null, downloadArtist)
         downloadError = null
         scope.launch {
             try {
                 try {
-                    for ((release, track) in songs) {
+                    songs.collect { (release, track) ->
                         val id = storage.trackId(endpoint, username, track.id)
-                        if (id in savedIds) continue
-                        val current = SavingTrack(track.id)
+                        if (id in savedIds) return@collect
+                        val current = SavingTrack(track.id, downloadArtist)
                         saving = current
                         val audio = api.audio(endpoint, token, track.id)
                         storage.save(id, release, track, audio, api, current.progress)
@@ -174,6 +180,7 @@ internal fun SignedIn(
                 } finally {
                     onDownloadsChanged(storage.downloads())
                 }
+                if (downloadArtist != null) savedArtists += downloadArtist
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -344,7 +351,7 @@ internal fun SignedIn(
                                     loadCover = ::albumCover,
                                     isSaved = ::isSaved,
                                     onPlay = { songs, index -> playSongs(songs, index) },
-                                    onSave = ::save,
+                                    onSave = { save(it.asFlow()) },
                                     saving = saving,
                                     downloadError = downloadError,
                                     onSessionExpired = onSessionExpired,
@@ -356,7 +363,10 @@ internal fun SignedIn(
                                     downloads,
                                     downloadPage,
                                     removal,
-                                    onDownloadsChanged,
+                                    {
+                                        savedArtists = emptySet()
+                                        onDownloadsChanged(it)
+                                    },
                                     onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
                                     onRemove = player::removeDownload,
                                 )
@@ -371,7 +381,7 @@ internal fun SignedIn(
                                     isSaved = ::isSaved,
                                     saving = saving,
                                     downloadError = downloadError,
-                                    onSave = ::save,
+                                    onSave = { save(it.asFlow()) },
                                     onAdd = {
                                         adding = it
                                         playlists = true
@@ -397,6 +407,12 @@ internal fun SignedIn(
                                     waveLoading = waveLoading,
                                     waveError = waveError,
                                     onDownloads = { showDownloads = true },
+                                    saving = saving,
+                                    artistSaved = artist in savedArtists,
+                                    downloadError = downloadError,
+                                    onSaveArtist = { name, releases ->
+                                        save(releases.artistSongs { api.tracks(endpoint, token, it) }, name)
+                                    },
                                 )
                             }
                         }

@@ -77,7 +77,7 @@ internal data class DownloadPage(
 internal fun PlayerTrack.downloadPage(destination: PlayerDestination) =
     when (destination) {
         PlayerDestination.Album -> DownloadPage(artist, collection, downloadedAlbumId)
-        PlayerDestination.Artist -> DownloadPage(artist, null, null)
+        is PlayerDestination.Artist -> DownloadPage(destination.name, null, null)
     }
 
 @Composable

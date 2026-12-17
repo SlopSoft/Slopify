@@ -26,7 +26,7 @@ use tonic::codegen::tokio_stream::wrappers::ReceiverStream;
 use tonic::{Code, Request, Streaming, transport::Channel};
 
 use super::{
-    DOWNLOAD_PREFIX, MediaRoots, STAGING_DIR, artist_id,
+    DOWNLOAD_PREFIX, MediaRoots, STAGING_DIR,
     media::{MAX_COVER_BYTES, open},
     scan::{check_cover, check_mp3},
 };
@@ -533,6 +533,7 @@ fn internal(error: impl std::fmt::Display) -> StatusCode {
 
 #[derive(sqlx::FromRow)]
 struct Single {
+    artists: Vec<String>,
     artist: String,
     title: String,
     release_year: i16,
@@ -552,6 +553,7 @@ impl Single {
                 && !name.chars().any(char::is_control)
         }
         if !safe(&meta.artist)
+            || !meta.artists.iter().all(|name| safe(name))
             || !safe(&meta.title)
             || !safe(&meta.album)
             || !(1..=32767).contains(&meta.number)
@@ -564,6 +566,7 @@ impl Single {
             return Err(BAD_GATEWAY);
         }
         Ok(Self {
+            artists: meta.artists,
             artist: meta.artist,
             title: meta.title,
             release_year: meta.year as i16,
@@ -672,7 +675,7 @@ async fn existing_import(
     id: &str,
 ) -> Result<Option<Single>, StatusCode> {
     let single = sqlx::query_as::<_, Single>(
-        "SELECT artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports
+        "SELECT artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports
          WHERE import_key = $1 OR yandex_id = $2",
     )
     .bind(id)
@@ -798,12 +801,12 @@ async fn publish_track(
         Err(e) => return Err(internal(e)),
     };
     let reserved = sqlx::query(
-        "INSERT INTO media_imports (import_key, artist, title, release_year, album, track_number, yandex_id, yandex_audio)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8
+        "INSERT INTO media_imports (import_key, artist, title, release_year, album, track_number, yandex_id, yandex_audio, artists)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
          WHERE NOT EXISTS (
-             SELECT 1 FROM albums JOIN artists ON artists.id = albums.artist_id
+             SELECT 1 FROM albums
              JOIN tracks ON tracks.album_id = albums.id
-             WHERE artists.name = $2 AND albums.title = $5 AND albums.release_year = $4
+             WHERE albums.artist_credit = $2 AND albums.title = $5 AND albums.release_year = $4
                AND tracks.track_number = $6
          ) AND NOT EXISTS (
              SELECT 1 FROM track_sources WHERE provider = 'yandex_music' AND external_id = $7
@@ -811,7 +814,7 @@ async fn publish_track(
          ON CONFLICT (import_key) DO UPDATE
          SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year,
              album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id,
-             yandex_audio = EXCLUDED.yandex_audio",
+             yandex_audio = EXCLUDED.yandex_audio, artists = EXCLUDED.artists",
     )
     .bind(id)
     .bind(&single.artist)
@@ -821,6 +824,7 @@ async fn publish_track(
     .bind(single.track_number)
     .bind(&single.yandex_id)
     .bind(single.yandex_audio)
+    .bind(&single.artists)
     .execute(pool)
     .await
     .map_err(|error| match error.as_database_error() {
@@ -980,22 +984,28 @@ async fn index_single(
         .then(|| format!("{DOWNLOAD_PREFIX}{directory}/cover.jpg"));
     let audio = single.audio_path();
     let mut tx = pool.begin().await.map_err(internal)?;
-    let artist = artist_id(&mut tx, &single.artist).await.map_err(internal)?;
-    let album: JsonValue = sqlx::query_scalar(
-        "INSERT INTO albums (artist_id, title, release_year, cover_path) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (artist_id, release_year, title) DO UPDATE SET cover_path = COALESCE(albums.cover_path, EXCLUDED.cover_path)
-         RETURNING jsonb_build_object('id', id, 'artist', $5::text, 'title', title,
-             'release_year', release_year, 'has_cover', cover_path IS NOT NULL)",
+    let album_id: i64 = sqlx::query_scalar(
+        "INSERT INTO albums (artist_credit, title, release_year, cover_path) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (artist_credit, release_year, title) DO UPDATE SET cover_path = COALESCE(albums.cover_path, EXCLUDED.cover_path)
+         RETURNING id",
     )
-    .bind(artist)
+    .bind(&single.artist)
     .bind(&single.album)
     .bind(single.release_year)
     .bind(cover)
-    .bind(&single.artist)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
-    let album_id = album["id"].as_i64().ok_or(INTERNAL)?;
+    sqlx::query("SELECT index_album_artists(id, names) FROM missing_album_artists WHERE id = $1")
+        .bind(album_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let album: JsonValue = sqlx::query_scalar("SELECT album FROM library_albums WHERE id = $1")
+        .bind(album_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
     let (track_id, stored): (i64, String) = sqlx::query_as(
         "INSERT INTO tracks (album_id, title, track_number, audio_path) VALUES ($1, $2, $4, $3)
          ON CONFLICT (album_id, track_number) DO UPDATE SET track_number = EXCLUDED.track_number
@@ -1151,7 +1161,8 @@ mod tests {
         fs::create_dir(&root).await.unwrap();
         for number in [2, 103, 104] {
             let single = Single {
-                artist: "Artist".into(),
+                artist: "A, B, C".into(),
+                artists: vec!["A, B".into(), "C".into()],
                 title: format!("Track {number}"),
                 album: "Release".into(),
                 release_year: 2025,
@@ -1173,6 +1184,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(album["title"], "Release");
+            assert_eq!(album["artists"][0], "A, B");
+            assert_eq!(album["artists"][1], "C");
             let provider: String = sqlx::query_scalar(
                 "SELECT provider FROM track_sources JOIN tracks ON tracks.id = track_id
                  WHERE is_audio AND track_number = $1",
@@ -1196,12 +1209,21 @@ mod tests {
                 Some(album)
             );
         }
-        let dir = root.join("Artist/[2025] Release");
+        let dir = root.join("A, B, C/[2025] Release");
         assert_eq!(
             fs::read(dir.join("[02] Track 2.mp3")).await.unwrap(),
             b"00000000002"
         );
         assert!(dir.join("[103] Track 103.mp3").exists());
+        let before: Vec<(i64, JsonValue)> =
+            sqlx::query_as("SELECT id, song FROM library_songs ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        sqlx::query("DELETE FROM album_artists")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("DELETE FROM track_sources")
             .execute(&pool)
             .await
@@ -1220,6 +1242,12 @@ mod tests {
         )
         .await
         .unwrap();
+        let after: Vec<(i64, JsonValue)> =
+            sqlx::query_as("SELECT id, song FROM library_songs ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(before, after);
         let providers: Vec<String> = sqlx::query_scalar(
             "SELECT provider FROM track_sources JOIN tracks ON tracks.id = track_id
              WHERE is_audio ORDER BY track_number",
@@ -1239,6 +1267,7 @@ mod tests {
     async fn switch_sources(pool: PgPool) {
         let single = Single {
             artist: "Artist".into(),
+            artists: vec![],
             title: "Single".into(),
             release_year: 2026,
             album: "Album".into(),

@@ -128,7 +128,13 @@ internal fun MiniPlayer(
     }
 }
 
-internal enum class PlayerDestination { Album, Artist }
+internal sealed interface PlayerDestination {
+    data object Album : PlayerDestination
+
+    data class Artist(
+        val name: String,
+    ) : PlayerDestination
+}
 
 @Composable
 internal fun PlayerScreen(
@@ -258,15 +264,16 @@ private fun PlayerDetails(
                         Modifier
                     },
             )
-            if (track.artist.isNotBlank()) {
+            val artists = track.album?.artists ?: listOfNotNull(track.artist.takeIf { it.isNotBlank() })
+            artists.forEach { name ->
                 Text(
-                    track.artist,
+                    name,
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (linked) colors.primary else colors.onSurfaceVariant,
                     modifier =
                         if (linked) {
-                            Modifier.clickable(onClickLabel = "Открыть артиста") { onOpen(PlayerDestination.Artist) }
+                            Modifier.clickable(onClickLabel = "Открыть артиста") { onOpen(PlayerDestination.Artist(name)) }
                         } else {
                             Modifier
                         },

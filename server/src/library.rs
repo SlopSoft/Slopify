@@ -8,7 +8,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use sqlx::{PgPool, Postgres, Transaction, types::JsonValue};
+use sqlx::{PgPool, types::JsonValue};
 
 use crate::session::authenticated_username;
 
@@ -50,30 +50,14 @@ pub(crate) fn routes(roots: MediaRoots) -> Router<PgPool> {
         .layer(Extension(roots))
 }
 
-async fn artist_id(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "INSERT INTO artists (name) VALUES ($1)
-         ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
-         RETURNING id",
-    )
-    .bind(name)
-    .fetch_one(&mut **tx)
-    .await
-}
-
 async fn albums(
     State(pool): State<PgPool>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     authenticated_username(&pool, &headers).await?;
     let albums: Vec<JsonValue> = sqlx::query_scalar(
-        "SELECT jsonb_build_object(
-             'id', albums.id, 'title', albums.title,
-             'artist', artists.name, 'release_year', albums.release_year,
-             'has_cover', albums.cover_path IS NOT NULL
-         )
-         FROM albums JOIN artists ON artists.id = albums.artist_id
-         ORDER BY artists.name, albums.release_year, albums.title, albums.id",
+        "SELECT album FROM library_albums JOIN albums USING (id)
+         ORDER BY artist_credit, release_year, title, id",
     )
     .fetch_all(&pool)
     .await
@@ -130,11 +114,13 @@ async fn matching_songs(pool: &PgPool, query: &str) -> Result<Vec<JsonValue>, sq
              SELECT DISTINCT provider FROM track_sources WHERE track_id = m.id ORDER BY provider
          )) FROM (
             SELECT t.id, nullif(strpos(lower(t.title), lower($1)), 0) AS hit,
-                   r.name, a.release_year, a.id AS album, t.track_number
-            FROM tracks t JOIN albums a ON a.id=t.album_id JOIN artists r ON r.id=a.artist_id
+                   a.artist_credit AS name, a.release_year, a.id AS album, t.track_number
+            FROM tracks t JOIN albums a ON a.id=t.album_id
             WHERE strpos(lower(t.title), lower($1)) > 0 OR strpos(lower(a.title), lower($1)) > 0
-               OR strpos(lower(r.name), lower($1)) > 0
-            ORDER BY hit, r.name, a.release_year, a.id, t.track_number LIMIT 100
+               OR strpos(lower(a.artist_credit), lower($1)) > 0
+               OR EXISTS (SELECT FROM album_artists ar JOIN artists r ON r.id=ar.artist_id
+                          WHERE ar.album_id=a.id AND strpos(lower(r.name), lower($1)) > 0)
+            ORDER BY hit, a.artist_credit, a.release_year, a.id, t.track_number LIMIT 100
          ) m JOIN library_songs USING (id)
          ORDER BY m.hit, m.name, m.release_year, m.album, m.track_number",
     )
@@ -152,7 +138,8 @@ mod tests {
     async fn library_search(pool: PgPool) {
         sqlx::raw_sql(
             "INSERT INTO artists(name) VALUES ('Артист');
-             INSERT INTO albums(artist_id,title,release_year) VALUES (1,'Album',2025);
+             INSERT INTO albums(artist_credit,title,release_year) VALUES ('Артист','Album',2025);
+             INSERT INTO album_artists VALUES (1,1,1);
              INSERT INTO tracks(album_id,title,track_number,audio_path)
              SELECT 1,'Song '||i,i,'path'||i FROM generate_series(1,101) i;
              INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)

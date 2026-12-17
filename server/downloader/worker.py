@@ -182,6 +182,12 @@ def title(info):
     return label(info.get("track"), label(info.get("title"), "Без названия"))
 
 
+def artist_names(values):
+    if not isinstance(values, (list, tuple)):
+        return []
+    return list(dict.fromkeys(name for value in values if (name := label(value, ""))))
+
+
 def artist(info):
     for field in ("artist", "uploader", "channel"):
         if name := label(info.get(field), ""):
@@ -334,7 +340,7 @@ class Downloader(service.DownloaderServicer):
             audio = root / "track.mp3"
             metadata = messages.TrackMetadata(
                 title=title(info), artist=artist(info), year=year(info),
-                album=title(info), number=1,
+                album=title(info), number=1, artists=artist_names(info.get("artists")),
             )
             image = None
             try:
@@ -347,9 +353,10 @@ class Downloader(service.DownloaderServicer):
                     match = catalog.match_track(token, info)
                 if match:
                     track, album, number = match
+                    names = artist_names(track.artists_name())
                     metadata = messages.TrackMetadata(
                         title=label(catalog.full_title(track), metadata.title),
-                        artist=label(", ".join(track.artists_name()), metadata.artist),
+                        artist=label(", ".join(names), metadata.artist), artists=names,
                         album=label(catalog.full_title(album), metadata.title),
                         year=album.year, number=number, yandex_id=str(track.id),
                     )

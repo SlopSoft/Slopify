@@ -297,8 +297,8 @@ internal fun SignedIn(
         onOpen = { track, destination ->
             when {
                 track.downloadId != null -> openLibrary(page = track.downloadPage(destination))
-                destination == PlayerDestination.Album -> openLibrary(release = track.album)
-                else -> openLibrary(selectedArtist = track.artist)
+                destination is PlayerDestination.Artist -> openLibrary(selectedArtist = destination.name)
+                else -> openLibrary(release = track.album)
             }
         },
     ) {
@@ -394,7 +394,7 @@ internal fun SignedIn(
                             selectedAlbum != null -> {
                                 AlbumScreen(
                                     album = selectedAlbum,
-                                    onArtist = { openLibrary(selectedArtist = selectedAlbum.artist) },
+                                    onArtist = { openLibrary(selectedArtist = it) },
                                     loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,

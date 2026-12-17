@@ -155,6 +155,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_direct_yandex_download_never_calls_youtube(self):
         self.album.cover_uri = None
+        self.track.artists_name = lambda: ["A, B", "C"]
         self.client.tracks.return_value = [self.track]
         downloader = Downloader(None, test_vault())
         request = messages.DownloadRequest(yandex_id="123", album_id="321")
@@ -174,6 +175,7 @@ class CatalogTests(unittest.TestCase):
                 patch("worker.run", side_effect=encode):
             parts = list(downloader.Download(request, context))
             self.assertEqual(parts.pop(0).progress.received, 3)
+            self.assertEqual(list(parts[0].metadata.artists), ["A, B", "C"])
             self.assertTrue(parts[0].metadata.yandex_audio)
             self.assertEqual(parts[0].metadata.yandex_id, "123")
             self.assertEqual(parts[1].audio, b"tagged")

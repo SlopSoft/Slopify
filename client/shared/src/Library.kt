@@ -70,10 +70,10 @@ internal class SavingTrack(
     val progress = DownloadProgress()
 }
 
-internal fun List<LibraryAlbum>.artistNames(): List<String> = map { it.artist }.distinct().sortedBy { it.lowercase() }
+internal fun List<LibraryAlbum>.artistNames(): List<String> = flatMap { it.artists }.distinct().sortedBy { it.lowercase() }
 
 internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
-    filter { it.artist == artist }.sortedByDescending { it.releaseYear }
+    filter { artist in it.artists }.sortedByDescending { it.releaseYear }
 
 internal fun List<LibraryAlbum>.artistSongs(loadTracks: suspend (Long) -> List<LibraryTrack>): Flow<Song> =
     flow {
@@ -265,7 +265,7 @@ private fun PrefetchAlbumCovers(
 @Composable
 internal fun AlbumScreen(
     album: LibraryAlbum,
-    onArtist: () -> Unit,
+    onArtist: (String) -> Unit,
     loadTracks: suspend () -> List<LibraryTrack>,
     loadCover: suspend () -> ByteArray?,
     isSaved: (LibraryTrack) -> Boolean,
@@ -304,14 +304,14 @@ internal fun AlbumScreen(
             TrackArtwork(cover, Modifier.size(84.dp), 14)
             Column(Modifier.weight(1f)) {
                 ScreenTitle(album.title)
-                Row {
+                album.artists.forEach { name ->
                     Text(
-                        album.artist,
-                        modifier = Modifier.weight(1f, fill = false).clickable(onClickLabel = "Открыть артиста", onClick = onArtist),
+                        name,
+                        modifier = Modifier.clickable(onClickLabel = "Открыть артиста") { onArtist(name) },
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Text(" · ${album.releaseYear}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Text(album.releaseYear.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             entries?.takeIf { it.isNotEmpty() }?.let { tracks ->
                 DownloadButton(

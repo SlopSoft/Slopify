@@ -63,6 +63,7 @@ internal data class LibraryAlbum(
     val artist: String,
     val releaseYear: Int,
     val hasCover: Boolean,
+    val artists: List<String> = listOf(artist),
 )
 
 internal data class LibraryTrack(
@@ -255,6 +256,9 @@ internal class SetupApi {
             fields.getValue("artist").jsonPrimitive.content,
             fields.getValue("release_year").jsonPrimitive.int,
             fields.getValue("has_cover").jsonPrimitive.boolean,
+            fields["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().ifEmpty {
+                listOf(fields.getValue("artist").jsonPrimitive.content)
+            },
         )
 
     suspend fun playlists(

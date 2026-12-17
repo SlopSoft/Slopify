@@ -9,7 +9,7 @@ use std::{
 use sqlx::PgPool;
 
 use super::{
-    DOWNLOAD_PREFIX, MediaRoots, STAGING_DIR, artist_id,
+    DOWNLOAD_PREFIX, MediaRoots, STAGING_DIR,
     media::{MAX_COVER_BYTES, cover_mime},
 };
 
@@ -80,16 +80,15 @@ pub(crate) async fn import_at_startup(
     let mut added = 0;
 
     for artist in artists {
-        let artist_id = artist_id(&mut transaction, &artist.name).await?;
         for album in artist.albums {
             let album_id: i64 = sqlx::query_scalar(
-                "INSERT INTO albums (artist_id, title, release_year, cover_path)
+                "INSERT INTO albums (artist_credit, title, release_year, cover_path)
                  VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (artist_id, release_year, title) DO UPDATE
+                 ON CONFLICT (artist_credit, release_year, title) DO UPDATE
                  SET cover_path = COALESCE(EXCLUDED.cover_path, albums.cover_path)
                  RETURNING id",
             )
-            .bind(artist_id)
+            .bind(&artist.name)
             .bind(album.title)
             .bind(album.year)
             .bind(album.cover)
@@ -150,19 +149,21 @@ pub(crate) async fn import_at_startup(
 
     let removed = affected_albums.len();
     if removed > 0 {
-        let affected_artists: Vec<i64> = sqlx::query_scalar(
+        sqlx::query(
             "DELETE FROM albums
-             WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM tracks WHERE album_id = albums.id)
-             RETURNING artist_id",
+             WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM tracks WHERE album_id = albums.id)",
         )
         .bind(affected_albums)
-        .fetch_all(&mut *transaction)
+        .execute(&mut *transaction)
         .await?;
+    }
+    sqlx::query("SELECT index_album_artists(id, names) FROM missing_album_artists")
+        .execute(&mut *transaction)
+        .await?;
+    if removed > 0 {
         sqlx::query(
-            "DELETE FROM artists
-             WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM albums WHERE artist_id = artists.id)",
+            "DELETE FROM artists WHERE NOT EXISTS (SELECT FROM album_artists WHERE artist_id = artists.id)",
         )
-        .bind(affected_artists)
         .execute(&mut *transaction)
         .await?;
     }

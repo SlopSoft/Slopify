@@ -236,7 +236,8 @@ mod tests {
              INSERT INTO sessions(token_hash,account_id)
                 SELECT sha256(convert_to(repeat(id::text,64),'UTF8')),id FROM accounts;
              INSERT INTO artists(name) VALUES ('Artist');
-             INSERT INTO albums(artist_id,title,release_year) VALUES (1,'Album',2025);
+             INSERT INTO albums(artist_credit,title,release_year) VALUES ('Artist','Album',2025);
+             INSERT INTO album_artists VALUES (1,1,1);
              INSERT INTO tracks(album_id,title,track_number,audio_path)
                 SELECT 1,'Track '||i,i,'path'||i FROM generate_series(1,3) i;",
         )

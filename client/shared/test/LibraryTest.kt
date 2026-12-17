@@ -37,6 +37,14 @@ class LibraryTest {
     }
 
     @Test
+    fun collaborationAppearsUnderEachArtistWithoutSplittingNames() {
+        val artists = listOf("A, B", "C")
+        val album = LibraryAlbum(1, "Song", "A, B, C", 2026, false, artists)
+        assertEquals(artists, listOf(album).artistNames())
+        artists.forEach { assertEquals(listOf(album), listOf(album).albumsByArtist(it)) }
+    }
+
+    @Test
     fun searchesDownloadsByTitleAlbumAndArtist() {
         assertTrue(download.matches("ЛЕТ"))
         assertTrue(download.matches("зоны"))
@@ -50,7 +58,7 @@ class LibraryTest {
         val track =
             PlayerTrack("Лето", "Artist", "Сезоны", load = { _, _ -> download.audio }, downloadId = download.id, downloadedAlbumId = 1)
         val album = track.downloadPage(PlayerDestination.Album)
-        val artist = track.downloadPage(PlayerDestination.Artist)
+        val artist = track.downloadPage(PlayerDestination.Artist(track.artist))
         assertTrue(album.includes(download))
         assertFalse(album.includes(download.copy(albumId = 2)))
         assertFalse(album.includes(download.copy(artist = "Other")))

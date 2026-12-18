@@ -33,6 +33,7 @@ use super::{
 use crate::session::authenticated_username;
 
 mod online;
+mod rotation;
 
 mod proto {
     tonic::include_proto!("slopify.downloader.v4");
@@ -92,6 +93,7 @@ struct PreparedTrack {
 }
 
 pub(crate) async fn routes(
+    pool: PgPool,
     endpoint: Option<String>,
     root: Option<PathBuf>,
 ) -> Result<Router<PgPool>, Box<dyn std::error::Error>> {
@@ -115,6 +117,7 @@ pub(crate) async fn routes(
         thumbnails: Semaphore::new(1),
         prepared: Mutex::new(VecDeque::new()),
     });
+    tokio::spawn(rotation::run(pool, imports.downloader.clone()));
     Ok(Router::new()
         .route("/search", post(search))
         .route("/search/online", post(online::search))

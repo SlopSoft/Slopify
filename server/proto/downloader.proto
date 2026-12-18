@@ -3,6 +3,8 @@ syntax = "proto3";
 package slopify.downloader.v4;
 
 service Downloader {
+  rpc MusicKeyVersion(KeyRequest) returns (KeyVersion);
+  rpc RekeyYandexToken(RekeyRequest) returns (Credential);
   rpc Search(SearchRequest) returns (SearchResponse);
   rpc SearchYandex(SearchRequest) returns (YandexResults);
   rpc YandexLogin(LoginRequest) returns (LoginStatus);
@@ -107,4 +109,15 @@ message Credential {
   bytes nonce = 2;
   int32 key_version = 3;
   int64 expires_at = 4;
+}
+
+message KeyRequest {}
+
+message KeyVersion {
+  int32 version = 1;
+}
+
+message RekeyRequest {
+  int64 account_id = 1;
+  Credential credential = 2;
 }

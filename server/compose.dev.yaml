@@ -52,11 +52,18 @@ services:
       context: .
       dockerfile: downloader/Dockerfile
     init: true
+    user: "${SLOPIFY_DOWNLOADER_UID:-1000}:65532"
     read_only: true
     environment:
       SLOPIFY_YOUTUBE_PROXY: "${SLOPIFY_YOUTUBE_PROXY:-}"
-    secrets:
-      - music_keys
+      SLOPIFY_TOKEN_ROTATION_DAYS: "${SLOPIFY_TOKEN_ROTATION_DAYS:-90}"
+      SLOPIFY_MUSIC_KEYS_FILE: /run/music-keys/music_keys.json
+    volumes:
+      - type: bind
+        source: ../config/secrets-dev
+        target: /run/music-keys
+        bind:
+          create_host_path: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
     cap_drop: [ALL]
@@ -94,8 +101,6 @@ services:
           path: ./dev/postgres
 
 secrets:
-  music_keys:
-    file: ../config/secrets-dev/music_keys.json
   postgres_password:
     environment: POSTGRES_PASSWORD
 

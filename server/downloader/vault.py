@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from threading import Lock
 from time import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -10,6 +11,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from downloader_pb2 import Credential
 
+import music_keys
 from catalog import NoRedirect
 
 
@@ -18,8 +20,10 @@ class Vault:
         keys = {int(v): bytes.fromhex(key) for v, key in config["keys"].items()}
         if not keys or any(len(key) != 32 or not 0 < v < 2**31 for v, key in keys.items()):
             raise ValueError("Invalid music key configuration")
+        self.material = config["keys"].copy()
         self.keys = {v: AESGCM(key) for v, key in keys.items()}
         self.current = max(keys)
+        self.lock = Lock()
         self.oauth = config.get("oauth")
         if self.oauth is not None and (
             set(self.oauth) != {"client_id", "client_secret"}
@@ -29,8 +33,24 @@ class Vault:
 
     @classmethod
     def load(cls):
-        path = Path(os.environ.get("SLOPIFY_MUSIC_KEYS_FILE", "/run/secrets/music_keys"))
-        return cls(json.loads(path.read_bytes()))
+        path = Path(os.environ.get("SLOPIFY_MUSIC_KEYS_FILE", "/run/music-keys/music_keys.json"))
+        vault = cls(json.loads(path.read_bytes()))
+        vault.path = path
+        days = int(os.environ.get("SLOPIFY_TOKEN_ROTATION_DAYS", "90"))
+        if days < 1:
+            raise ValueError("SLOPIFY_TOKEN_ROTATION_DAYS must be positive")
+        vault.interval = days * 86400
+        return vault
+
+    def refresh_keys(self):
+        with self.lock:
+            data = music_keys.update(self.path, os.getuid(), interval=self.interval, expected=self.material)
+            if data["keys"] != self.material:
+                updated = Vault(data)
+                self.keys = updated.keys
+                self.material = updated.material
+                self.current = updated.current
+            return self.current
 
     @staticmethod
     def aad(account, version, expires):
@@ -41,10 +61,11 @@ class Vault:
     def seal(self, account, access, refresh, expires):
         nonce = os.urandom(12)
         payload = json.dumps([access, refresh], separators=(",", ":")).encode()
-        aad = self.aad(account, self.current, expires)
+        version = self.current
+        aad = self.aad(account, version, expires)
         return Credential(
-            encrypted_token=self.keys[self.current].encrypt(nonce, payload, aad),
-            nonce=nonce, key_version=self.current, expires_at=expires,
+            encrypted_token=self.keys[version].encrypt(nonce, payload, aad),
+            nonce=nonce, key_version=version, expires_at=expires,
         )
 
     def open(self, account, credential):

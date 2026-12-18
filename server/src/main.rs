@@ -52,6 +52,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         archive: env::var_os("SLOPIFY_DOWNLOAD_ARCHIVE").map(PathBuf::from),
     };
     let imports = library::imports::routes(
+        pool.clone(),
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),
         roots.local.clone(),
     )

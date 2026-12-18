@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import downloader_pb2 as messages
 import downloader_pb2_grpc as service
 import grpc
+from cryptography.exceptions import InvalidTag
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
@@ -211,6 +212,20 @@ class Downloader(service.DownloaderServicer):
         self.logins_lock = Lock()
         self.yandex_downloads = BoundedSemaphore(2)
         self.youtube_music_downloads = BoundedSemaphore(2)
+
+    def MusicKeyVersion(self, request, context):
+        try:
+            return messages.KeyVersion(version=self.vault.refresh_keys())
+        except (OSError, ValueError, TypeError, KeyError):
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Music key update failed")
+
+    def RekeyYandexToken(self, request, context):
+        old = request.credential
+        try:
+            access, refresh = self.vault.open(request.account_id, old)
+        except (InvalidTag, ValueError, TypeError):
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "Cannot open music token")
+        return self.vault.seal(request.account_id, access, refresh, old.expires_at)
 
     def YandexLogin(self, request, context):
         if request.account_id <= 0 or not request.session:

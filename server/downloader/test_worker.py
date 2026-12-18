@@ -16,6 +16,7 @@ import grpc
 from cryptography.exceptions import InvalidTag
 
 import catalog
+import music_keys
 import music_search
 import worker
 from vault import Vault
@@ -464,6 +465,49 @@ def test_vault():
 
 
 class VaultTests(unittest.TestCase):
+    def test_scheduled_and_manual_rotation_preserve_expired_credentials(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "music_keys.json"
+            with patch("music_keys.time.time", return_value=100):
+                original = music_keys.update(path, os.getuid(), create=True)
+            with patch.dict(os.environ, SLOPIFY_MUSIC_KEYS_FILE=str(path), SLOPIFY_TOKEN_ROTATION_DAYS="2"):
+                vault = Vault.load()
+            worker = Downloader(None, vault)
+            old = vault.seal(7, "access", "refresh", 1)
+            with patch("music_keys.time.time", return_value=100 + 2 * 86400 - 1):
+                self.assertEqual(vault.refresh_keys(), 1)
+            with patch("music_keys.time.time", return_value=100 + 2 * 86400):
+                self.assertEqual(worker.MusicKeyVersion(messages.KeyRequest(), Mock()).version, 2)
+                self.assertEqual(vault.refresh_keys(), 2)
+            request = messages.RekeyRequest(account_id=7, credential=old)
+            saved = worker.RekeyYandexToken(request, Mock())
+            self.assertEqual(saved.key_version, 2)
+            self.assertNotEqual(saved.nonce, old.nonce)
+            self.assertEqual(saved.expires_at, 1)
+            music_keys.update(path, os.getuid(), rotate=True)
+            self.assertEqual(vault.refresh_keys(), 3)
+            restored = Vault(json.loads(path.read_bytes()))
+            for record in (old, saved):
+                self.assertEqual(restored.open(7, record), ["access", "refresh"])
+            path.write_text(json.dumps(original))
+            with self.assertRaises(ValueError):
+                vault.refresh_keys()
+            self.assertEqual(json.loads(path.read_bytes()), original)
+
+    def test_legacy_key_age_and_invalid_interval(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "music_keys.json"
+            path.write_text(json.dumps({"keys": {"1": os.urandom(32).hex()}}))
+            os.utime(path, (100, 100))
+            with patch.dict(os.environ, SLOPIFY_MUSIC_KEYS_FILE=str(path), SLOPIFY_TOKEN_ROTATION_DAYS="0"):
+                with self.assertRaises(ValueError):
+                    Vault.load()
+                del os.environ["SLOPIFY_TOKEN_ROTATION_DAYS"]
+                vault = Vault.load()
+            with patch("music_keys.time.time", return_value=100 + 90 * 86400):
+                self.assertEqual(vault.refresh_keys(), 2)
+
+
     def test_authentication(self):
         vault = test_vault()
         record = vault.seal(1, "access-secret", "refresh-secret", 123)

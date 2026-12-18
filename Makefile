@@ -11,6 +11,7 @@ else
 $(error MODE must be prod or dev)
 endif
 
+export SLOPIFY_DOWNLOADER_UID := $(shell id -u | sed 's/^0$$/65532/')
 COMPOSE := docker compose --env-file config/postgres.env $(COMPOSE_FILES)
 
 .PHONY: up down token-keys rotate-token-key
@@ -20,7 +21,6 @@ token-keys:
 
 rotate-token-key:
 	python3 server/token_keys.py $(MODE) --rotate
-	$(COMPOSE) up -d --no-deps --force-recreate downloader
 
 up: token-keys
 	$(COMPOSE) up $(UP_FLAGS)

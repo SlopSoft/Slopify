@@ -33,7 +33,7 @@ Select **Онлайн** in **Поиск** to search YouTube Music and Yandex Mus
 
 Use **Настройки → Плавный переход между треками** on the playback device to choose 0–10 seconds. The default is 1 second. Set the slider to 0 to disable crossfade. The setting is saved locally and also applies offline.
 
-When crossfade is enabled, the player prepares the next track shortly before the automatic transition. Short tracks overlap for at most half their duration. If the next track loads late, the overlap is shortened or skipped. Manual track changes are immediate.
+The player starts preparing the next track five seconds before the crossfade. With crossfade off, preparation starts five seconds before the current track ends and playback waits until it finishes. Short tracks overlap for at most half their duration. If the next track loads late, the overlap is shortened or skipped. Manual track changes are immediate.
 
 ### Remote playback controls
 

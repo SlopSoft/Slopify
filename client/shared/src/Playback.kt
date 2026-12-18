@@ -280,8 +280,7 @@ internal fun rememberPlayerControls(
     var progress by remember(request) { mutableStateOf(PlaybackProgress()) }
     var seekVersion by remember(request) { mutableStateOf(0) }
     val seconds = storage.crossfadeSeconds
-    val remaining = progress.durationMillis - progress.positionMillis
-    val upcoming = if (seconds > 0 && progress.durationMillis > 0 && remaining <= seconds * 1000L + 5000) player.upcoming else null
+    val upcoming = if (progress.shouldPreload(seconds)) player.upcoming else null
     val next = remember(request, upcoming, seconds, seekVersion) { upcoming?.let { PlaybackRequest(it) } }
 
     // Keep the prepared decoder alive when its request moves to the front.
@@ -305,7 +304,8 @@ internal fun rememberPlayerControls(
 
             PlaybackStatus.Ended -> {
                 progress = progress.copy(positionMillis = progress.durationMillis)
-                player.ended(request, next?.takeIf { fade?.promote() == true })
+                val prepared = next?.takeIf { player.request === request && player.upcoming === it.track && fade?.promote() == true }
+                player.ended(request, prepared)
             }
 
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {

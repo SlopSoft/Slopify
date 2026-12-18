@@ -2,6 +2,9 @@ package slopsoft.slopify
 
 internal const val MAX_CROSSFADE_SECONDS = 10
 
+internal fun PlaybackProgress.shouldPreload(crossfadeSeconds: Int): Boolean =
+    durationMillis > 0 && durationMillis - positionMillis <= crossfadeSeconds * 1000L + 5000
+
 internal class Crossfade(
     private val current: Playback,
     private val next: Playback,
@@ -12,6 +15,7 @@ internal class Crossfade(
     private var started = false
 
     suspend fun update(progress: PlaybackProgress): Boolean {
+        if (duration == 0L) return false
         val remaining = progress.durationMillis - progress.positionMillis
         val window = minOf(duration, progress.durationMillis / 2)
         if (remaining <= 0 || remaining > window + 350) return false
@@ -52,6 +56,11 @@ internal class Crossfade(
     }
 
     fun promote(): Boolean {
+        if (duration == 0L) {
+            if (next.status.value != PlaybackStatus.Paused) return false
+            next.resume()
+            return true
+        }
         if (!started || next.status.value != PlaybackStatus.Playing) return false
         next.volume(1f)
         return true

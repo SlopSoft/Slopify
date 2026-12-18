@@ -47,9 +47,35 @@ class CrossfadeTest {
         }
 
     @Test
-    fun protectsShortTracksAndHonorsOff() =
+    fun preloadsFiveSecondsBeforeTheTransition() {
+        assertFalse(PlaybackProgress().shouldPreload(0))
+        assertFalse(PlaybackProgress(4999, 10000).shouldPreload(0))
+        assertTrue(PlaybackProgress(5000, 10000).shouldPreload(0))
+        assertTrue(PlaybackProgress(4000, 10000).shouldPreload(1))
+    }
+
+    @Test
+    fun resumesPreparedTrackOnlyAtTheEndWithoutCrossfade() =
         runBlocking {
-            Crossfade(current, next, 0).update(PlaybackProgress(9999, 10000))
+            val transition = Crossfade(current, next, 0)
+            assertFalse(transition.update(PlaybackProgress(9999, 10000)))
+            assertEquals(PlaybackStatus.Paused, next.status.value)
+            assertEquals(1f, current.gain)
+            assertTrue(transition.promote())
+            assertEquals(PlaybackStatus.Playing, next.status.value)
+            assertEquals(1f, next.gain)
+        }
+
+    @Test
+    fun skipsUnreadyTrackWithoutCrossfade() {
+        next.status.value = PlaybackStatus.Loading
+        assertFalse(Crossfade(current, next, 0).promote())
+        assertEquals(PlaybackStatus.Loading, next.status.value)
+    }
+
+    @Test
+    fun protectsShortTracks() =
+        runBlocking {
             Crossfade(current, next, 10).update(PlaybackProgress(100, 1000))
             Crossfade(current, next, 10).update(PlaybackProgress(14000, 20000))
             assertEquals(PlaybackStatus.Paused, next.status.value)

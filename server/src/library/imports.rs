@@ -490,7 +490,7 @@ fn catalog_id(id: &str) -> bool {
     (1..=32).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
 }
 
-fn import_key(provider: &str, id: &str) -> Result<String, StatusCode> {
+pub(crate) fn import_key(provider: &str, id: &str) -> Result<String, StatusCode> {
     match provider {
         "youtube_music" if video_id(id) => Ok(id.to_owned()),
         "yandex"

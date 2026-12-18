@@ -36,10 +36,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import kotlin.random.Random
 
-private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+internal fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
-private fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.long
+internal fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.long
 
 internal fun playbackState(
     request: PlaybackRequest,
@@ -79,6 +80,7 @@ internal class RemoteDevice(
     json: JsonObject,
 ) {
     val id = json.text("id")
+    val transferable = json["supports_transfer"]?.jsonPrimitive?.boolean == true
     val name = json.text("name")
     val playback = json["playback"] as? JsonObject
     val playing = playback?.text("status") == "Playing"
@@ -145,6 +147,8 @@ internal class Devices(
     defaultName: String,
     private val scope: CoroutineScope,
     private val expired: () -> Unit,
+    libraryTrack: (Song) -> PlayerTrack,
+    previewTrack: (SearchTrack) -> PlayerTrack,
 ) {
     var name by mutableStateOf(defaultName)
         private set
@@ -160,6 +164,48 @@ internal class Devices(
     var connected by mutableStateOf(false)
         private set
     private val commands = Mutex()
+    private val transfer =
+        PlaybackTransfer { queue, source ->
+            if ("preview" in queue) {
+                listOf(previewTrack(previewFromQueue(queue, source)))
+            } else {
+                api.transferQueue(endpoint, token, queue.getValue("tracks").jsonArray).map(libraryTrack)
+            }
+        }
+    var self by mutableStateOf<String?>(null)
+        private set
+    var transferring by mutableStateOf(false)
+        private set
+
+    fun transferTo(
+        target: String,
+        player: PlayerState,
+    ) {
+        val source = remote?.id ?: self ?: return
+        val revision = remote?.playback?.number("revision") ?: player.request?.revision ?: return
+        val request =
+            buildJsonObject {
+                put("source", source)
+                put("target", target)
+                put("revision", revision)
+                put("id", Random.nextLong())
+            }
+        transferring = true
+        error = null
+        scope.launch {
+            try {
+                api.deviceRequest(endpoint, token, "transfer", request)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SessionExpired) {
+                expired()
+            } catch (_: Exception) {
+                error = "Не удалось начать перенос. Проверьте подключение обоих устройств."
+                transferring = false
+            }
+        }
+    }
+
     val remote get() = peers.find { it.id == selected && it.playback != null }
 
     fun select(id: String?) {
@@ -214,16 +260,36 @@ internal class Devices(
             try {
                 val request = player.request
                 val local = controls()
+                val sampled =
+                    if (transfer.active != null && local?.canSeek == true) {
+                        local.sample?.invoke()?.let { local.copy(progress = it) } ?: local
+                    } else {
+                        local
+                    }
                 val body =
                     buildJsonObject {
                         put("name", name)
-                        put("playback", if (request != null && local?.player != null) playbackState(request, local) else JsonNull)
+                        transfer.report(this)
+                        put("playback", if (request != null && sampled?.player != null) playbackState(request, sampled) else JsonNull)
                     }
                 val result = checkNotNull(api.deviceRequest(endpoint, token, "sync", body))
                 connected = true
+                self = result["self"]?.jsonPrimitive?.content
                 peers = result.getValue("devices").jsonArray.map { RemoteDevice(it.jsonObject) }
                 if (selected == null && player.request == null) selected = peers.firstOrNull { it.playing }?.id
                 if (!selected.isNullOrEmpty() && remote == null) selected = null
+                val event = result["transfer"] as? JsonObject
+                try {
+                    transfer.update(event, peers, self, player, controls().takeIf { request === player.request }, ::select)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (expired: SessionExpired) {
+                    throw expired
+                } catch (failure: Exception) {
+                    transfer.fail(player)
+                    error = (failure as? SetupError)?.message ?: "Не удалось перенести воспроизведение."
+                }
+                transferring = transfer.active != null
                 val incoming = result.getValue("commands").jsonArray
                 incoming.forEach {
                     if (request != null && request === player.request && it.jsonObject.number("revision") == request.revision) {
@@ -233,6 +299,7 @@ internal class Devices(
                 // Publish changes promptly, and poll less often when there is no remote player.
                 delay(
                     when {
+                        transferring || event != null -> TRANSFER_POLL_MS
                         incoming.isNotEmpty() -> 150L
                         peers.isEmpty() || (request == null && peers.none { it.playback != null }) -> 2500L
                         else -> 850L
@@ -244,8 +311,10 @@ internal class Devices(
                 expired()
                 return
             } catch (_: Exception) {
+                transfer.disconnected(player)
                 peers = emptyList()
                 connected = false
+                transferring = false
                 delay(5000)
             }
         }
@@ -265,6 +334,7 @@ internal fun Devices.syncControls(
 internal fun DeviceDialog(
     devices: Devices,
     local: PlayerControls?,
+    player: PlayerState,
 ) {
     var name by remember(devices.name) { mutableStateOf(devices.name) }
     AlertDialog(
@@ -281,6 +351,26 @@ internal fun DeviceDialog(
                 TextButton(onClick = { devices.rename(name) }, enabled = name.isNotBlank() && name.trim() != devices.name) {
                     Text("Сохранить имя")
                 }
+                val self = devices.self
+                val source = devices.remote
+                val canTransfer =
+                    if (source != null) {
+                        source.transferable && source.playback?.text("status") in listOf("Playing", "Paused")
+                    } else {
+                        player.request != null && local?.canSeek == true && devices.peers.any { it.transferable }
+                    }
+                if (devices.transferring) {
+                    Text("Переносим воспроизведение…", color = MaterialTheme.colorScheme.primary)
+                } else if (self != null && canTransfer) {
+                    Text("Перенести воспроизведение", style = MaterialTheme.typography.titleSmall)
+                    if (source != null) {
+                        TextButton(onClick = { devices.transferTo(self, player) }) { Text("На это устройство") }
+                    }
+                    devices.peers.filter { it.transferable && it.id != source?.id }.forEach { peer ->
+                        TextButton(onClick = { devices.transferTo(peer.id, player) }) { Text("На устройство «${peer.name}»") }
+                    }
+                }
+                Text("Управлять без переноса", style = MaterialTheme.typography.titleSmall)
                 TextButton(onClick = { devices.select(null) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (devices.remote == null) "✓ Это устройство" else "Это устройство")
                 }
@@ -299,8 +389,8 @@ internal fun DeviceDialog(
                 }
                 if (!devices.connected) {
                     Text("Нет связи с устройствами.")
-                } else if (devices.peers.none { it.playback != null }) {
-                    Text("Запустите трек на другом устройстве в этом аккаунте.")
+                } else if (devices.peers.isEmpty()) {
+                    Text("Откройте приложение на другом устройстве в этом аккаунте.")
                 } else {
                     Text("Звук останется на выбранном устройстве.")
                 }

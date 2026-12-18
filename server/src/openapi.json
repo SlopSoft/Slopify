@@ -18,6 +18,20 @@
       }
     },
     "schemas": {
+      "QueueOffer": {
+        "type": "object", "required": ["id"],
+        "oneOf": [{ "required": ["tracks", "order", "index"] }, { "required": ["preview"] }],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "tracks": { "$ref": "#/components/schemas/QueueIds" },
+          "order": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 0 } },
+          "index": { "type": "integer", "minimum": 0 },
+          "preview": { "type": "string" }, "fallback": { "type": "string" }
+        }
+      },
+      "QueueIds": {
+        "type": "array", "minItems": 1, "maxItems": 4096, "items": { "type": "integer", "format": "int64" }
+      },
       "PlaybackState": {
         "type": ["object", "null"],
         "additionalProperties": false,
@@ -165,6 +179,11 @@
           "type": "object", "required": ["name", "playback"],
           "properties": {
             "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "supports_transfer": { "type": "boolean" },
+            "receiving": { "type": "integer", "format": "int64" },
+            "accepted": { "type": "integer", "format": "int64" },
+            "cancel": { "type": "integer", "format": "int64" },
+            "offer": { "$ref": "#/components/schemas/QueueOffer" },
             "playback": { "$ref": "#/components/schemas/PlaybackState" }
           }
         } } } },
@@ -172,10 +191,19 @@
           "200": { "description": "Players active within 10 seconds and commands delivered once.", "content": { "application/json": { "schema": {
             "type": "object", "required": ["devices", "commands"],
             "properties": {
+              "self": { "type": "string" },
+              "transfer": { "type": ["object", "null"], "properties": {
+                "phase": { "enum": ["offer", "wait", "prepare", "finish", "done", "follow"] },
+                "id": { "type": "integer", "format": "int64" },
+                "revision": { "type": "integer", "format": "int64" },
+                "source": { "type": "string" }, "target": { "type": "string" },
+                "position": { "type": "integer" }, "queue": { "$ref": "#/components/schemas/QueueOffer" }
+              } },
               "devices": { "type": "array", "items": {
                 "type": "object", "required": ["name", "id", "playback"],
                 "properties": {
                   "id": { "type": "string" }, "name": { "type": "string" },
+                  "supports_transfer": { "type": "boolean" },
                   "playback": { "$ref": "#/components/schemas/PlaybackState" }
                 }
               } },
@@ -185,6 +213,42 @@
           "401": { "description": "Invalid session." },
           "422": { "description": "Invalid name or playback state." },
           "429": { "description": "Too many active devices." }
+        }
+      }
+    },
+    "/player/transfer": {
+      "post": {
+        "operationId": "transferPlayer", "summary": "Start a playback transfer between account sessions",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["source", "target", "revision", "id"],
+          "properties": {
+            "source": { "type": "string" }, "target": { "type": "string" },
+            "revision": { "type": "integer", "format": "int64", "description": "Current source revision" },
+            "id": { "type": "integer", "format": "int64", "description": "Fresh random destination revision" }
+          }
+        } } } },
+        "responses": {
+          "202": { "description": "Transfer requested. Continue polling /player/sync." },
+          "401": { "description": "Invalid session." },
+          "404": { "description": "Player unavailable." },
+          "409": { "description": "Playback changed or transfer in progress." },
+          "422": { "description": "Invalid transfer." }
+        }
+      }
+    },
+    "/player/queue": {
+      "post": {
+        "operationId": "resolveQueue", "summary": "Resolve library IDs in order, preserving duplicates",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QueueIds" } } } },
+        "responses": {
+          "200": { "description": "Ordered tracks", "content": { "application/json": { "schema": {
+            "type": "array", "items": { "$ref": "#/components/schemas/Song" }
+          } } } },
+          "401": { "description": "Invalid session." },
+          "404": { "description": "Missing track." },
+          "422": { "description": "Invalid queue." }
         }
       }
     },

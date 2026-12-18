@@ -60,19 +60,6 @@ internal fun SignedIn(
 ) {
     val token = account.token
     val scope = rememberCoroutineScope()
-    val devices =
-        remember(endpoint, token) {
-            Devices(
-                api,
-                endpoint,
-                token,
-                storage.deviceFile(endpoint, username),
-                if (desktop) "Компьютер" else "Телефон",
-                scope,
-                onSessionExpired,
-            )
-        }
-    val player = remember(devices) { PlayerState { devices.select(null) } }
     val trackDownloads = remember { TrackDownloads() }
     val search = remember { SearchState(scope, trackDownloads) }
     val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
@@ -100,6 +87,8 @@ internal fun SignedIn(
 
     fun isSaved(track: LibraryTrack) = storage.trackId(endpoint, username, track.id) in savedIds
 
+    fun belongsToAccount(download: DownloadedTrack) = storage.trackId(endpoint, username, download.track.id) == download.id
+
     fun finishAdding() {
         adding = null
         if (selectedList == null) playlists = false
@@ -120,6 +109,7 @@ internal fun SignedIn(
             artist = release.artist,
             collection = release.title,
             album = release,
+            libraryId = track.id,
             load = { _, _ ->
                 val remote = api.audio(endpoint, token, track.id)
                 storage.cached(id, remote) ?: remote
@@ -128,6 +118,37 @@ internal fun SignedIn(
             cache = { storage.cache(id, it, api) },
         )
     }
+
+    fun previewTrack(track: SearchTrack): PlayerTrack =
+        PlayerTrack(
+            title = track.title,
+            artist = track.artist,
+            collection = track.source,
+            previewId = track.id,
+            fallbackId = track.fallback,
+            cover = { api.searchCover(endpoint, token, track) },
+            load = { file, progress ->
+                storage.loadPreview(checkNotNull(file)) { write ->
+                    api.downloadSearchAudio(endpoint, token, track, progress, write)
+                }
+            },
+        )
+
+    val devices =
+        remember(endpoint, token) {
+            Devices(
+                api,
+                endpoint,
+                token,
+                storage.deviceFile(endpoint, username),
+                if (desktop) "Компьютер" else "Телефон",
+                scope,
+                onSessionExpired,
+                libraryTrack = { albumTrack(it.album, it.track) },
+                previewTrack = ::previewTrack,
+            )
+        }
+    val player = remember(devices) { PlayerState { devices.select(null) } }
 
     fun playSongs(
         songs: List<Song>,
@@ -255,7 +276,7 @@ internal fun SignedIn(
         }
     }
 
-    val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack() }
+    val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack(::belongsToAccount) }
     val selectedAlbum = album
     val inLibrary = tab == AppTab.Library
     val back: (() -> Unit)? =
@@ -351,20 +372,7 @@ internal fun SignedIn(
                             loadCover = { api.searchCover(endpoint, token, it) },
                             selectedPreview = player.request?.track?.previewId,
                             onPlay = { track ->
-                                player.play(
-                                    PlayerTrack(
-                                        title = track.title,
-                                        artist = track.artist,
-                                        collection = track.source,
-                                        previewId = track.id,
-                                        cover = { api.searchCover(endpoint, token, track) },
-                                        load = { file, progress ->
-                                            storage.loadPreview(checkNotNull(file)) { write ->
-                                                api.downloadSearchAudio(endpoint, token, track, progress, write)
-                                            }
-                                        },
-                                    ),
-                                )
+                                player.play(previewTrack(track))
                             },
                             onOpen = { openLibrary(release = it) },
                             onSessionExpired = onSessionExpired,
@@ -403,7 +411,7 @@ internal fun SignedIn(
                                         savedArtists = emptySet()
                                         onDownloadsChanged(it)
                                     },
-                                    onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack() }, index) },
+                                    onPlay = { tracks, index -> player.start(tracks.map { it.playerTrack(::belongsToAccount) }, index) },
                                     onRemove = player::removeDownload,
                                 )
                             }
@@ -513,8 +521,16 @@ internal fun GuestDownloads(
     }
 }
 
-private fun DownloadedTrack.playerTrack(): PlayerTrack =
-    PlayerTrack(track.title, artist, album, load = { _, _ -> audio }, downloadId = id, downloadedAlbumId = albumId)
+private fun DownloadedTrack.playerTrack(inAccount: (DownloadedTrack) -> Boolean = { false }): PlayerTrack =
+    PlayerTrack(
+        track.title,
+        artist,
+        album,
+        load = { _, _ -> audio },
+        libraryId = track.id.takeIf { inAccount(this) },
+        downloadId = id,
+        downloadedAlbumId = albumId,
+    )
 
 @Composable
 private fun ScreenBody(

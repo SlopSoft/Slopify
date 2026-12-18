@@ -14,6 +14,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.random.Random
 
 internal enum class PlaybackStatus {
@@ -49,7 +57,10 @@ internal data class PlaybackProgress(
 internal interface Playback {
     val status: StateFlow<PlaybackStatus>
 
-    fun play(audio: TrackAudio)
+    fun play(
+        audio: TrackAudio,
+        paused: Boolean = false,
+    )
 
     fun pause()
 
@@ -71,7 +82,9 @@ internal class PlayerTrack(
     val load: suspend (AppFile?, DownloadProgress) -> TrackAudio,
     val cover: suspend () -> ByteArray? = { null },
     val cache: suspend (TrackAudio.Remote) -> Unit = {},
+    val libraryId: Long? = null,
     val previewId: String? = null,
+    val fallbackId: String? = null,
     val downloadId: String? = null,
     val album: LibraryAlbum? = null,
     val downloadedAlbumId: Long? = null,
@@ -80,6 +93,7 @@ internal class PlayerTrack(
 internal class PlaybackRequest(
     val track: PlayerTrack,
     val revision: Long = Random.nextLong(),
+    val startPaused: Boolean = false,
 )
 
 internal enum class RepeatMode(
@@ -135,6 +149,54 @@ internal class PlayerState(
         select(at)
     }
 
+    fun offer(id: Long): JsonObject? {
+        val track = request?.track ?: return null
+        if (track.previewId != null) {
+            return buildJsonObject {
+                put("id", id)
+                put("preview", track.previewId)
+                track.fallbackId?.let { put("fallback", it) }
+            }
+        }
+        if (original.size !in 1..4096 || original.any { it.libraryId == null }) return null
+        val positions = original.indices.groupBy { original[it] }.mapValues { ArrayDeque(it.value) }
+        return buildJsonObject {
+            put("id", id)
+            putJsonArray("tracks") { original.forEach { add(checkNotNull(it.libraryId)) } }
+            putJsonArray("order") { queue.forEach { add(positions.getValue(it).removeFirst()) } }
+            put("index", index)
+        }
+    }
+
+    fun receive(
+        id: Long,
+        tracks: List<PlayerTrack>,
+        offer: JsonObject,
+        source: JsonObject,
+    ) {
+        val order = offer["order"]?.jsonArray?.map { it.jsonPrimitive.int } ?: listOf(0)
+        val at = offer["index"]?.jsonPrimitive?.int ?: 0
+        require(order.sorted() == tracks.indices.toList() && at in tracks.indices)
+        val mode = RepeatMode.valueOf(source.getValue("repeat").jsonPrimitive.content)
+        onStart()
+        original = tracks
+        queue = order.map(tracks::get)
+        index = at
+        shuffled = source.getValue("shuffle").jsonPrimitive.content == "true"
+        repeatMode = mode
+        request = PlaybackRequest(queue[index], id, startPaused = true)
+    }
+
+    fun release(revision: Long) {
+        if (request?.revision != revision) return
+        request = null
+        queue = emptyList()
+        original = emptyList()
+        index = 0
+        shuffled = false
+        repeatMode = RepeatMode.Off
+    }
+
     private fun select(at: Int) {
         index = at
         request = PlaybackRequest(queue[at])
@@ -184,6 +246,7 @@ internal data class PlayerControls(
     val seek: (Long) -> Unit,
     val player: QueueControls? = null,
     val deviceName: String? = null,
+    val sample: (suspend () -> PlaybackProgress)? = null,
     val download: DownloadProgress? = null,
 ) {
     val canSeek: Boolean
@@ -202,7 +265,7 @@ internal fun rememberPlayerControls(
         PlayerControls(null, PlaybackProgress(), null, { player.play(track) }, {})
     } else {
         key(request) {
-            activePlayerControls(request.track, storage, onSessionExpired, { player.ended(request) }) { player.move(0) }
+            activePlayerControls(request, storage, onSessionExpired, { player.ended(request) }) { player.move(0) }
                 .copy(player = player)
         }
     }
@@ -210,12 +273,13 @@ internal fun rememberPlayerControls(
 
 @Composable
 private fun activePlayerControls(
-    track: PlayerTrack,
+    request: PlaybackRequest,
     storage: AppStorage,
     onSessionExpired: () -> Unit,
     onEnded: () -> Unit,
     onReplay: () -> Unit,
 ): PlayerControls {
+    val track = request.track
     val playback = remember { createPlayback() }
     val download = remember { DownloadProgress() }
     val file = remember { track.previewId?.let { storage.previewFile() } }
@@ -234,7 +298,7 @@ private fun activePlayerControls(
     LaunchedEffect(playback) {
         try {
             val audio = track.load(file, download)
-            playback.play(audio)
+            playback.play(audio, request.startPaused)
             if (audio is TrackAudio.Remote) {
                 try {
                     track.cache(audio)
@@ -286,6 +350,7 @@ private fun activePlayerControls(
     return PlayerControls(
         status = status,
         download = download,
+        sample = playback::progress,
         progress = progress,
         error = failure,
         toggle =

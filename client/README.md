@@ -33,7 +33,9 @@ Select **Онлайн** in **Поиск** to search YouTube Music and Yandex Mus
 
 Sign in to the same account on both devices. Start playback on the laptop, then open the app on the phone. The mini-player shows the active device, track and position. Expand the player and tap the device name or **Устройства** to switch control. You can also use **Настройки → Управление плеером → Устройства** to select a player or rename this device.
 
-Pause, resume, seek, skip, shuffle and repeat affect the selected device. Audio and the queue stay there. Select **Это устройство** to return to local controls. Starting a new track from the library or search plays it locally. Keep both apps connected to the same API instance.
+To move playback, open **Устройства → Перенести воспроизведение** and select the destination. Select **На это устройство** to bring a remote track here. The destination prepares the track before the original player stops. It keeps the position, pause state, queue order, shuffle and repeat. Update both apps and the server first.
+
+Under **Управлять без переноса**, pause, resume, seek, skip, shuffle and repeat affect the selected device. Audio and the queue stay there. Select **Это устройство** to return to local controls. Starting a new track from the library or search plays it locally. Keep both apps connected to the same API instance.
 
 ### Invitations and offline listening
 

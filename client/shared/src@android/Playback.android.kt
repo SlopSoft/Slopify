@@ -16,7 +16,10 @@ private class AndroidPlayback : Playback {
     private var player: MediaPlayer? = null
     private var source: RangeAudioSource? = null
 
-    override fun play(audio: TrackAudio) {
+    override fun play(
+        audio: TrackAudio,
+        paused: Boolean,
+    ) {
         val data = (audio as? TrackAudio.Remote)?.let(::RangeAudioSource)
         source = data
         val media = MediaPlayer()
@@ -30,8 +33,8 @@ private class AndroidPlayback : Playback {
                     .build(),
             )
             media.setOnPreparedListener {
-                it.start()
-                status.value = PlaybackStatus.Playing
+                if (!paused) it.start()
+                status.value = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing
             }
             media.setOnCompletionListener { status.value = PlaybackStatus.Ended }
             media.setOnErrorListener { _, _, _ ->

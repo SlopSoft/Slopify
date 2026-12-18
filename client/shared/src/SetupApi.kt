@@ -131,7 +131,7 @@ internal fun onlineResults(body: String): OnlineResults {
     return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)
 }
 
-private val onlineId = Regex("youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
+internal val onlineId = Regex("youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
 private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
 internal sealed interface TrackAudio {
@@ -223,6 +223,23 @@ internal class SetupApi {
             HttpStatusCode.Unauthorized -> throw SessionExpired()
             else -> throw SetupError("Устройство недоступно.")
         }
+    }
+
+    suspend fun transferQueue(
+        endpoint: Url,
+        token: String,
+        ids: JsonArray,
+    ): List<Song> {
+        val response =
+            client.post(apiEndpoint(endpoint, "/player/queue")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                timeout { requestTimeoutMillis = 4500 }
+                setBody(ids.toString())
+            }
+        if (response.status == HttpStatusCode.Unauthorized) throw SessionExpired()
+        if (response.status != HttpStatusCode.OK) throw SetupError("Очередь недоступна.")
+        return Json.parseToJsonElement(response.bodyAsText()).jsonArray.map { song(it.jsonObject) }
     }
 
     suspend fun registrationRequired(endpoint: Url): Boolean {

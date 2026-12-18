@@ -76,7 +76,7 @@ internal fun AppLayout(
     val localTrack = player.request?.track ?: suggestedTrack
     val local = localTrack?.let { rememberPlayerControls(player, it, storage, onSessionExpired) }
     devices?.syncControls(player, local)
-    if (devices?.dialog == true) DeviceDialog(devices, local)
+    if (devices?.dialog == true) DeviceDialog(devices, local, player)
     val remote = devices?.remote
     val track =
         if (remote != null) {

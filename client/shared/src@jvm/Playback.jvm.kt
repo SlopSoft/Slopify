@@ -44,13 +44,17 @@ private class GstreamerPlayback : Playback {
     private var wantsPlay = true
     private var buffering = false
 
-    override fun play(audio: TrackAudio) {
+    override fun play(
+        audio: TrackAudio,
+        paused: Boolean,
+    ) {
         scope.launch {
             if (!GstreamerRuntime.available) {
                 status.value = PlaybackStatus.Unavailable
                 return@launch
             }
             try {
+                wantsPlay = !paused
                 val pipeline = PlayBin("slopify-audio")
                 player = pipeline
                 pipeline.flags = setOf(PlayFlags.AUDIO, PlayFlags.SOFT_VOLUME)
@@ -68,9 +72,11 @@ private class GstreamerPlayback : Playback {
                 val bus = pipeline.bus
                 bus.connect(
                     Bus.STATE_CHANGED { source, _, state, _ ->
-                        if (source == pipeline && state == State.PLAYING) {
+                        if (source == pipeline && (state == State.PLAYING || state == State.PAUSED)) {
                             scope.launch {
-                                if (player == pipeline && wantsPlay && !buffering) {
+                                if (player == pipeline && !wantsPlay && state == State.PAUSED) {
+                                    status.value = PlaybackStatus.Paused
+                                } else if (player == pipeline && wantsPlay && !buffering && state == State.PLAYING) {
                                     status.value = PlaybackStatus.Playing
                                 }
                             }
@@ -109,7 +115,7 @@ private class GstreamerPlayback : Playback {
                     },
                 )
                 pipeline.setURI(uri)
-                pipeline.play()
+                if (paused) pipeline.pause() else pipeline.play()
             } catch (_: RuntimeException) {
                 fail(PlaybackStatus.Unavailable)
             }

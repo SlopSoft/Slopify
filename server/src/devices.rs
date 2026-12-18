@@ -15,6 +15,8 @@ use sqlx::{PgPool, types::JsonValue as Value};
 
 use crate::session::bearer;
 
+mod transfer;
+
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const ONLINE: Duration = Duration::from_secs(10);
@@ -22,6 +24,7 @@ const COMMAND_TTL: Duration = Duration::from_secs(5);
 
 struct Device {
     name: String,
+    supports_transfer: bool,
     seen: Instant,
     changed: Instant,
     playback: Value,
@@ -29,7 +32,12 @@ struct Device {
 }
 
 type Peers = HashMap<String, Device>;
-type Devices = Arc<Mutex<HashMap<i64, Peers>>>;
+#[derive(Default)]
+struct Room {
+    peers: Peers,
+    transfer: Option<transfer::Transfer>,
+}
+type Devices = Arc<Mutex<HashMap<i64, Room>>>;
 
 pub fn routes() -> Router<PgPool> {
     let devices = Devices::default();
@@ -38,7 +46,8 @@ pub fn routes() -> Router<PgPool> {
         loop {
             tokio::time::sleep(ONLINE).await;
             if let Ok(mut accounts) = cleanup.lock() {
-                accounts.retain(|_, peers| {
+                accounts.retain(|_, room| {
+                    let peers = &mut room.peers;
                     peers.retain(|_, device| device.seen.elapsed() < ONLINE);
                     !peers.is_empty()
                 });
@@ -46,7 +55,15 @@ pub fn routes() -> Router<PgPool> {
         }
     });
     Router::new()
-        .route("/player/sync", post(sync))
+        .route(
+            "/player/sync",
+            post(sync).layer(DefaultBodyLimit::max(131072)),
+        )
+        .route("/player/transfer", post(transfer::start))
+        .route(
+            "/player/queue",
+            post(transfer::queue).layer(DefaultBodyLimit::max(131072)),
+        )
         .route("/player/command", post(command))
         .layer(DefaultBodyLimit::max(8192))
         .layer(Extension(devices))
@@ -108,13 +125,15 @@ async fn sync(
         return Err(INVALID);
     }
     let mut accounts = devices.lock().map_err(|_| INTERNAL)?;
-    let peers = accounts.entry(account).or_default();
+    let room = accounts.entry(account).or_default();
+    let peers = &mut room.peers;
     if peers.len() >= 32 && !peers.contains_key(&id) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     let now = Instant::now();
     let current = peers.entry(id.clone()).or_insert_with(|| Device {
         name: String::new(),
+        supports_transfer: false,
         seen: now,
         changed: now,
         playback: Value::Null,
@@ -126,6 +145,7 @@ async fn sync(
         current.changed = now;
     }
     current.name = name.to_owned();
+    current.supports_transfer = body["supports_transfer"] == true;
     current.seen = now;
     current.playback = playback.clone();
     let commands = current
@@ -148,6 +168,7 @@ async fn sync(
                 [
                     ("id".into(), key.clone().into()),
                     ("name".into(), d.name.clone().into()),
+                    ("supports_transfer".into(), d.supports_transfer.into()),
                     ("playback".into(), d.playback.clone()),
                 ]
                 .into_iter()
@@ -158,6 +179,8 @@ async fn sync(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(HashMap::from([
+            ("self", id.clone().into()),
+            ("transfer", transfer::exchange(room, &id, &body)),
             ("devices", Value::Array(list)),
             ("commands", Value::Array(commands)),
         ])),
@@ -178,7 +201,7 @@ async fn command(
     let mut accounts = devices.lock().map_err(|_| INTERNAL)?;
     let peer = accounts
         .get_mut(&account)
-        .and_then(|peers| peers.get_mut(target))
+        .and_then(|room| room.peers.get_mut(target))
         .filter(|d| d.seen.elapsed() < ONLINE)
         .ok_or(StatusCode::NOT_FOUND)?;
     if peer.playback["revision"] != body["revision"] {
@@ -243,16 +266,8 @@ mod tests {
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
     async fn commands_are_private_and_bound_to_the_current_track(pool: PgPool) {
-        sqlx::raw_sql(
-            "INSERT INTO accounts(username,password_hash) VALUES ('alice','x'),('bob','x');
-             INSERT INTO sessions(token_hash,account_id)
-             SELECT sha256(convert_to(repeat(k,64),'UTF8')),id FROM (VALUES ('a',1),('b',1),('c',2)) t(k,id);",
-        ).execute(&pool).await.unwrap();
+        let (mut playing, idle) = sessions(&pool).await;
         let devices = Devices::default();
-        let mut playing:Value = r#"{"name":"Laptop","playback":{"revision":10,"title":"Music","artist":"Band","album":"Album",
-             "cover":1,"status":"Playing","position":3500,"duration":60000,"next":true,"previous":false,
-             "shuffle":false,"repeat":"Off"}}"#.parse().unwrap();
-        let idle: Value = r#"{"name":"Phone","playback":null}"#.parse().unwrap();
         publish(&pool, &devices, 'a', &playing).await;
         let phone = publish(&pool, &devices, 'b', &idle).await;
         let peer = &phone["devices"][0];
@@ -302,9 +317,82 @@ mod tests {
             .unwrap()
             .get_mut(&1)
             .unwrap()
+            .peers
             .get_mut(peer["id"].as_str().unwrap())
             .unwrap()
             .seen -= ONLINE;
         assert_eq!(send('b', cmd).await, Err(StatusCode::NOT_FOUND));
+    }
+
+    async fn sessions(pool: &PgPool) -> (Value, Value) {
+        sqlx::raw_sql(
+            "INSERT INTO accounts(username,password_hash) VALUES ('alice','x'),('bob','x');
+             INSERT INTO sessions(token_hash,account_id)
+             SELECT sha256(convert_to(repeat(k,64),'UTF8')),id FROM (VALUES ('a',1),('b',1),('c',2)) t(k,id);",
+        ).execute(pool).await.unwrap();
+
+        let mut playing:Value = r#"{"name":"Laptop","playback":{"revision":10,"title":"Music","artist":"Band","album":"Album",
+             "cover":1,"status":"Playing","position":3500,"duration":60000,"next":true,"previous":false,
+             "shuffle":false,"repeat":"Off"}}"#.parse().unwrap();
+        let mut idle: Value = r#"{"name":"Phone","playback":null}"#.parse().unwrap();
+
+        playing["supports_transfer"] = true.into();
+        idle["supports_transfer"] = true.into();
+        (playing, idle)
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn transfer_requires_same_account_and_ready_destination(pool: PgPool) {
+        let (mut source, idle) = sessions(&pool).await;
+        let devices = Devices::default();
+        let laptop = publish(&pool, &devices, 'a', &source).await;
+        let phone = publish(&pool, &devices, 'b', &idle).await;
+        publish(&pool, &devices, 'c', &idle).await;
+        let mut request: Value = r#"{"revision":10,"id":20}"#.parse().unwrap();
+        request["source"] = laptop["self"].clone();
+        request["target"] = phone["self"].clone();
+        let start = |key| {
+            transfer::start(
+                State(pool.clone()),
+                Extension(devices.clone()),
+                auth(key),
+                Json(request.clone()),
+            )
+        };
+        assert_eq!(start('c').await, Err(StatusCode::NOT_FOUND));
+        assert_eq!(start('b').await, Ok(StatusCode::ACCEPTED));
+        assert_eq!(start('a').await, Err(StatusCode::CONFLICT));
+        assert_eq!(
+            publish(&pool, &devices, 'a', &source).await["transfer"]["phase"],
+            "offer"
+        );
+        source["offer"] = r#"{"id":20,"tracks":[4,5],"order":[1,0],"index":0}"#
+            .parse()
+            .unwrap();
+        publish(&pool, &devices, 'a', &source).await;
+        let prepare = publish(&pool, &devices, 'b', &idle).await;
+        assert_eq!(prepare["transfer"]["queue"], source["offer"]);
+        assert!(publish(&pool, &devices, 'c', &idle).await["transfer"].is_null());
+        let mut dest = idle.clone();
+        dest["playback"] = source["playback"].clone();
+        dest["playback"]["revision"] = 20.into();
+        dest["playback"]["status"] = "Paused".into();
+        dest["accepted"] = 20.into();
+        publish(&pool, &devices, 'b', &dest).await;
+        assert_eq!(
+            publish(&pool, &devices, 'a', &source).await["transfer"]["phase"],
+            "wait"
+        );
+        dest["playback"]["status"] = "Playing".into();
+        assert_eq!(
+            publish(&pool, &devices, 'b', &dest).await["transfer"]["phase"],
+            "done"
+        );
+        assert_eq!(
+            publish(&pool, &devices, 'a', &source).await["transfer"]["phase"],
+            "finish"
+        );
+        assert!(publish(&pool, &devices, 'a', &idle).await["transfer"].is_null());
     }
 }

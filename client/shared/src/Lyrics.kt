@@ -1,0 +1,205 @@
+package slopsoft.slopify
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlin.math.abs
+
+internal const val MAX_LYRICS_BYTES = 640 * 1024
+private val timestamp = Regex("""\[(\d{1,3}):([0-5]\d)(?:\.(\d{1,3}))?\]""")
+private val offset = Regex("""\[offset:([+-]?\d{1,8})\]""", RegexOption.IGNORE_CASE)
+
+internal data class LyricLine(
+    val time: Long,
+    val text: String,
+)
+
+internal data class Lyrics(
+    val duration: Long,
+    val lines: List<LyricLine>,
+) {
+    fun active(position: Long): Int {
+        val index = lines.binarySearchBy(position) { it.time }
+        return if (index >= 0) index else -index - 2
+    }
+
+    fun timed(durationMillis: Long) = lines.first().time >= 0 && durationMillis > 0 && abs(durationMillis - duration) <= 2500
+}
+
+internal fun parseLyrics(body: String): Lyrics? {
+    val data = Json.parseToJsonElement(body).jsonObject
+    val text =
+        data
+            .getValue("text")
+            .jsonPrimitive.content
+            .trim()
+    if (text.isEmpty()) return null
+    val synced = data.getValue("synced").jsonPrimitive.boolean
+    val duration = data.getValue("duration").jsonPrimitive.long * 1000
+    val shift =
+        offset
+            .find(text)
+            ?.groupValues
+            ?.get(1)
+            ?.toLong() ?: 0L
+    val lines = mutableListOf<LyricLine>()
+    if (synced) {
+        for (line in text.lineSequence()) {
+            val tags = timestamp.findAll(line).take(16).toList()
+            if (tags.isEmpty()) continue
+            val words = line.substring(tags.last().range.last + 1).trim()
+            for (tag in tags) {
+                val (minutes, seconds, fraction) = tag.destructured
+                val time = minutes.toLong() * 60000 + seconds.toLong() * 1000 + fraction.padEnd(3, '0').toLong()
+                lines.add(LyricLine((time - shift).coerceAtLeast(0), words))
+            }
+        }
+    }
+    if (lines.none { it.text.isNotBlank() }) {
+        return Lyrics(duration, text.lines().map { LyricLine(-1, it) })
+    }
+    val ordered =
+        lines
+            .groupBy { it.time }
+            .map { (time, group) ->
+                LyricLine(
+                    time,
+                    group
+                        .map { it.text }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("\n"),
+                )
+            }.sortedBy { it.time }
+    return Lyrics(duration, ordered)
+}
+
+@Composable
+internal fun LyricsPanel(
+    track: PlayerTrack,
+    controls: PlayerControls,
+    load: suspend (PlayerTrack) -> String?,
+    onSessionExpired: () -> Unit,
+    modifier: Modifier,
+) = key(track) {
+    var lyrics by remember { mutableStateOf<Lyrics?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(retry) {
+        loading = true
+        failed = false
+        try {
+            val body = load(track)
+            lyrics = withContext(Dispatchers.Default) { body?.let(::parseLyrics) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SessionExpired) {
+            onSessionExpired()
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(track.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(track.artist, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val song = lyrics
+        if (song == null) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                when {
+                    loading -> {
+                        CircularProgressIndicator()
+                    }
+
+                    failed -> {
+                        Text("Не удалось загрузить текст.")
+                        TextButton(onClick = { retry++ }) { Text("Повторить") }
+                    }
+
+                    else -> {
+                        Text("Текст недоступен.")
+                    }
+                }
+            }
+        } else {
+            val timed = song.timed(controls.progress.durationMillis)
+            val active = if (timed) song.active(controls.progress.positionMillis) else -1
+            val state = rememberLazyListState()
+            LaunchedEffect(active, timed) {
+                if (timed) state.animateScrollToItem(active.coerceAtLeast(0))
+            }
+            BoxWithConstraints(Modifier.widthIn(max = 680.dp).weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = state,
+                    contentPadding = PaddingValues(vertical = if (timed) maxHeight * 0.4f else 20.dp),
+                ) {
+                    itemsIndexed(song.lines) { index, line ->
+                        Text(
+                            line.text,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = timed && controls.canSeek && line.text.isNotBlank()) {
+                                        controls.seek(line.time)
+                                    }.padding(vertical = 8.dp),
+                            color =
+                                when {
+                                    index == active -> colors.primary
+                                    timed -> colors.onSurfaceVariant
+                                    else -> colors.onSurface
+                                },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = if (timed) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+            Text(
+                if (timed) "LRCLIB" else "Без синхронизации · LRCLIB",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}

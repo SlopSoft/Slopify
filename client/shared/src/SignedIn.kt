@@ -230,6 +230,15 @@ internal fun SignedIn(
                         try {
                             val audio = api.audio(endpoint, token, track.id)
                             storage.save(id, release, track, audio, api, current.progress)
+                            try {
+                                storage.lyrics(id) { api.lyrics(endpoint, token, track.id) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (expired: SessionExpired) {
+                                throw expired
+                            } catch (_: Exception) {
+                                // Keep the downloaded audio. Opening the lyrics can retry later.
+                            }
                         } finally {
                             saving.remove(current)
                         }
@@ -335,6 +344,14 @@ internal fun SignedIn(
         player = player,
         devices = devices,
         ratings = ratings,
+        loadLyrics = { track ->
+            val id = track.libraryId
+            if (id != null) {
+                storage.lyrics(storage.trackId(endpoint, username, id)) { api.lyrics(endpoint, token, id) }
+            } else {
+                track.downloadId?.let { storage.lyrics(it) }
+            }
+        },
         suggestedTrack = librarySuggestion ?: localSuggestion,
         onSessionExpired = onSessionExpired,
         tab = tab,

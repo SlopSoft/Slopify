@@ -21,6 +21,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 import catalog
+import lyrics
 import playlists
 from login import MusicLogin
 from vault import Vault
@@ -246,6 +247,12 @@ class Downloader(service.DownloaderServicer):
         self.logins_lock = Lock()
         self.yandex_downloads = BoundedSemaphore(2)
         self.youtube_music_downloads = BoundedSemaphore(2)
+
+    def Lyrics(self, request, context):
+        try:
+            return lyrics.lookup(request)
+        except Exception:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Lyrics temporarily unavailable")
 
     def MusicKeyVersion(self, request, context):
         try:

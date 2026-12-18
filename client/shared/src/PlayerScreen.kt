@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_collapse
+import slopsoft.slopify.resources.ic_lyrics
 import slopsoft.slopify.resources.ic_next
 import slopsoft.slopify.resources.ic_note
 import slopsoft.slopify.resources.ic_pause
@@ -146,12 +147,16 @@ internal fun PlayerScreen(
     sheet: PlayerSheet,
     devices: Devices?,
     ratings: Ratings?,
+    loadLyrics: suspend (PlayerTrack) -> String?,
+    onSessionExpired: () -> Unit,
     onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
+    val available = track.libraryId != null || track.downloadId != null
+    var showLyrics by remember(available) { mutableStateOf(false) }
     // Keep pointer coordinates fixed while the surface moves under the finger.
-    Box(Modifier.fillMaxSize().playerSwipe(sheet, scroll)) {
+    Box(Modifier.fillMaxSize().then(if (showLyrics) Modifier else Modifier.playerSwipe(sheet, scroll))) {
         Surface(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * (1f - sheet.fraction) }) {
             Column(
                 Modifier.fillMaxSize().background(
@@ -171,6 +176,15 @@ internal fun PlayerScreen(
                     if (ratings != null && track.libraryId != null) {
                         Row { RatingActions(ratings, track.libraryId) }
                     }
+                    if (available) {
+                        IconButton(onClick = { showLyrics = !showLyrics }) {
+                            Icon(
+                                painterResource(Res.drawable.ic_lyrics),
+                                if (showLyrics) "Скрыть текст" else "Текст песни",
+                                tint = if (showLyrics) colors.primary else colors.onSurface,
+                            )
+                        }
+                    }
                     if (devices != null) {
                         TextButton(onClick = { devices.dialog = true }) {
                             Text(controls.deviceName ?: "Устройства", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -179,6 +193,11 @@ internal fun PlayerScreen(
                 }
                 if (controls.deviceName != null) {
                     devices?.error?.let { Text(it, color = colors.error, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+                }
+                if (showLyrics) {
+                    LyricsPanel(track, controls, loadLyrics, onSessionExpired, Modifier.weight(1f).fillMaxWidth())
+                    PlaybackButtons(controls)
+                    return@Column
                 }
                 BoxWithConstraints(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),

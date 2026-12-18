@@ -260,10 +260,36 @@ internal class AppStorage(
                 .sortedWith(compareBy(DownloadedTrack::artist, DownloadedTrack::album, { it.track.number }, { it.track.title }))
         }
 
+    suspend fun lyrics(
+        id: String,
+        load: suspend () -> String? = { null },
+    ): String? =
+        withContext(Dispatchers.IO) {
+            val file = downloadDir.resolve("$id.lyrics")
+            mutex.withLock {
+                if (file.size in 1..MAX_LYRICS_BYTES.toLong()) {
+                    runCatching { file.readText() }.getOrNull()?.let { return@withContext it }
+                }
+            }
+            val result = load() ?: return@withContext null
+            mutex.withLock {
+                if (downloadDir.resolve("$id.json").exists) {
+                    try {
+                        file.writeText(result)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A storage failure should not hide lyrics during playback.
+                    }
+                }
+            }
+            result
+        }
+
     suspend fun removeDownload(id: String) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                for (extension in listOf("json", "mp3")) {
+                for (extension in listOf("lyrics", "json", "mp3")) {
                     val file = downloadDir.resolve("$id.$extension")
                     check(file.delete() || !file.exists) { "Could not remove local download" }
                 }

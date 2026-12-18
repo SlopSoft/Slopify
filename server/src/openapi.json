@@ -1124,6 +1124,32 @@
         }
       }
     },
+    "/library/tracks/{id}/lyrics": {
+      "get": {
+        "operationId": "trackLyrics",
+        "summary": "Get cached or newly matched lyrics for a library track",
+        "security": [{"sessionToken": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
+        "responses": {
+          "200": {"description": "LRC or plain text, or null when no lyrics match.", "content": {"application/json": {
+            "schema": {
+              "type": ["object", "null"],
+              "required": ["text", "synced", "duration"],
+              "properties": {
+                "text": {"type": "string"},
+                "synced": {"type": "boolean", "description": "True for LRC timestamps."},
+                "duration": {"type": "integer", "description": "Matched recording duration in seconds."}
+              }
+            }
+          }}},
+          "401": {"description": "Invalid or expired session."},
+          "404": {"description": "Track not found."},
+          "429": {"description": "Too many concurrent lookups."},
+          "502": {"description": "Downloader unavailable."},
+          "504": {"description": "Lookup timed out."}
+        }
+      }
+    },
     "/library/tracks/{id}/audio": {
       "get": {
         "operationId": "getTrackAudio",

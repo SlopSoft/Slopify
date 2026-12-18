@@ -36,6 +36,21 @@ class CacheTest {
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
+    fun keepsLyricsOnlyWithDownloads() =
+        withStorage { settings, root ->
+            val text = """{"duration":120,"synced":false,"text":"Verse"}"""
+            assertEquals(text, settings.lyrics("one") { text })
+            assertNull(settings.lyrics("one"))
+            val downloads = root.resolve("data/downloads")
+            downloads.mkdirs()
+            downloads.resolve("one.json").writeText("{}")
+            assertEquals(text, settings.lyrics("one") { text })
+            assertEquals(text, storage(root).lyrics("one") { error("Offline") })
+            settings.removeDownload("one")
+            assertNull(settings.lyrics("one"))
+        }
+
+    @Test
     fun restoresLocalCrossfadeAndRejectsInvalidDurations() =
         withStorage { settings, root ->
             settings.loadPlaybackSettings()

@@ -70,6 +70,7 @@ internal fun AppLayout(
     suggestedTrack: PlayerTrack?,
     devices: Devices? = null,
     ratings: Ratings? = null,
+    loadLyrics: suspend (PlayerTrack) -> String? = { track -> track.downloadId?.let { storage.lyrics(it) } },
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
     onTab: (AppTab) -> Unit = {},
@@ -133,7 +134,7 @@ internal fun AppLayout(
             }
         }
         if ((sheet.expanded || sheet.moving) && track != null && controls != null) {
-            PlayerScreen(track, cover, controls, desktop, sheet, devices, ratings) { destination ->
+            PlayerScreen(track, cover, controls, desktop, sheet, devices, ratings, loadLyrics, onSessionExpired) { destination ->
                 sheet.settle(false)
                 onOpen(track, destination)
             }

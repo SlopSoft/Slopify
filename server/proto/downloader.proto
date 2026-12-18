@@ -3,6 +3,7 @@ syntax = "proto3";
 package slopify.downloader.v4;
 
 service Downloader {
+  rpc Lyrics(LyricsRequest) returns (LyricsResponse);
   rpc MusicKeyVersion(KeyRequest) returns (KeyVersion);
   rpc RekeyYandexToken(RekeyRequest) returns (Credential);
   rpc Search(SearchRequest) returns (SearchResponse);
@@ -149,4 +150,16 @@ message RekeyRequest {
   string provider = 3;
   int64 account_id = 1;
   Credential credential = 2;
+}
+
+message LyricsRequest {
+  string artist = 1;
+  string title = 2;
+  string album = 3;
+}
+
+message LyricsResponse {
+  string text = 1;
+  bool synced = 2;
+  uint32 duration = 3;
 }

@@ -32,6 +32,7 @@ use super::{
 };
 use crate::session::authenticated_username;
 
+mod lyrics;
 mod online;
 mod rotation;
 
@@ -61,6 +62,7 @@ struct Imports {
     downloads: DownloadSlots,
     previews: Semaphore,
     thumbnails: Semaphore,
+    lyrics: Semaphore,
     prepared: Mutex<VecDeque<(String, Arc<PreparedTrack>)>>,
 }
 
@@ -113,10 +115,15 @@ pub(crate) async fn routes(
         downloads: DownloadSlots::new(),
         previews: Semaphore::new(1),
         thumbnails: Semaphore::new(1),
+        lyrics: Semaphore::new(2),
         prepared: Mutex::new(VecDeque::new()),
     });
     tokio::spawn(rotation::run(pool, imports.downloader.clone()));
     Ok(Router::new()
+        .route(
+            "/library/tracks/{id}/lyrics",
+            get(lyrics::get).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
         .route("/search", post(search))
         .route("/search/online", post(online::search))
         .route("/search/yandex", post(search_yandex))

@@ -666,6 +666,36 @@ internal class SetupApi {
                 response.bodyAsChannel().readByteArray(length)
             }
 
+    suspend fun lyrics(
+        endpoint: Url,
+        token: String,
+        id: Long,
+    ): String? =
+        client
+            .prepareGet(apiEndpoint(endpoint, "/library/tracks/$id/lyrics")) {
+                bearerAuth(token)
+            }.execute { response ->
+                when (response.status) {
+                    HttpStatusCode.Unauthorized -> {
+                        throw SessionExpired()
+                    }
+
+                    HttpStatusCode.OK -> {
+                        val length = response.headers[HttpHeaders.ContentLength]?.toIntOrNull()
+                        if (length == null || length !in 1..MAX_LYRICS_BYTES) throw SetupError("Некорректный ответ сервера.")
+                        response
+                            .bodyAsChannel()
+                            .readByteArray(length)
+                            .decodeToString()
+                            .takeUnless { it == "null" }
+                    }
+
+                    else -> {
+                        throw SetupError("Не удалось загрузить текст.")
+                    }
+                }
+            }
+
     suspend fun audio(
         endpoint: Url,
         token: String,

@@ -17,6 +17,7 @@ import grpc
 from cryptography.exceptions import InvalidTag
 
 import catalog
+import lyrics
 import music_keys
 import music_release
 import music_search
@@ -24,6 +25,29 @@ import playlists
 import worker
 from vault import Vault
 from worker import Downloader, messages, proxy_config, run
+
+
+class LyricsTests(unittest.TestCase):
+    @patch.object(lyrics, "fetch")
+    def test_prefers_timestamps_and_checks_release(self, fetch):
+        track = messages.LyricsRequest(artist="Ёлка", title="Ёлка - Трек", album="Альбом")
+        record = dict(artistName="елка", trackName="Трек", albumName="Альбом",
+                      duration=110.2, plainLyrics="Строка", syncedLyrics="[00:01.20] Строка")
+        fetch.return_value = record
+        result = lyrics.lookup(track)
+        fetch.assert_called_once_with("Ёлка", "Трек", "Альбом")
+        self.assertTrue(result.synced)
+        self.assertEqual(result.duration, 110)
+        self.assertEqual(result.text, record["syncedLyrics"])
+        record["syncedLyrics"] = None
+        self.assertEqual(lyrics.lookup(track).text, "Строка")
+        record["albumName"] = "Live"
+        self.assertFalse(lyrics.lookup(track).text)
+        fetch.return_value = None
+        self.assertFalse(lyrics.lookup(track).text)
+        fetch.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            lyrics.lookup(track)
 
 
 class MusicSearchTests(unittest.TestCase):

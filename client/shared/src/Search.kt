@@ -112,6 +112,7 @@ internal class SearchState(
 
 @Composable
 internal fun Search(
+    ratings: Ratings,
     state: SearchState,
     searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
@@ -258,7 +259,12 @@ internal fun Search(
                             Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         leadingContent = { MusicBadge(Res.drawable.ic_play) },
-                        trailingContent = { TextButton(onClick = { onOpen(song.album) }) { Text("Альбом") } },
+                        trailingContent = {
+                            Row {
+                                TextButton(onClick = { onOpen(song.album) }) { Text("Альбом") }
+                                RatingMenu(ratings, song.track)
+                            }
+                        },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         modifier =
                             Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Воспроизвести") {

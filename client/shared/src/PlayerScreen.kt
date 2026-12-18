@@ -145,6 +145,7 @@ internal fun PlayerScreen(
     desktop: Boolean,
     sheet: PlayerSheet,
     devices: Devices?,
+    ratings: Ratings?,
     onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -166,6 +167,9 @@ internal fun PlayerScreen(
                 ) {
                     IconButton(onClick = { sheet.settle(false) }) {
                         Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
+                    }
+                    if (ratings != null && track.libraryId != null) {
+                        Row { RatingActions(ratings, track.libraryId) }
                     }
                     if (devices != null) {
                         TextButton(onClick = { devices.dialog = true }) {

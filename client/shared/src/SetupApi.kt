@@ -332,6 +332,36 @@ internal class SetupApi {
             fields["revision"]?.jsonPrimitive?.long ?: 0,
         )
 
+    suspend fun ratings(
+        endpoint: Url,
+        token: String,
+    ): Map<Long, Boolean> =
+        libraryResponse(endpoint, token, "/me/ratings").associate {
+            val item = it.jsonObject
+            item.getValue("id").jsonPrimitive.long to item.getValue("liked").jsonPrimitive.boolean
+        }
+
+    suspend fun rate(
+        endpoint: Url,
+        token: String,
+        id: Long,
+        liked: Boolean?,
+    ) {
+        val response =
+            client.post(apiEndpoint(endpoint, "/me/ratings/$id")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(liked.toString())
+            }
+        if (response.status == HttpStatusCode.Unauthorized) throw SessionExpired()
+        if (response.status != HttpStatusCode.NoContent) throw SetupError("Не удалось сохранить оценку.")
+    }
+
+    suspend fun likedSongs(
+        endpoint: Url,
+        token: String,
+    ): List<Song> = libraryResponse(endpoint, token, "/me/liked").map { song(it.jsonObject) }
+
     suspend fun playlists(
         endpoint: Url,
         token: String,

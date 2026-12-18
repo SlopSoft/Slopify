@@ -69,6 +69,7 @@ internal fun AppLayout(
     player: PlayerState,
     suggestedTrack: PlayerTrack?,
     devices: Devices? = null,
+    ratings: Ratings? = null,
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
     onTab: (AppTab) -> Unit = {},
@@ -132,7 +133,7 @@ internal fun AppLayout(
             }
         }
         if ((sheet.expanded || sheet.moving) && track != null && controls != null) {
-            PlayerScreen(track, cover, controls, desktop, sheet, devices) { destination ->
+            PlayerScreen(track, cover, controls, desktop, sheet, devices, ratings) { destination ->
                 sheet.settle(false)
                 onOpen(track, destination)
             }

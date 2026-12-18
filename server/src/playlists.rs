@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use sqlx::{PgPool, types::JsonValue};
 
@@ -16,6 +16,9 @@ const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
+        .route("/me/ratings", get(ratings))
+        .route("/me/ratings/{id}", post(rate))
+        .route("/me/liked", get(liked))
         .route("/library/wave", get(wave))
         .route("/playlists", get(list).post(create))
         .route("/playlists/{id}", get(tracks).post(edit))
@@ -112,15 +115,94 @@ async fn access(
     Ok((tx, is_owner))
 }
 
+async fn ratings(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, StatusCode> {
+    let user = authenticated_username(&pool, &headers).await?;
+    let rows = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id', track_id, 'liked', liked)
+         FROM track_ratings WHERE account_id=(SELECT id FROM accounts WHERE username=$1)",
+    )
+    .bind(user)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| INTERNAL)?;
+    Ok(response(rows))
+}
+
+async fn rate(
+    State(pool): State<PgPool>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(rating): Json<Option<bool>>,
+) -> Result<StatusCode, StatusCode> {
+    let user = authenticated_username(&pool, &headers).await?;
+    if let Some(liked) = rating {
+        sqlx::query(
+            "INSERT INTO track_ratings(account_id,track_id,liked)
+             SELECT id,$2,$3 FROM accounts WHERE username=$1
+             ON CONFLICT (account_id,track_id) DO UPDATE SET liked=excluded.liked, rated_at=now()
+             WHERE track_ratings.liked <> excluded.liked",
+        )
+        .bind(user)
+        .bind(id)
+        .bind(liked)
+        .execute(&pool)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|db| db.is_foreign_key_violation())
+            {
+                StatusCode::NOT_FOUND
+            } else {
+                INTERNAL
+            }
+        })?;
+    } else {
+        sqlx::query(
+            "DELETE FROM track_ratings WHERE account_id=(SELECT id FROM accounts WHERE username=$1)
+             AND track_id=$2",
+        )
+        .bind(user)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .map_err(|_| INTERNAL)?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn liked(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, StatusCode> {
+    let user = authenticated_username(&pool, &headers).await?;
+    let rows = sqlx::query_scalar(
+        "SELECT song FROM track_ratings r JOIN library_songs s ON s.id=r.track_id
+         WHERE r.account_id=(SELECT id FROM accounts WHERE username=$1) AND r.liked
+         ORDER BY r.rated_at DESC, r.track_id DESC",
+    )
+    .bind(user)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| INTERNAL)?;
+    Ok(response(rows))
+}
+
 async fn wave(
     State(pool): State<PgPool>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
-    authenticated_username(&pool, &headers).await?;
+    let user = authenticated_username(&pool, &headers).await?;
     let rows = sqlx::query_scalar(
-        "SELECT song FROM (SELECT id, random() AS rank FROM tracks ORDER BY rank LIMIT 100) sample
+        "SELECT song FROM (SELECT id, random() AS rank FROM tracks
+         WHERE NOT EXISTS (SELECT FROM track_ratings r WHERE r.track_id=tracks.id
+            AND r.account_id=(SELECT id FROM accounts WHERE username=$1) AND NOT r.liked)
+         ORDER BY rank LIMIT 100) sample
          JOIN library_songs USING (id) ORDER BY sample.rank",
     )
+    .bind(user)
     .fetch_all(&pool)
     .await
     .map_err(|_| INTERNAL)?;
@@ -228,9 +310,7 @@ mod tests {
         assert_eq!(name(&"я".repeat(101)), Err(INVALID));
     }
 
-    #[sqlx::test]
-    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
-    async fn collaboration(pool: PgPool) {
+    async fn seed(pool: &PgPool) {
         sqlx::raw_sql(
             "INSERT INTO accounts(username,password_hash) VALUES ('alice','x'),('bob','x');
              INSERT INTO sessions(token_hash,account_id)
@@ -241,17 +321,60 @@ mod tests {
              INSERT INTO tracks(album_id,title,track_number,audio_path)
                 SELECT 1,'Track '||i,i,'path'||i FROM generate_series(1,3) i;",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
-        let headers = |user: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                header::AUTHORIZATION,
-                format!("Bearer {}", user.repeat(64)).parse().unwrap(),
-            );
-            headers
-        };
+    }
+
+    fn headers(user: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {}", user.repeat(64)).parse().unwrap(),
+        );
+        headers
+    }
+
+    async fn ids(response: impl IntoResponse) -> Vec<i64> {
+        let bytes = axum::body::to_bytes(response.into_response().into_body(), 65536)
+            .await
+            .unwrap();
+        let Json(items) = Json::<Vec<JsonValue>>::from_bytes(&bytes).unwrap();
+        items
+            .iter()
+            .map(|item| item["id"].as_i64().unwrap())
+            .collect()
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn personal_ratings(pool: PgPool) {
+        seed(&pool).await;
+        let set = |id, value| rate(State(pool.clone()), Path(id), headers("1"), Json(value));
+        let favorites = |user: &str| liked(State(pool.clone()), headers(user));
+        let sample = |user: &str| wave(State(pool.clone()), headers(user));
+        assert_eq!(set(99, Some(true)).await, Err(StatusCode::NOT_FOUND));
+        set(1, Some(true)).await.unwrap();
+        set(2, Some(true)).await.unwrap();
+        set(1, Some(true)).await.unwrap();
+        assert_eq!(ids(favorites("1").await.unwrap()).await, [2, 1]);
+        assert!(ids(favorites("2").await.unwrap()).await.is_empty());
+        set(2, Some(false)).await.unwrap();
+        assert_eq!(ids(favorites("1").await.unwrap()).await, [1]);
+        assert!(!ids(sample("1").await.unwrap()).await.contains(&2));
+        assert!(ids(sample("2").await.unwrap()).await.contains(&2));
+        set(2, None).await.unwrap();
+        assert!(ids(sample("1").await.unwrap()).await.contains(&2));
+        assert_eq!(
+            ids(ratings(State(pool.clone()), headers("1")).await.unwrap()).await,
+            [1]
+        );
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn collaboration(pool: PgPool) {
+        seed(&pool).await;
         let fields =
             |key: &str, value: &str| Json(HashMap::from([(key.to_owned(), value.to_owned())]));
         let Json(id) = create(State(pool.clone()), headers("1"), fields("name", "Mix"))

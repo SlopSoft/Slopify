@@ -48,8 +48,12 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_library
+import slopsoft.slopify.resources.ic_like
 import slopsoft.slopify.resources.ic_more
 import slopsoft.slopify.resources.ic_play
+
+// Database playlist IDs start at 1. This local selection never goes to /playlists/{id}.
+private const val LIKED = 0L
 
 internal data class Song(
     val album: LibraryAlbum,
@@ -70,6 +74,7 @@ internal fun Playlists(
     token: String,
     username: String,
     importer: PlaylistImport,
+    ratings: Ratings,
     selected: Long?,
     adding: LibraryTrack?,
     onSelect: (Long?) -> Unit,
@@ -90,30 +95,39 @@ internal fun Playlists(
     var error by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
-    val current = lists.find { it.id == selected }
+    val liked = selected == LIKED
+    val favorites = Playlist(LIKED, "Мне нравится", username, emptyList())
+    val current = if (liked) favorites else lists.find { it.id == selected }
+    var refresh by remember { mutableStateOf(0) }
 
-    fun runAction(action: suspend () -> Unit) {
-        if (busy) return
+    suspend fun perform(action: suspend () -> Unit) {
         busy = true
         error = null
-        scope.launch {
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpired) {
-                onSessionExpired()
-            } catch (failure: SetupError) {
-                error = failure.message
-            } catch (_: Exception) {
-                error = "Не удалось связаться с сервером."
-            } finally {
-                busy = false
-            }
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SessionExpired) {
+            onSessionExpired()
+        } catch (failure: SetupError) {
+            error = failure.message
+        } catch (_: Exception) {
+            error = "Не удалось связаться с сервером."
+        } finally {
+            busy = false
         }
     }
 
+    fun runAction(action: suspend () -> Unit) {
+        if (!busy) scope.launch { perform(action) }
+    }
+
     suspend fun reload() {
+        if (liked) {
+            ratings.refresh()
+            songs = api.likedSongs(endpoint, token)
+            return
+        }
         lists = api.playlists(endpoint, token)
         if (selected != null) {
             songs = emptyList()
@@ -164,7 +178,9 @@ internal fun Playlists(
         dialog = action
     }
 
-    LaunchedEffect(selected, importer.completed) { runAction { reload() } }
+    LaunchedEffect(selected, importer.completed, refresh, if (liked) ratings.revision else 0) {
+        perform { reload() }
+    }
     dialog?.let { action ->
         val title =
             when (action) {
@@ -223,7 +239,7 @@ internal fun Playlists(
                     if (selected == null) {
                         Button(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
                     }
-                    TextButton(onClick = { runAction { reload() } }, enabled = !busy) { Text("Обновить") }
+                    TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Обновить") }
                 }
             } else {
                 val album = songs.firstOrNull { it.album.hasCover }?.album
@@ -260,9 +276,9 @@ internal fun Playlists(
                         ActionMenu("Действия с плейлистом", !busy) { close ->
                             DropdownMenuItem(text = { Text("Обновить") }, onClick = {
                                 close()
-                                runAction { reload() }
+                                refresh++
                             })
-                            if (current.owner == username) {
+                            if (!liked && current.owner == username) {
                                 DropdownMenuItem(text = { Text("Пригласить") }, onClick = {
                                     close()
                                     prompt("invite")
@@ -285,9 +301,9 @@ internal fun Playlists(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         if (selected == null) {
-            items(lists, key = Playlist::id) { list ->
+            items(if (adding == null) listOf(favorites) + lists else lists, key = Playlist::id) { list ->
                 ListItem(
-                    leadingContent = { MusicBadge(Res.drawable.ic_library) },
+                    leadingContent = { MusicBadge(if (list.id == LIKED) Res.drawable.ic_like else Res.drawable.ic_library) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     supportingContent = { Text(if (list.members.isEmpty()) "Личный" else "Совместный · ${list.owner}") },
                     modifier =
@@ -300,14 +316,16 @@ internal fun Playlists(
             items(current.members) { member ->
                 ListItem(
                     trailingContent = {
-                        if (current.owner == username) {
+                        if (!liked && current.owner == username) {
                             TextButton(onClick = { change("revoke", member) }, enabled = !busy) { Text("Убрать доступ") }
                         }
                     },
                 ) { Text(member) }
             }
             if (songs.isEmpty() && !busy && error == null) {
-                item { Text("Откройте альбом и нажмите «+» рядом с треком.") }
+                item {
+                    Text(if (liked) "Нажмите на сердце в плеере, чтобы добавить трек." else "Откройте альбом и нажмите «+» рядом с треком.")
+                }
             }
             itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
                 val colors = MaterialTheme.colorScheme
@@ -339,6 +357,8 @@ internal fun Playlists(
                     }
                     TrackActions(song, isSaved(song.track), saving, onAdd, onSave)
                     ActionMenu("Действия с треком «${song.track.title}»", !busy) { close ->
+                        RatingActions(ratings, song.track.id, close)
+                        if (liked) return@ActionMenu
                         if (index > 0) {
                             DropdownMenuItem(text = { Text("Вверх") }, onClick = {
                                 close()
@@ -359,6 +379,16 @@ internal fun Playlists(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun RatingMenu(
+    ratings: Ratings,
+    track: LibraryTrack,
+) {
+    ActionMenu("Оценить «${track.title}»", true) { close ->
+        RatingActions(ratings, track.id, close)
     }
 }
 

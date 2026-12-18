@@ -65,6 +65,9 @@ internal fun SignedIn(
 ) {
     val token = account.token
     val scope = rememberCoroutineScope()
+    val ratings = remember(endpoint, token) { Ratings(scope, api, endpoint, token, onSessionExpired) }
+    LaunchedEffect(ratings) { ratings.runAction { ratings.refresh() } }
+    RatingError(ratings)
     val trackDownloads = remember { TrackDownloads() }
     val search = remember { SearchState(scope, trackDownloads) }
     val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
@@ -175,7 +178,7 @@ internal fun SignedIn(
             try {
                 val songs = api.songs(endpoint, token)
                 if (songs.isEmpty()) {
-                    waveError = "В библиотеке пока нет треков."
+                    waveError = "Нет треков для «Волны». Добавьте музыку или снимите дизлайки."
                 } else if (player.request === previous) {
                     playSongs(songs, 0, true)
                     expandPlayer()
@@ -331,6 +334,7 @@ internal fun SignedIn(
         storage = storage,
         player = player,
         devices = devices,
+        ratings = ratings,
         suggestedTrack = librarySuggestion ?: localSuggestion,
         onSessionExpired = onSessionExpired,
         tab = tab,
@@ -364,6 +368,7 @@ internal fun SignedIn(
                 when (tab) {
                     AppTab.Search -> {
                         Search(
+                            ratings = ratings,
                             state = search,
                             searchLibrary = { api.searchLibrary(endpoint, token, it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
@@ -398,6 +403,7 @@ internal fun SignedIn(
                                     username,
                                     selected = selectedList.takeIf { adding == null },
                                     adding = adding,
+                                    ratings = ratings,
                                     importer = playlistImport,
                                     onSelect = { selectedList = it },
                                     onAdded = ::finishAdding,
@@ -428,6 +434,7 @@ internal fun SignedIn(
 
                             selectedAlbum != null -> {
                                 AlbumScreen(
+                                    ratings = ratings,
                                     album = selectedAlbum,
                                     editAlbum =
                                         if (account.isAdmin) {

@@ -264,6 +264,7 @@ private fun PrefetchAlbumCovers(
 
 @Composable
 internal fun AlbumScreen(
+    ratings: Ratings,
     album: LibraryAlbum,
     editAlbum: (suspend (AlbumEdit) -> Unit)?,
     onArtist: (String) -> Unit,
@@ -355,7 +356,10 @@ internal fun AlbumScreen(
                         ListItem(
                             leadingContent = { Text(track.number.toString()) },
                             trailingContent = {
-                                TrackActions(Song(album, track), isSaved(track), saving, onAdd, onSave)
+                                Row {
+                                    TrackActions(Song(album, track), isSaved(track), saving, onAdd, onSave)
+                                    RatingMenu(ratings, track)
+                                }
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier =

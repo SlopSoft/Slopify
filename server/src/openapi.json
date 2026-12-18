@@ -317,10 +317,68 @@
         }
       }
     },
+    "/me/ratings": {
+      "get": {
+        "operationId": "ratings",
+        "summary": "List the current account's rated library tracks",
+        "security": [{"sessionToken": []}],
+        "responses": {
+          "200": {"description": "Personal ratings", "content": {"application/json": {"schema": {
+            "type": "array", "items": {"type": "object", "required": ["id", "liked"], "properties": {
+              "id": {"type": "integer", "format": "int64"}, "liked": {"type": "boolean"}
+            }}
+          }}}},
+          "401": {"description": "Invalid or expired session."}
+        }
+      }
+    },
+    "/me/ratings/{id}": {
+      "post": {
+        "operationId": "rate",
+        "summary": "Like (true), dislike (false) or clear (null) a library track rating",
+        "security": [{"sessionToken": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": ["boolean", "null"]}}}},
+        "responses": {
+          "204": {"description": "Rating saved or cleared."},
+          "401": {"description": "Invalid or expired session."},
+          "404": {"description": "Track not found."}
+        }
+      }
+    },
+    "/me/liked": {
+      "get": {
+        "operationId": "liked",
+        "summary": "List liked tracks, newest likes first",
+        "security": [
+          {
+            "sessionToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Invalid or expired session."
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Song"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/library/wave": {
       "get": {
         "operationId": "wave",
-        "summary": "Sample up to 100 random library tracks",
+        "summary": "Sample up to 100 random library tracks excluding personal dislikes",
         "security": [
           {
             "sessionToken": []

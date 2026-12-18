@@ -64,6 +64,7 @@ internal data class LibraryAlbum(
     val releaseYear: Int,
     val hasCover: Boolean,
     val artists: List<String> = listOf(artist),
+    val revision: Long = 0,
 )
 
 internal data class LibraryTrack(
@@ -287,6 +288,32 @@ internal class SetupApi {
         )
     }
 
+    suspend fun editAlbum(
+        endpoint: Url,
+        token: String,
+        album: LibraryAlbum,
+        edit: AlbumEdit,
+    ) {
+        val body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { edit.json(album.revision) }
+        val result =
+            client.post(apiEndpoint(endpoint, "/library/albums/${album.id}/edit")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                timeout { requestTimeoutMillis = 180_000 }
+                setBody(body)
+            }
+        when (result.status.value) {
+            204 -> return
+            401 -> throw SessionExpired()
+            403 -> throw SetupError("Только администратор может изменять библиотеку.")
+            404 -> throw SetupError("Альбом не найден. Обновите библиотеку.")
+            409 -> throw SetupError("Альбом изменился или путь к файлу занят. Обновите библиотеку и проверьте файлы.")
+            413 -> throw SetupError("Слишком большой запрос. Обложка должна быть не больше 5 МиБ.")
+            422 -> throw SetupError("Проверьте названия, номера треков, файлы MP3 и формат обложки.")
+            else -> throw importError(result.status)
+        }
+    }
+
     suspend fun albums(
         endpoint: Url,
         token: String,
@@ -302,6 +329,7 @@ internal class SetupApi {
             fields["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().ifEmpty {
                 listOf(fields.getValue("artist").jsonPrimitive.content)
             },
+            fields["revision"]?.jsonPrimitive?.long ?: 0,
         )
 
     suspend fun playlists(

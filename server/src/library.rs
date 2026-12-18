@@ -12,7 +12,11 @@ use sqlx::{PgPool, types::JsonValue};
 
 use crate::session::authenticated_username;
 
+mod edit;
 pub(crate) mod imports;
+pub(crate) use edit::recover;
+
+static PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 mod media;
 mod scan;
 
@@ -34,6 +38,10 @@ pub(crate) fn routes(roots: MediaRoots) -> Router<PgPool> {
             post(search).layer(DefaultBodyLimit::max(2048)),
         )
         .route("/library/albums", get(albums))
+        .route(
+            "/library/albums/{id}/edit",
+            post(edit::save).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route("/library/albums/{id}/tracks", get(tracks))
         .route("/library/albums/{id}/cover", get(media::cover))
         .route("/library/tracks/{id}/audio", get(media::audio))

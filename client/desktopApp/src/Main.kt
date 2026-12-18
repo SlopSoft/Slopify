@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -14,6 +15,7 @@ import androidx.compose.ui.window.rememberWindowState
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.slopify_icon
+import java.awt.FileDialog
 
 fun main() =
     application {
@@ -31,11 +33,26 @@ fun main() =
             title = "Slopify",
             icon = painterResource(Res.drawable.slopify_icon),
         ) {
-            App(desktop = true) { enabled, collapse ->
-                val current = rememberUpdatedState(collapse)
-                DisposableEffect(enabled) {
-                    if (enabled) escape.action = { current.value() }
-                    onDispose { escape.action = null }
+            val picker: CoverPicker = { receive ->
+                {
+                    val dialog = FileDialog(window, "Выберите обложку", FileDialog.LOAD)
+                    try {
+                        dialog.isVisible = true
+                        dialog.files.firstOrNull()?.let { file ->
+                            receive { file.inputStream().use { it.readNBytes(COVER_LIMIT + 1) } }
+                        }
+                    } finally {
+                        dialog.dispose()
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalCoverPicker provides picker) {
+                App(desktop = true) { enabled, collapse ->
+                    val current = rememberUpdatedState(collapse)
+                    DisposableEffect(enabled) {
+                        if (enabled) escape.action = { current.value() }
+                        onDispose { escape.action = null }
+                    }
                 }
             }
         }

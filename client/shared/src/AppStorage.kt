@@ -93,10 +93,11 @@ internal class AppStorage(
         endpoint: Url,
         username: String,
         albumId: Long,
+        revision: Long = 0,
         load: suspend () -> ByteArray?,
     ): ByteArray? =
         withContext(Dispatchers.IO) {
-            val key = coverDir.hash("$endpoint\n$username\n$albumId")
+            val key = coverDir.hash("$endpoint\n$username\n$albumId" + if (revision == 0L) "" else "\n$revision")
             val file = coverDir.resolve("$key.cover")
             val generation =
                 coverMutex.withLock {

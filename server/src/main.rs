@@ -52,6 +52,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         local: env::var_os("SLOPIFY_LIBRARY_DIR").map(PathBuf::from),
         archive: env::var_os("SLOPIFY_DOWNLOAD_ARCHIVE").map(PathBuf::from),
     };
+    if let Some(root) = &roots.local {
+        library::recover(&pool, root)
+            .await
+            .map_err(|_| io::Error::other("Cannot recover library edit"))?;
+    }
     let imports = library::imports::routes(
         pool.clone(),
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),

@@ -29,6 +29,12 @@ In **Поиск**, select **Библиотека** to find up to 100 tracks by t
 
 Select **Онлайн** in **Поиск** to search YouTube Music and Yandex Music together. Use **Треки**, **Альбомы** or **Артисты** to filter the results. Open a Yandex Music album or artist to browse tracks. When both services match a track, the client tries Yandex Music first and switches to YouTube Music if the full recording is unavailable. The client loads Yandex cover images directly from Yandex without sending the Slopify token. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. Inside an album, select **Скачать альбом** to import all available tracks. Use **Скачать оставшиеся** to retry missing tracks. Online imports and offline saves share two download slots. The next track starts as soon as either slot becomes free. YouTube Music search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube-music)
 
+### Editing the shared library
+
+As an administrator, open **Библиотека**, choose an artist and album, then select **Изменить альбом и треки**. Enter each artist on a separate line. Edit track titles, use **Выше** and **Ниже** to swap track positions, or choose **Сменить обложку** for a JPEG, PNG or WebP up to 5 MiB. **Сохранить** applies the changes to the server.
+
+**Убрать** marks a track for deletion when saving. **Удалить альбом** requests deletion of the entire release. Confirmation permanently removes the selected server files and their playlist entries for everyone. **Отмена** discards the draft. Existing offline copies remain on the device. Download them again to refresh their tags.
+
 ### Crossfade
 
 Use **Настройки → Плавный переход между треками** on the playback device to choose 0–10 seconds. The default is 1 second. Set the slider to 0 to disable crossfade. The setting is saved locally and also applies offline.

@@ -59,7 +59,6 @@ struct Imports {
     searches: Semaphore,
     connections: Semaphore,
     downloads: DownloadSlots,
-    publication: Mutex<()>,
     previews: Semaphore,
     thumbnails: Semaphore,
     prepared: Mutex<VecDeque<(String, Arc<PreparedTrack>)>>,
@@ -112,7 +111,6 @@ pub(crate) async fn routes(
         searches: Semaphore::new(2),
         connections: Semaphore::new(2),
         downloads: DownloadSlots::new(),
-        publication: Mutex::new(()),
         previews: Semaphore::new(1),
         thumbnails: Semaphore::new(1),
         prepared: Mutex::new(VecDeque::new()),
@@ -741,7 +739,7 @@ async fn import_track(
     updates: &Updates,
 ) -> Result<(i64, JsonValue), StatusCode> {
     {
-        let _guard = imports.publication.lock().await;
+        let _guard = super::PUBLICATION.lock().await;
         if let Some(album) = existing_album(pool, imports, id).await? {
             return Ok(album);
         }
@@ -749,7 +747,7 @@ async fn import_track(
     let prepared = prepare_track(pool, imports, id, account_id, Some(updates)).await?;
     let single = prepared.single.get().ok_or(INTERNAL)?;
     // Another request may have published the same recording while we downloaded.
-    let _guard = imports.publication.lock().await;
+    let _guard = super::PUBLICATION.lock().await;
     if let Some(album) = existing_album(pool, imports, id).await? {
         return Ok(album);
     }

@@ -105,7 +105,7 @@ internal fun SignedIn(
 
     suspend fun albumCover(release: LibraryAlbum): ByteArray? {
         if (!release.hasCover) return null
-        return storage.albumCover(endpoint, username, release.id) { api.cover(endpoint, token, release.id) }
+        return storage.albumCover(endpoint, username, release.id, release.revision) { api.cover(endpoint, token, release.id) }
     }
 
     fun albumTrack(
@@ -429,6 +429,18 @@ internal fun SignedIn(
                             selectedAlbum != null -> {
                                 AlbumScreen(
                                     album = selectedAlbum,
+                                    editAlbum =
+                                        if (account.isAdmin) {
+                                            { edit ->
+                                                api.editAlbum(endpoint, token, selectedAlbum, edit)
+                                                librarySuggestion = null
+                                                albums = null
+                                                openLibrary()
+                                                refresh++
+                                            }
+                                        } else {
+                                            null
+                                        },
                                     onArtist = { openLibrary(selectedArtist = it) },
                                     loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },

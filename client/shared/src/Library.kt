@@ -198,7 +198,7 @@ internal fun Library(
                         ListItem(
                             supportingContent = { Text("${album.artist} · ${album.releaseYear}") },
                             leadingContent = {
-                                val cover = rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails)
+                                val cover = rememberCover(album.id to album.revision, { loadCover(album) }, onSessionExpired, thumbnails)
                                 TrackArtwork(cover, Modifier.size(56.dp), 12)
                             },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -257,7 +257,7 @@ private fun PrefetchAlbumCovers(
     for (index in nearby) {
         val album = albums.getOrNull(index) ?: continue
         if (album.hasCover) {
-            key(album.id) { rememberCover(album.id, { loadCover(album) }, onSessionExpired, thumbnails) }
+            key(album.id, album.revision) { rememberCover(album.id to album.revision, { loadCover(album) }, onSessionExpired, thumbnails) }
         }
     }
 }
@@ -265,6 +265,7 @@ private fun PrefetchAlbumCovers(
 @Composable
 internal fun AlbumScreen(
     album: LibraryAlbum,
+    editAlbum: (suspend (AlbumEdit) -> Unit)?,
     onArtist: (String) -> Unit,
     loadTracks: suspend () -> List<LibraryTrack>,
     loadCover: suspend () -> ByteArray?,
@@ -276,7 +277,7 @@ internal fun AlbumScreen(
     onPlay: (List<LibraryTrack>, Int) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
-    val cover = rememberCover(album.id, loadCover, onSessionExpired)
+    val cover = rememberCover(album.id to album.revision, loadCover, onSessionExpired)
     var retry by remember(album.id) { mutableStateOf(0) }
     var entries by remember(album.id) { mutableStateOf<List<LibraryTrack>?>(null) }
     var error by remember(album.id) { mutableStateOf<String?>(null) }
@@ -322,6 +323,13 @@ internal fun AlbumScreen(
                 ) {
                     onSave(tracks.map { Song(album, it) })
                 }
+            }
+        }
+        if (editAlbum != null) {
+            entries?.let { tracks ->
+                var editing by remember(album) { mutableStateOf(false) }
+                TextButton(onClick = { editing = true }) { Text("Изменить альбом и треки") }
+                if (editing) AlbumEditor(album, tracks, cover, editAlbum, onSessionExpired) { editing = false }
             }
         }
         downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }

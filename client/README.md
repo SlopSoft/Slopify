@@ -29,6 +29,12 @@ In **Поиск**, select **Библиотека** to find up to 100 tracks by t
 
 Select **Онлайн** in **Поиск** to search YouTube Music and Yandex Music together. Use **Треки**, **Альбомы** or **Артисты** to filter the results. Open a Yandex Music album or artist to browse tracks. When both services match a track, the client tries Yandex Music first and switches to YouTube Music if the full recording is unavailable. The client loads Yandex cover images directly from Yandex without sending the Slopify token. Use the play button over the thumbnail to listen directly from the search results. Select the download icon on the right to import the track into the shared library. Inside an album, select **Скачать альбом** to import all available tracks. Use **Скачать оставшиеся** to retry missing tracks. Online imports and offline saves share two download slots. The next track starts as soon as either slot becomes free. YouTube Music search requires a proxy configured on the server. [Proxy setup](../server/README.md#поиск-и-загрузка-с-youtube-music)
 
+### Remote playback controls
+
+Sign in to the same account on both devices. Start playback on the laptop, then open the app on the phone. The mini-player shows the active device, track and position. Expand the player and tap the device name or **Устройства** to switch control. You can also use **Настройки → Управление плеером → Устройства** to select a player or rename this device.
+
+Pause, resume, seek, skip, shuffle and repeat affect the selected device. Audio and the queue stay there. Select **Это устройство** to return to local controls. Starting a new track from the library or search plays it locally. Keep both apps connected to the same API instance.
+
 ### Invitations and offline listening
 
 As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.

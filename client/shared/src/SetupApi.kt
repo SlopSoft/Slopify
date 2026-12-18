@@ -204,6 +204,27 @@ internal class SetupApi {
 
     fun close() = client.close()
 
+    suspend fun deviceRequest(
+        endpoint: Url,
+        token: String,
+        action: String,
+        body: JsonObject,
+    ): JsonObject? {
+        val response =
+            client.post(apiEndpoint(endpoint, "/player/$action")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                timeout { requestTimeoutMillis = 4500 }
+                setBody(body.toString())
+            }
+        return when (response.status) {
+            HttpStatusCode.OK -> Json.parseToJsonElement(response.bodyAsText()).jsonObject
+            HttpStatusCode.Accepted -> null
+            HttpStatusCode.Unauthorized -> throw SessionExpired()
+            else -> throw SetupError("Устройство недоступно.")
+        }
+    }
+
     suspend fun registrationRequired(endpoint: Url): Boolean {
         val response = client.get(endpoint)
         if (response.status != HttpStatusCode.OK) {

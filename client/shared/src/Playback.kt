@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlin.random.Random
 
 internal enum class PlaybackStatus {
     Loading,
@@ -78,6 +79,7 @@ internal class PlayerTrack(
 
 internal class PlaybackRequest(
     val track: PlayerTrack,
+    val revision: Long = Random.nextLong(),
 )
 
 internal enum class RepeatMode(
@@ -88,19 +90,34 @@ internal enum class RepeatMode(
     One("Один"),
 }
 
-internal class PlayerState {
+internal interface QueueControls {
+    val shuffled: Boolean
+    val repeatMode: RepeatMode
+    val canNext: Boolean
+    val canPrevious: Boolean
+
+    fun move(step: Int)
+
+    fun cycleRepeat()
+
+    fun shuffle()
+}
+
+internal class PlayerState(
+    private val onStart: () -> Unit = {},
+) : QueueControls {
     var request by mutableStateOf<PlaybackRequest?>(null)
         private set
     private var original = emptyList<PlayerTrack>()
     private var queue by mutableStateOf(original)
     private var index by mutableStateOf(0)
-    var shuffled by mutableStateOf(false)
+    override var shuffled by mutableStateOf(false)
         private set
-    var repeatMode by mutableStateOf(RepeatMode.Off)
+    override var repeatMode by mutableStateOf(RepeatMode.Off)
         private set
 
-    val canNext get() = index < queue.lastIndex || repeatMode == RepeatMode.All
-    val canPrevious get() = index > 0 || repeatMode == RepeatMode.All
+    override val canNext get() = index < queue.lastIndex || repeatMode == RepeatMode.All
+    override val canPrevious get() = index > 0 || repeatMode == RepeatMode.All
 
     fun play(track: PlayerTrack) = start(listOf(track))
 
@@ -110,6 +127,7 @@ internal class PlayerState {
         wave: Boolean = false,
     ) {
         if (at !in tracks.indices) return
+        onStart()
         original = tracks
         queue = tracks
         shuffled = false
@@ -122,7 +140,7 @@ internal class PlayerState {
         request = PlaybackRequest(queue[at])
     }
 
-    fun move(step: Int) {
+    override fun move(step: Int) {
         val target = index + step
         if (target in queue.indices || repeatMode == RepeatMode.All) select(target.mod(queue.size))
     }
@@ -132,12 +150,12 @@ internal class PlayerState {
         if (repeatMode == RepeatMode.One) select(index) else move(1)
     }
 
-    fun cycleRepeat() {
+    override fun cycleRepeat() {
         val modes = RepeatMode.entries
         repeatMode = modes[(repeatMode.ordinal + 1) % modes.size]
     }
 
-    fun shuffle() {
+    override fun shuffle() {
         val current = request?.track ?: return
         shuffled = !shuffled
         queue = if (shuffled) listOf(current) + (original - current).shuffled() else original
@@ -164,7 +182,8 @@ internal data class PlayerControls(
     val error: String?,
     val toggle: () -> Unit,
     val seek: (Long) -> Unit,
-    val player: PlayerState? = null,
+    val player: QueueControls? = null,
+    val deviceName: String? = null,
     val download: DownloadProgress? = null,
 ) {
     val canSeek: Boolean

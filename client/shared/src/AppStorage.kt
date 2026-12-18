@@ -42,6 +42,12 @@ internal class AppStorage(
     vault: SessionVault,
 ) {
     val sessions = SessionStore(dataDir.resolve("connection.json"), vault)
+
+    fun deviceFile(
+        endpoint: Url,
+        username: String,
+    ): AppFile = dataDir.resolve("device-${dataDir.hash("$endpoint\n$username")}.txt")
+
     private val downloadDir = dataDir.resolve("downloads")
     private val audioDir = cacheDir.resolve("audio")
     private val coverDir = cacheDir.resolve("covers")

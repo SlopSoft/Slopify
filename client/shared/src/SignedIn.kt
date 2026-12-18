@@ -60,7 +60,19 @@ internal fun SignedIn(
 ) {
     val token = account.token
     val scope = rememberCoroutineScope()
-    val player = remember { PlayerState() }
+    val devices =
+        remember(endpoint, token) {
+            Devices(
+                api,
+                endpoint,
+                token,
+                storage.deviceFile(endpoint, username),
+                if (desktop) "Компьютер" else "Телефон",
+                scope,
+                onSessionExpired,
+            )
+        }
+    val player = remember(devices) { PlayerState { devices.select(null) } }
     val trackDownloads = remember { TrackDownloads() }
     val search = remember { SearchState(scope, trackDownloads) }
     val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
@@ -288,6 +300,7 @@ internal fun SignedIn(
         desktop = desktop,
         storage = storage,
         player = player,
+        devices = devices,
         suggestedTrack = librarySuggestion ?: localSuggestion,
         onSessionExpired = onSessionExpired,
         tab = tab,
@@ -444,6 +457,7 @@ internal fun SignedIn(
                     AppTab.Settings -> {
                         Settings(
                             storage,
+                            devices,
                             username,
                             endpoint,
                             busy,
@@ -537,6 +551,7 @@ internal fun ScreenTitle(title: String) {
 @Composable
 private fun Settings(
     storage: AppStorage,
+    devices: Devices,
     username: String,
     endpoint: Url,
     busy: Boolean,
@@ -561,6 +576,11 @@ private fun Settings(
                 style = MaterialTheme.typography.bodySmall,
             )
             onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
+        }
+        Column(Modifier.fillMaxWidth().musicPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Управление плеером", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(devices.remote?.name ?: devices.name)
+            TextButton(onClick = { devices.dialog = true }) { Text("Устройства") }
         }
         musicLogin()
         CacheSettings(storage)

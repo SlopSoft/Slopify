@@ -18,6 +18,33 @@
       }
     },
     "schemas": {
+      "PlaybackState": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "required": ["revision", "title", "artist", "album", "cover", "status", "position", "duration", "next", "previous", "shuffle", "repeat"],
+        "properties": {
+          "revision": { "type": "integer", "format": "int64", "description": "New value on every track start." },
+          "title": { "type": "string", "maxLength": 512 },
+          "artist": { "type": "string", "maxLength": 512 },
+          "album": { "type": "string", "maxLength": 512 },
+          "cover": { "type": "integer", "format": "int64", "minimum": 0, "description": "Library album ID or zero." },
+          "status": { "enum": ["Playing", "Paused", "Loading", "Ended", "Failed"] },
+          "position": { "type": "integer", "minimum": 0, "maximum": 604800000, "description": "Milliseconds" },
+          "duration": { "type": "integer", "minimum": 0, "maximum": 604800000, "description": "Milliseconds" },
+          "next": { "type": "boolean" },
+          "previous": { "type": "boolean" },
+          "shuffle": { "type": "boolean" },
+          "repeat": { "enum": ["Off", "All", "One"] }
+        }
+      },
+      "PlayerCommand": {
+        "type": "object", "required": ["action", "revision"],
+        "properties": {
+          "action": { "enum": ["play", "pause", "next", "previous", "shuffle", "repeat", "seek"] },
+          "revision": { "type": "integer", "format": "int64" },
+          "position": { "type": "integer", "minimum": 0, "description": "Required for seek, in milliseconds." }
+        }
+      },
       "Playlist": {
         "type": "object",
         "properties": {
@@ -129,6 +156,59 @@
     }
   },
   "paths": {
+    "/player/sync": {
+      "post": {
+        "operationId": "syncPlayer",
+        "summary": "Report local playback and receive pending commands and other online players on this account",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["name", "playback"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "playback": { "$ref": "#/components/schemas/PlaybackState" }
+          }
+        } } } },
+        "responses": {
+          "200": { "description": "Players active within 10 seconds and commands delivered once.", "content": { "application/json": { "schema": {
+            "type": "object", "required": ["devices", "commands"],
+            "properties": {
+              "devices": { "type": "array", "items": {
+                "type": "object", "required": ["name", "id", "playback"],
+                "properties": {
+                  "id": { "type": "string" }, "name": { "type": "string" },
+                  "playback": { "$ref": "#/components/schemas/PlaybackState" }
+                }
+              } },
+              "commands": { "type": "array", "items": { "$ref": "#/components/schemas/PlayerCommand" } }
+            }
+          } } } },
+          "401": { "description": "Invalid session." },
+          "422": { "description": "Invalid name or playback state." },
+          "429": { "description": "Too many active devices." }
+        }
+      }
+    },
+    "/player/command": {
+      "post": {
+        "operationId": "controlPlayer",
+        "summary": "Queue a command for another player on this account",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "allOf": [
+            { "$ref": "#/components/schemas/PlayerCommand" },
+            { "type": "object", "required": ["target"], "properties": { "target": { "type": "string" } } }
+          ]
+        } } } },
+        "responses": {
+          "202": { "description": "Queued for up to five seconds." },
+          "401": { "description": "Invalid session." },
+          "404": { "description": "Device unavailable." },
+          "409": { "description": "Playback changed." },
+          "422": { "description": "Invalid command or position." },
+          "429": { "description": "Command queue full." }
+        }
+      }
+    },
     "/library/search": {
       "post": {
         "operationId": "searchLibrary",

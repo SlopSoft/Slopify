@@ -65,6 +65,7 @@ internal fun AppLayout(
     storage: AppStorage,
     player: PlayerState,
     suggestedTrack: PlayerTrack?,
+    devices: Devices? = null,
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
     onTab: (AppTab) -> Unit = {},
@@ -72,8 +73,18 @@ internal fun AppLayout(
     onOpen: (PlayerTrack, PlayerDestination) -> Unit,
     content: @Composable (expandPlayer: () -> Unit) -> Unit,
 ) {
-    val track = player.request?.track ?: suggestedTrack
-    val controls = track?.let { rememberPlayerControls(player, it, storage, onSessionExpired) }
+    val localTrack = player.request?.track ?: suggestedTrack
+    val local = localTrack?.let { rememberPlayerControls(player, it, storage, onSessionExpired) }
+    devices?.syncControls(player, local)
+    if (devices?.dialog == true) DeviceDialog(devices, local)
+    val remote = devices?.remote
+    val track =
+        if (remote != null) {
+            remember(remote.id, remote.playback?.get("revision")) { remote.track(devices::cover) }
+        } else {
+            localTrack
+        }
+    val controls = if (remote != null) remote.controls(devices::send) else local
     val cover = track?.let { rememberCover(it, it.cover, onSessionExpired) }
     val scope = rememberCoroutineScope()
     val sheet = remember { PlayerSheet(scope) }
@@ -118,7 +129,7 @@ internal fun AppLayout(
             }
         }
         if ((sheet.expanded || sheet.moving) && track != null && controls != null) {
-            PlayerScreen(track, cover, controls, desktop, sheet) { destination ->
+            PlayerScreen(track, cover, controls, desktop, sheet, devices) { destination ->
                 sheet.settle(false)
                 onOpen(track, destination)
             }

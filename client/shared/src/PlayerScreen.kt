@@ -29,6 +29,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,7 +108,7 @@ internal fun MiniPlayer(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            controls.message() ?: track.artist,
+                            controls.message() ?: controls.deviceName?.let { "$it · ${track.artist}" } ?: track.artist,
                             color = if (controls.error == null) colors.onSurfaceVariant else colors.error,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
@@ -143,6 +144,7 @@ internal fun PlayerScreen(
     controls: PlayerControls,
     desktop: Boolean,
     sheet: PlayerSheet,
+    devices: Devices?,
     onOpen: (PlayerDestination) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -157,8 +159,22 @@ internal fun PlayerScreen(
                     ),
                 ),
             ) {
-                IconButton(onClick = { sheet.settle(false) }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { sheet.settle(false) }) {
+                        Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
+                    }
+                    if (devices != null) {
+                        TextButton(onClick = { devices.dialog = true }) {
+                            Text(controls.deviceName ?: "Устройства", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (controls.deviceName != null) {
+                    devices?.error?.let { Text(it, color = colors.error, modifier = Modifier.align(Alignment.CenterHorizontally)) }
                 }
                 BoxWithConstraints(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),

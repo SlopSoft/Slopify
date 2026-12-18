@@ -13,6 +13,7 @@ compile_error!("Swagger requires a dev build with debug assertions enabled");
 #[cfg(all(feature = "swagger", debug_assertions))]
 mod swagger;
 
+mod devices;
 mod invitations;
 mod library;
 mod playlists;
@@ -64,6 +65,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/health", get(health))
         .merge(setup::routes())
         .merge(session::routes())
+        .merge(devices::routes())
         .merge(playlists::routes())
         .merge(invitations::routes())
         .merge(library::routes(roots))

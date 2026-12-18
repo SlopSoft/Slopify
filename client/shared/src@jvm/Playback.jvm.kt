@@ -149,6 +149,10 @@ private class GstreamerPlayback : Playback {
         )
     }
 
+    override fun volume(level: Float) {
+        scope.launch { player?.setVolume(level.toDouble()) }
+    }
+
     override fun pause() {
         scope.launch {
             val pipeline = player ?: return@launch

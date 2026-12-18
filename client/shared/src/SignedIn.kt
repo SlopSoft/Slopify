@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +44,7 @@ import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_back
+import kotlin.math.roundToInt
 
 @Composable
 internal fun SignedIn(
@@ -598,6 +603,7 @@ private fun Settings(
             Text(devices.remote?.name ?: devices.name)
             TextButton(onClick = { devices.dialog = true }) { Text("Устройства") }
         }
+        CrossfadeSettings(storage)
         musicLogin()
         CacheSettings(storage)
         Surface(
@@ -620,6 +626,50 @@ private fun cacheSizeLabel(bytes: Long): String {
     if (bytes < 1024 * 1024) return "${bytes / 1024} КиБ"
     val tenths = bytes * 10 / (1024 * 1024)
     return "${tenths / 10},${tenths % 10} МиБ"
+}
+
+@Composable
+private fun CrossfadeSettings(storage: AppStorage) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val slider =
+        remember(storage.crossfadeSeconds) {
+            SliderState(
+                value = storage.crossfadeSeconds.toFloat(),
+                steps = MAX_CROSSFADE_SECONDS - 1,
+                trackRange = 0f..MAX_CROSSFADE_SECONDS.toFloat(),
+            )
+        }
+    val label = "Плавный переход между треками"
+    Column(Modifier.fillMaxWidth().musicPanel().padding(20.dp)) {
+        Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        val seconds = slider.value.roundToInt()
+        Text(if (seconds == 0) "Выкл." else "$seconds с")
+        Slider(
+            state = slider,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            enabled = !saving,
+            onValueChange = { slider.value = it },
+            onValueChangeFinished = {
+                scope.launch {
+                    saving = true
+                    failed = false
+                    try {
+                        storage.saveCrossfade(slider.value.roundToInt())
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        slider.value = storage.crossfadeSeconds.toFloat()
+                        failed = true
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
+        )
+        if (failed) Text("Не удалось сохранить настройку.", color = MaterialTheme.colorScheme.error)
+    }
 }
 
 @Composable

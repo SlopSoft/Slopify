@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.math.abs
 import kotlin.random.Random
 
 internal enum class PlaybackStatus {
@@ -61,6 +62,8 @@ internal interface Playback {
         audio: TrackAudio,
         paused: Boolean = false,
     )
+
+    fun volume(level: Float)
 
     fun pause()
 
@@ -207,9 +210,22 @@ internal class PlayerState(
         if (target in queue.indices || repeatMode == RepeatMode.All) select(target.mod(queue.size))
     }
 
-    fun ended(finished: PlaybackRequest) {
+    val upcoming: PlayerTrack?
+        get() =
+            when {
+                repeatMode == RepeatMode.One -> request?.track
+                canNext -> queue[(index + 1).mod(queue.size)]
+                else -> null
+            }
+
+    fun ended(
+        finished: PlaybackRequest,
+        prepared: PlaybackRequest? = null,
+    ) {
         if (request !== finished) return
-        if (repeatMode == RepeatMode.One) select(index) else move(1)
+        val next = upcoming ?: return
+        if (repeatMode != RepeatMode.One) index = (index + 1).mod(queue.size)
+        request = prepared?.takeIf { it.track === next } ?: PlaybackRequest(next)
     }
 
     override fun cycleRepeat() {
@@ -260,28 +276,102 @@ internal fun rememberPlayerControls(
     storage: AppStorage,
     onSessionExpired: () -> Unit,
 ): PlayerControls {
-    val request = player.request
-    return if (request == null) {
-        PlayerControls(null, PlaybackProgress(), null, { player.play(track) }, {})
-    } else {
-        key(request) {
-            activePlayerControls(request, storage, onSessionExpired, { player.ended(request) }) { player.move(0) }
-                .copy(player = player)
+    val request = player.request ?: return PlayerControls(null, PlaybackProgress(), null, { player.play(track) }, {})
+    var progress by remember(request) { mutableStateOf(PlaybackProgress()) }
+    var seekVersion by remember(request) { mutableStateOf(0) }
+    val seconds = storage.crossfadeSeconds
+    val remaining = progress.durationMillis - progress.positionMillis
+    val upcoming = if (seconds > 0 && progress.durationMillis > 0 && remaining <= seconds * 1000L + 5000) player.upcoming else null
+    val next = remember(request, upcoming, seconds, seekVersion) { upcoming?.let { PlaybackRequest(it) } }
+
+    // Keep the prepared decoder alive when its request moves to the front.
+    val slots =
+        listOfNotNull(request, next).map { item ->
+            key(item) { rememberSlot(item, storage, item !== request, onSessionExpired) }
+        }
+    val current = slots.first()
+    val playback = current.playback
+    val status by key(playback) { playback.status.collectAsState() }
+    val fade = remember(current, next) { slots.getOrNull(1)?.let { Crossfade(playback, it.playback, seconds) } }
+    DisposableEffect(fade) {
+        onDispose { fade?.restoreVolume() }
+    }
+    val expireSession by rememberUpdatedState(onSessionExpired)
+    LaunchedEffect(request, status, fade) {
+        when (status) {
+            PlaybackStatus.Expired -> {
+                expireSession()
+            }
+
+            PlaybackStatus.Ended -> {
+                progress = progress.copy(positionMillis = progress.durationMillis)
+                player.ended(request, next?.takeIf { fade?.promote() == true })
+            }
+
+            PlaybackStatus.Playing, PlaybackStatus.Paused -> {
+                if (status == PlaybackStatus.Paused) fade?.pause()
+                while (isActive) {
+                    val sample = playback.progress()
+                    val mixing = status == PlaybackStatus.Playing && fade?.update(sample) == true
+                    // Sample the volume ramp more frequently than the visible progress bar.
+                    if (sample.durationMillis > 0 && (!mixing || abs(sample.positionMillis - progress.positionMillis) >= 300)) {
+                        progress = sample
+                    }
+                    delay(if (mixing) 25 else 350)
+                }
+            }
+
+            else -> {
+                fade?.pause()
+            }
         }
     }
+
+    val failure =
+        current.loadError ?: when (status) {
+            PlaybackStatus.Failed -> "Не удалось воспроизвести трек."
+            PlaybackStatus.Unavailable -> "GStreamer или его плагины недоступны."
+            else -> null
+        }
+    return PlayerControls(
+        status = status,
+        download = current.download,
+        player = player,
+        sample = playback::progress,
+        progress = progress,
+        error = failure,
+        toggle =
+            when {
+                failure != null || status == PlaybackStatus.Ended -> ({ player.move(0) })
+                status == PlaybackStatus.Playing -> playback::pause
+                status == PlaybackStatus.Paused -> playback::resume
+                else -> ({})
+            },
+        seek = { position ->
+            val target = position.coerceIn(0, progress.durationMillis)
+            seekVersion++
+            playback.seek(target)
+            progress = progress.copy(positionMillis = target)
+        },
+    )
+}
+
+private class PlaybackSlot {
+    val playback = createPlayback()
+    val download = DownloadProgress()
+    var loadError by mutableStateOf<String?>(null)
 }
 
 @Composable
-private fun activePlayerControls(
+private fun rememberSlot(
     request: PlaybackRequest,
     storage: AppStorage,
+    standby: Boolean,
     onSessionExpired: () -> Unit,
-    onEnded: () -> Unit,
-    onReplay: () -> Unit,
-): PlayerControls {
+): PlaybackSlot {
+    val slot = remember { PlaybackSlot() }
+    val playback = slot.playback
     val track = request.track
-    val playback = remember { createPlayback() }
-    val download = remember { DownloadProgress() }
     val file = remember { track.previewId?.let { storage.previewFile() } }
     val expireSession by rememberUpdatedState(onSessionExpired)
     DisposableEffect(playback) {
@@ -291,14 +381,10 @@ private fun activePlayerControls(
         }
     }
 
-    val status by playback.status.collectAsState()
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf(PlaybackProgress()) }
-
     LaunchedEffect(playback) {
         try {
-            val audio = track.load(file, download)
-            playback.play(audio, request.startPaused)
+            val audio = track.load(file, slot.download)
+            playback.play(audio, standby || request.startPaused)
             if (audio is TrackAudio.Remote) {
                 try {
                     track.cache(audio)
@@ -313,57 +399,11 @@ private fun activePlayerControls(
         } catch (_: SessionExpired) {
             expireSession()
         } catch (failure: SetupError) {
-            loadError = failure.message
+            slot.loadError = failure.message
         } catch (_: Exception) {
-            loadError = "Не удалось открыть аудиофайл."
+            slot.loadError = "Не удалось открыть аудиофайл."
         }
     }
 
-    LaunchedEffect(status) {
-        when (status) {
-            PlaybackStatus.Expired -> {
-                expireSession()
-            }
-
-            PlaybackStatus.Ended -> {
-                progress = progress.copy(positionMillis = progress.durationMillis)
-                onEnded()
-            }
-
-            PlaybackStatus.Playing, PlaybackStatus.Paused -> {
-                while (isActive) {
-                    progress = playback.progress()
-                    delay(350)
-                }
-            }
-
-            else -> {}
-        }
-    }
-
-    val failure =
-        loadError ?: when (status) {
-            PlaybackStatus.Failed -> "Не удалось воспроизвести трек."
-            PlaybackStatus.Unavailable -> "GStreamer или его плагины недоступны."
-            else -> null
-        }
-    return PlayerControls(
-        status = status,
-        download = download,
-        sample = playback::progress,
-        progress = progress,
-        error = failure,
-        toggle =
-            when {
-                failure != null || status == PlaybackStatus.Ended -> onReplay
-                status == PlaybackStatus.Playing -> playback::pause
-                status == PlaybackStatus.Paused -> playback::resume
-                else -> ({})
-            },
-        seek = { position ->
-            val target = position.coerceIn(0, progress.durationMillis)
-            playback.seek(target)
-            progress = progress.copy(positionMillis = target)
-        },
-    )
+    return slot
 }

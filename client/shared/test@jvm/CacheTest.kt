@@ -36,6 +36,20 @@ class CacheTest {
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
+    fun restoresLocalCrossfadeAndRejectsInvalidDurations() =
+        withStorage { settings, root ->
+            settings.loadPlaybackSettings()
+            assertEquals(1, settings.crossfadeSeconds)
+            settings.saveCrossfade(0)
+            val restored = storage(root)
+            restored.loadPlaybackSettings()
+            assertEquals(0, restored.crossfadeSeconds)
+            root.resolve("data/playback.json").writeText("""{"crossfadeSeconds":99}""")
+            restored.loadPlaybackSettings()
+            assertEquals(1, restored.crossfadeSeconds)
+        }
+
+    @Test
     fun twoOfflineTransfersCanReceiveAudioAtOnce() =
         withStorage { storage, root ->
             val api = SetupApi()

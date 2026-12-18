@@ -101,6 +101,7 @@ fun App(
 
     LaunchedEffect(storage) {
         colors = storage.theme()
+        storage.loadPlaybackSettings()
     }
     LaunchedEffect(storage, offline, step) {
         downloads = storage.downloads()

@@ -2,6 +2,7 @@ package slopsoft.slopify
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import io.ktor.http.Url
@@ -267,6 +268,25 @@ internal class AppStorage(
                 }
             }
         }
+    }
+
+    private val playbackSettings = dataDir.resolve("playback.json")
+    var crossfadeSeconds by mutableIntStateOf(1)
+        private set
+
+    suspend fun loadPlaybackSettings() {
+        crossfadeSeconds =
+            withContext(Dispatchers.IO) {
+                readJson(playbackSettings).string("crossfadeSeconds")?.toIntOrNull()?.takeIf { it in 0..MAX_CROSSFADE_SECONDS } ?: 1
+            }
+    }
+
+    suspend fun saveCrossfade(seconds: Int) {
+        require(seconds in 0..MAX_CROSSFADE_SECONDS)
+        withContext(Dispatchers.IO) {
+            playbackSettings.writeText(buildJsonObject { put("crossfadeSeconds", seconds) }.toString())
+        }
+        crossfadeSeconds = seconds
     }
 
     suspend fun theme(): ThemeColors =

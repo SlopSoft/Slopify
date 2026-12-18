@@ -52,6 +52,12 @@ private class AndroidPlayback : Playback {
         }
     }
 
+    override fun volume(level: Float) {
+        if (status.value == PlaybackStatus.Playing || status.value == PlaybackStatus.Paused) {
+            player?.setVolume(level, level)
+        }
+    }
+
     override fun pause() {
         if (status.value != PlaybackStatus.Playing) return
         player?.pause()

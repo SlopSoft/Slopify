@@ -28,6 +28,20 @@ class PlayerStateTest {
     }
 
     @Test
+    fun promotesOnlyTheExpectedTrack() {
+        player.start(tracks)
+        val prepared = PlaybackRequest(checkNotNull(player.upcoming))
+        player.ended(checkNotNull(player.request), prepared)
+        assertSame(prepared, player.request)
+        val stale = PlaybackRequest(checkNotNull(player.upcoming))
+        player.cycleRepeat()
+        player.cycleRepeat()
+        player.ended(prepared, stale)
+        assertSame(prepared.track, player.request?.track)
+        assertNotSame(prepared, player.request)
+    }
+
+    @Test
     fun waveWrapsAndRepeatOneRestarts() {
         player.start(tracks, 2, wave = true)
         player.ended(checkNotNull(player.request))

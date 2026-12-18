@@ -97,6 +97,28 @@ class OnlineSearchTest {
     }
 
     @Test
+    fun addingAnAlbumAfterOneTrackImportsOnlyTheRemainingTracks() {
+        runBlocking {
+            val state = SearchState(this)
+            val song = onlineResults(response).items.last()
+            val tracks = (1..5).map { song.copy(id = "yandex/$it-2", fallback = null) }
+            val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
+            val requested = mutableListOf<String>()
+
+            suspend fun add(track: SearchTrack): LibraryAlbum {
+                requested += track.id
+                return album
+            }
+
+            state.importTracks(listOf(tracks[2]), ::add)
+            state.importTracks(tracks, ::add)
+            state.importTracks(tracks, ::add)
+            assertEquals(tracks.map { it.id }.sorted(), requested.sorted())
+            assertEquals(tracks.associate { it.id to album }, state.added.toMap())
+        }
+    }
+
+    @Test
     fun albumImportContinuesAfterUnavailableTrackAndRetriesOnlyMissingTracks() {
         runBlocking {
             val state = SearchState(this)

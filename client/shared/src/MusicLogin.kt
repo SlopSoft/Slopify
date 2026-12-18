@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +43,7 @@ internal data class MusicStatus(
 internal fun MusicLogin(
     request: suspend (String) -> MusicStatus,
     onSessionExpired: () -> Unit,
+    google: Boolean = false,
 ) {
     var status by remember { mutableStateOf(MusicStatus("loading")) }
     var action by remember { mutableStateOf("status") }
@@ -51,7 +53,7 @@ internal fun MusicLogin(
         status = MusicStatus("loading")
         try {
             status = request(action)
-            while (status.state == "pending") {
+            while (!google && status.state == "pending") {
                 val wait = status.interval.coerceAtLeast(1).coerceAtMost(status.remaining.coerceAtLeast(1))
                 repeat(wait) {
                     delay(1000)
@@ -75,7 +77,11 @@ internal fun MusicLogin(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Яндекс Музыка", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                if (google) "YouTube Music" else "Яндекс Музыка",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
             Text(
                 "Подключение сохраняется для вашего аккаунта Slopify и доступно на всех ваших устройствах.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -97,30 +103,52 @@ internal fun MusicLogin(
                 }
 
                 "pending" -> {
-                    Text("Сканируйте QR-код или откройте ya.ru/device. Введите код и подтвердите вход для Slopify.")
-                    Text("Яндекс может показать приложение «Яндекс Музыка» для Android.", style = MaterialTheme.typography.bodySmall)
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(painterResource(Res.drawable.yandex_device), "Открыть ya.ru/device", Modifier.size(196.dp))
-                        SelectionContainer {
-                            Text(status.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        }
-                        val seconds = status.remaining
-                        Text("Осталось ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
-                        var browserFailed by remember { mutableStateOf(false) }
+                    if (google) {
+                        var pin by remember { mutableStateOf("") }
+                        var failed by remember { mutableStateOf(false) }
+                        Text("Откройте Google и разрешите чтение плейлистов. Введите код со страницы Slopify в течение 10 минут.")
                         Button(onClick = {
-                            browserFailed = runCatching { browser.openUri("https://ya.ru/device") }.isFailure
-                        }) { Text("Открыть Яндекс") }
-                        if (browserFailed) {
-                            Text("Не удалось открыть браузер. Перейдите на ya.ru/device вручную.")
-                        }
+                            failed =
+                                runCatching {
+                                    require(status.code.startsWith("https://accounts.google.com/o/oauth2/v2/auth?"))
+                                    browser.openUri(status.code)
+                                }.isFailure
+                        }) { Text("Открыть Google") }
+                        if (failed) Text("Не удалось открыть браузер.")
+                        OutlinedTextField(
+                            value = pin,
+                            onValueChange = { pin = it.filter { c -> c in '0'..'9' }.take(8) },
+                            label = { Text("Код подтверждения") },
+                            singleLine = true,
+                        )
+                        Button(enabled = pin.length == 8, onClick = { action = "confirm:$pin" }) { Text("Подтвердить") }
                         TextButton(onClick = { action = "cancel" }) { Text("Отмена") }
+                    } else {
+                        Text("Сканируйте QR-код или откройте ya.ru/device. Введите код и подтвердите вход для Slopify.")
+                        Text("Яндекс может показать приложение «Яндекс Музыка» для Android.", style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Image(painterResource(Res.drawable.yandex_device), "Открыть ya.ru/device", Modifier.size(196.dp))
+                            SelectionContainer {
+                                Text(status.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            }
+                            val seconds = status.remaining
+                            Text("Осталось ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
+                            var browserFailed by remember { mutableStateOf(false) }
+                            Button(onClick = {
+                                browserFailed = runCatching { browser.openUri("https://ya.ru/device") }.isFailure
+                            }) { Text("Открыть Яндекс") }
+                            if (browserFailed) {
+                                Text("Не удалось открыть браузер. Перейдите на ya.ru/device вручную.")
+                            }
+                            TextButton(onClick = { action = "cancel" }) { Text("Отмена") }
+                        }
                     }
                 }
 
                 "idle", "expired", "denied" -> {
                     if (status.state == "expired") Text("Срок действия кода истёк.")
-                    if (status.state == "denied") Text("Яндекс не подтвердил доступ к Музыке.")
-                    Button(onClick = { action = "start" }) { Text("Подключить по QR-коду") }
+                    if (status.state == "denied") Text("Не удалось подтвердить доступ. Начните вход заново.")
+                    Button(onClick = { action = "start" }) { Text(if (google) "Подключить Google" else "Подключить по QR-коду") }
                 }
 
                 else -> {

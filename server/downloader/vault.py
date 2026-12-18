@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Lock
 from time import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener
 
 from cryptography.exceptions import InvalidTag
@@ -24,6 +24,17 @@ class Vault:
         self.keys = {v: AESGCM(key) for v, key in keys.items()}
         self.current = max(keys)
         self.lock = Lock()
+        self.google = config.get("google")
+        if self.google is not None:
+            if not isinstance(self.google, dict) or not all(
+                isinstance(self.google.get(key), str) and self.google[key]
+                for key in ("client_id", "client_secret", "redirect_uri")
+            ):
+                raise ValueError("Incomplete Google OAuth configuration")
+            target = urlsplit(self.google["redirect_uri"])
+            if (target.scheme != "https" or not target.hostname or target.username or target.password
+                    or target.query or target.fragment or not target.path.endswith("/oauth/google")):
+                raise ValueError("Invalid Google OAuth redirect URI")
         self.oauth = config.get("oauth")
         if self.oauth is not None and (
             set(self.oauth) != {"client_id", "client_secret"}
@@ -53,50 +64,53 @@ class Vault:
             return self.current
 
     @staticmethod
-    def aad(account, version, expires):
+    def aad(account, version, expires, provider="yandex_music"):
         if account <= 0:
             raise ValueError("Invalid account")
-        return f"slopify:1:yandex_music:{account}:{version}:{expires}".encode()
+        return f"slopify:1:{provider}:{account}:{version}:{expires}".encode()
 
-    def seal(self, account, access, refresh, expires):
+    def seal(self, account, access, refresh, expires, provider="yandex_music"):
         nonce = os.urandom(12)
         payload = json.dumps([access, refresh], separators=(",", ":")).encode()
         version = self.current
-        aad = self.aad(account, version, expires)
+        aad = self.aad(account, version, expires, provider)
         return Credential(
             encrypted_token=self.keys[version].encrypt(nonce, payload, aad),
             nonce=nonce, key_version=version, expires_at=expires,
         )
 
-    def open(self, account, credential):
-        aad = self.aad(account, credential.key_version, credential.expires_at)
+    def open(self, account, credential, provider="yandex_music"):
+        aad = self.aad(account, credential.key_version, credential.expires_at, provider)
         if credential.key_version not in self.keys:
             raise InvalidTag
         return json.loads(self.keys[credential.key_version].decrypt(
             credential.nonce, credential.encrypted_token, aad,
         ))
 
-    def access(self, request):
+    def access(self, request, provider="yandex_music"):
         if not request.HasField("credential"):
             return None
         credential = request.credential
-        access, _ = self.open(request.account_id, credential)
+        access, _ = self.open(request.account_id, credential, provider)
         if credential.expires_at and time() >= credential.expires_at:
             return None
         return access
 
-    def renew(self, account, credential):
-        access, refresh = self.open(account, credential)
+    def renew(self, account, credential, provider="yandex_music"):
+        access, refresh = self.open(account, credential, provider)
         expires = credential.expires_at
         if expires and time() >= expires:
-            if not refresh or not self.oauth:
+            google = provider == "youtube_music"
+            config = self.google if google else self.oauth
+            if not refresh or not config:
                 return None
             body = urlencode({
                 "grant_type": "refresh_token", "refresh_token": refresh,
-                "client_id": self.oauth["client_id"], "client_secret": self.oauth["client_secret"],
+                "client_id": config["client_id"], "client_secret": config["client_secret"],
             }).encode()
             try:
-                with build_opener(NoRedirect).open("https://oauth.yandex.ru/token", body, timeout=5) as response:
+                url = "https://oauth2.googleapis.com/token" if google else "https://oauth.yandex.ru/token"
+                with build_opener(NoRedirect).open(url, body, timeout=5) as response:
                     result = json.load(response)
             except HTTPError as error:
                 if error.code == 400 and json.load(error).get("error") == "invalid_grant":
@@ -110,4 +124,4 @@ class Vault:
             expires = int(time()) + lifetime
         elif credential.key_version == self.current:
             return credential
-        return self.seal(account, access, refresh, expires)
+        return self.seal(account, access, refresh, expires, provider)

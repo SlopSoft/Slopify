@@ -21,6 +21,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 import catalog
+import playlists
 from login import MusicLogin
 from vault import Vault
 
@@ -240,6 +241,7 @@ class Downloader(service.DownloaderServicer):
     def __init__(self, proxy, vault):
         self.vault = vault
         self.proxy = proxy
+        self.google = playlists.GoogleLogin(vault)
         self.logins = {}
         self.logins_lock = Lock()
         self.yandex_downloads = BoundedSemaphore(2)
@@ -254,10 +256,35 @@ class Downloader(service.DownloaderServicer):
     def RekeyYandexToken(self, request, context):
         old = request.credential
         try:
-            access, refresh = self.vault.open(request.account_id, old)
+            access, refresh = self.vault.open(request.account_id, old, request.provider or "yandex_music")
         except (InvalidTag, ValueError, TypeError):
             context.abort(grpc.StatusCode.FAILED_PRECONDITION, "Cannot open music token")
-        return self.vault.seal(request.account_id, access, refresh, old.expires_at)
+        return self.vault.seal(request.account_id, access, refresh, old.expires_at, request.provider or "yandex_music")
+
+    def GoogleLogin(self, request, context):
+        try:
+            return self.google.handle(request)
+        except Exception:
+            return messages.LoginStatus(state="unavailable")
+
+    def GoogleCallback(self, request, context):
+        try:
+            return self.google.callback(request.query)
+        except ValueError:
+            return messages.LoginStatus(state="denied")
+
+    def Playlists(self, request, context):
+        token = self.vault.access(request, request.provider)
+        if not token:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "Account required")
+        try:
+            if request.provider == playlists.YOUTUBE:
+                return playlists.youtube_page(token, request.playlist, request.page)
+            if request.provider == "yandex_music":
+                return playlists.yandex_page(token, request.playlist)
+        except Exception:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Playlist service unavailable")
+        context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown provider")
 
     def YandexLogin(self, request, context):
         if request.account_id <= 0 or not request.session:

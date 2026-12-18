@@ -6,9 +6,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal class TrackDownloads {
     private val slots = Semaphore(2)
+
+    suspend fun <T> downloadOne(download: suspend () -> T): T = slots.withPermit { download() }
 
     suspend fun <T> collect(
         tracks: Flow<T>,

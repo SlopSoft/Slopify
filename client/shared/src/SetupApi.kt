@@ -164,6 +164,10 @@ internal fun setupEndpoint(address: String): Url {
     return Url("$base/setup")
 }
 
+internal class RecordingError(
+    message: String,
+) : SetupError(message)
+
 internal class TrackUnavailable : SetupError("Полная версия трека недоступна.")
 
 internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T): T {
@@ -263,9 +267,10 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         action: String,
+        google: Boolean = false,
     ): MusicStatus {
         val response =
-            client.post(apiEndpoint(endpoint, "/me/yandex")) {
+            client.post(apiEndpoint(endpoint, if (google) "/me/youtube" else "/me/yandex")) {
                 bearerAuth(token)
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("action", action) }.toString())
@@ -410,38 +415,98 @@ internal class SetupApi {
         }
     }
 
+    suspend fun providerPlaylists(
+        endpoint: Url,
+        token: String,
+        provider: String,
+        playlist: String = "",
+    ): ProviderPlaylists {
+        val lists = mutableListOf<ProviderPlaylist>()
+        val tracks = mutableListOf<String>()
+        val pages = mutableSetOf<String>()
+        var page = ""
+        var unavailable = 0
+        do {
+            if (!pages.add(page) || pages.size > 200) throw SetupError("Не удалось получить весь список.")
+            val body =
+                buildJsonObject {
+                    put("provider", provider)
+                    put("playlist", playlist)
+                    put("page", page)
+                }
+            val response =
+                client.post(apiEndpoint(endpoint, "/me/playlists")) {
+                    bearerAuth(token)
+                    contentType(ContentType.Application.Json)
+                    setBody(body.toString())
+                }
+            if (response.status.value == 428) throw SetupError("Подключите сервис в настройках.")
+            if (response.status != HttpStatusCode.OK) throw importError(response.status)
+            val data = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+            for (entry in data.getValue("playlists").jsonArray) {
+                val fields = entry.jsonObject
+                lists +=
+                    ProviderPlaylist(
+                        provider,
+                        fields.getValue("id").jsonPrimitive.content,
+                        fields
+                            .getValue("name")
+                            .jsonPrimitive.content
+                            .filterNot { it.isISOControl() }
+                            .trim()
+                            .ifBlank { "Плейлист" },
+                        fields.getValue("count").jsonPrimitive.int,
+                    )
+            }
+            for (entry in data.getValue("tracks").jsonArray) {
+                val id = entry.jsonPrimitive.content
+                require(onlineId.matches(id) && (id.startsWith("youtube_music/") || id.startsWith("yandex/")))
+                tracks += id
+            }
+            unavailable += data.getValue("unavailable").jsonPrimitive.int
+            page = data.getValue("next").jsonPrimitive.content
+        } while (page.isNotEmpty())
+        return ProviderPlaylists(lists, tracks, unavailable)
+    }
+
     suspend fun importTrack(
         endpoint: Url,
         token: String,
         track: SearchTrack,
         onProgress: (ImportProgress) -> Unit,
-    ): LibraryAlbum =
-        track.withFallback { id ->
-            onProgress(ImportProgress())
-            client
-                .preparePut(apiEndpoint(endpoint, "/library/imports/$id")) {
-                    bearerAuth(token)
-                    timeout {
-                        requestTimeoutMillis = 170_000
-                        socketTimeoutMillis = 170_000
-                    }
-                }.execute { response ->
-                    when (response.status) {
-                        HttpStatusCode.OK -> readImport(response.bodyAsChannel(), onProgress)
-                        HttpStatusCode.NotFound -> throw TrackUnavailable()
-                        else -> throw importError(response.status)
-                    }
+    ): LibraryAlbum = track.withFallback { id -> importRecording(endpoint, token, id, onProgress).album }
+
+    suspend fun importRecording(
+        endpoint: Url,
+        token: String,
+        id: String,
+        onProgress: (ImportProgress) -> Unit = {},
+    ): ImportedRecording {
+        onProgress(ImportProgress())
+        return client
+            .preparePut(apiEndpoint(endpoint, "/library/imports/$id")) {
+                bearerAuth(token)
+                timeout {
+                    requestTimeoutMillis = 170_000
+                    socketTimeoutMillis = 170_000
                 }
-        }
+            }.execute { response ->
+                when (response.status) {
+                    HttpStatusCode.OK -> readImport(response.bodyAsChannel(), onProgress)
+                    HttpStatusCode.NotFound -> throw TrackUnavailable()
+                    else -> throw importError(response.status)
+                }
+            }
+    }
 
     private suspend fun readImport(
         channel: ByteReadChannel,
         onProgress: (ImportProgress) -> Unit,
-    ): LibraryAlbum {
+    ): ImportedRecording {
         while (true) {
             val line = channel.readLineStrict(16_384) ?: throw SetupError("Загрузка прервалась.")
             val event = Json.parseToJsonElement(line).jsonObject
-            event["album"]?.let { return album(it.jsonObject) }
+            event["album"]?.let { return ImportedRecording(album(it.jsonObject), event["track_id"]?.jsonPrimitive?.long) }
             event["error"]?.let {
                 val status = HttpStatusCode.fromValue(it.jsonPrimitive.int)
                 if (status == HttpStatusCode.NotFound) throw TrackUnavailable()
@@ -499,9 +564,10 @@ internal class SetupApi {
     private fun importError(status: HttpStatusCode): Exception =
         when (status) {
             HttpStatusCode.Unauthorized -> SessionExpired()
-            HttpStatusCode.Conflict -> SetupError("В библиотеке уже есть релиз с таким названием, исполнителем и годом.")
+            HttpStatusCode.Conflict -> RecordingError("В библиотеке уже есть релиз с таким названием, исполнителем и годом.")
             HttpStatusCode.TooManyRequests -> SetupError("Сервер занят. Попробуйте ещё раз чуть позже.")
-            HttpStatusCode.BadGateway, HttpStatusCode.ServiceUnavailable -> SetupError("Сервис сейчас недоступен.")
+            HttpStatusCode.BadGateway -> RecordingError("Сервис сейчас недоступен.")
+            HttpStatusCode.ServiceUnavailable -> SetupError("Сервис сейчас недоступен.")
             HttpStatusCode.GatewayTimeout -> SetupError("Сервер не успел обработать запрос. Попробуйте ещё раз.")
             else -> SetupError("Не удалось обработать запрос. HTTP ${status.value}.")
         }

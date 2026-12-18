@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 import grpc
@@ -19,6 +20,7 @@ import catalog
 import music_keys
 import music_release
 import music_search
+import playlists
 import worker
 from vault import Vault
 from worker import Downloader, messages, proxy_config, run
@@ -682,3 +684,93 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(self.login("status", 2, credential=records[2]).state, "connected")
         expired = self.vault.seal(2, "expired", None, 1)
         self.assertEqual(self.login("status", 2, credential=expired).state, "expired")
+
+
+class PlaylistTests(unittest.TestCase):
+    def setUp(self):
+        self.vault = test_vault()
+        self.vault.google = {
+            "client_id": "id", "client_secret": "app-secret", "redirect_uri": "https://example.org/oauth/google",
+        }
+        self.worker = Downloader(None, self.vault)
+
+    def login(self, action, session="phone"):
+        return self.worker.GoogleLogin(messages.LoginRequest(account_id=7, session=session, action=action), Mock())
+
+    @patch("playlists.build_opener")
+    def test_google_bind_session_exchange_and_rotation(self, opener):
+        pending = self.login("start")
+        fields = parse_qs(urlsplit(pending.user_code).query)
+        self.assertEqual(fields["scope"], [playlists.SCOPE])
+        self.assertEqual(fields["code_challenge_method"], ["S256"])
+        self.assertNotIn("app-secret", pending.user_code)
+        self.assertEqual(self.login("status", "desktop").state, "busy")
+        query = messages.CallbackRequest(query="state=" + fields["state"][0] + "&code=auth")
+        pin = self.worker.GoogleCallback(query, Mock()).user_code
+        self.assertEqual(len(pin), 8)
+        self.assertEqual(self.worker.GoogleCallback(query, Mock()).state, "denied")
+        self.assertEqual(self.login("confirm:" + pin, "desktop").state, "busy")
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = json.dumps({
+            "scope": playlists.SCOPE, "access_token": "private", "refresh_token": "refresh", "expires_in": 3600,
+        }).encode()
+        saved = self.login("confirm:" + pin)
+        self.assertEqual(saved.state, "connected")
+        self.assertEqual(self.login("confirm:" + pin).state, "idle")
+        with self.assertRaises(InvalidTag):
+            self.vault.open(7, saved.credential)
+        with self.assertRaises(InvalidTag):
+            self.vault.open(8, saved.credential, playlists.YOUTUBE)
+        rotated = Vault({"keys": {**self.vault.material, "2": os.urandom(32).hex()}})
+        request = messages.RekeyRequest(provider=playlists.YOUTUBE, account_id=7, credential=saved.credential)
+        record = Downloader(None, rotated).RekeyYandexToken(request, Mock())
+        self.assertEqual(record.key_version, 2)
+        self.assertEqual(rotated.open(7, record, playlists.YOUTUBE), ["private", "refresh"])
+
+    @patch("vault.build_opener")
+    def test_refresh_google_preserves_refresh_token(self, opener):
+        record = self.vault.seal(7, "old", "refresh", 1, playlists.YOUTUBE)
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = (
+            b'{"access_token":"new","expires_in":3600}'
+        )
+        saved = self.vault.renew(7, record, playlists.YOUTUBE)
+        self.assertEqual(opener.return_value.open.call_args.args[0], "https://oauth2.googleapis.com/token")
+        self.assertEqual(self.vault.open(7, saved, playlists.YOUTUBE), ["new", "refresh"])
+
+    @patch("playlists.build_opener")
+    def test_youtube_pages(self, opener):
+        read = opener.return_value.open.return_value.__enter__.return_value.read
+        read.return_value = json.dumps({"items": [
+            {"id": "PL", "snippet": {"title": "List"}, "contentDetails": {"itemCount": 2}},
+        ], "nextPageToken": "more"}).encode()
+        result = playlists.youtube_page("secret", "", "")
+        self.assertEqual(result.next, "more")
+        self.assertEqual(result.playlists[0].name, "List")
+        request = opener.return_value.open.call_args.args[0]
+        self.assertIn("mine=true", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+        read.return_value = json.dumps({"items": [
+            {"contentDetails": {"videoId": "abcdefghijk"}}, {"contentDetails": {}},
+        ]}).encode()
+        page = playlists.youtube_page("secret", "PL", "more")
+        self.assertEqual(list(page.tracks), ["youtube_music/abcdefghijk"])
+        self.assertEqual(page.unavailable, 1)
+        self.assertIn("pageToken=more", opener.return_value.open.call_args.args[0].full_url)
+
+    @patch("catalog.Client")
+    def test_yandex_uses_connected_owner(self, client):
+        account = client.return_value
+        account.account_status.return_value.account.uid = 42
+        account.users_playlists_list.return_value = [SimpleNamespace(kind=3, title="Private", track_count=2)]
+        self.assertEqual(playlists.yandex_page("secret", "").playlists[0].id, "3")
+        track = SimpleNamespace(id=5, albums=[SimpleNamespace(id=6)])
+        account.users_playlists.return_value = SimpleNamespace(
+            tracks=[
+                SimpleNamespace(id=5, album_id=None, track=track),
+                SimpleNamespace(id=8, album_id="9", track=None),
+                SimpleNamespace(id=4, album_id=None, track=None),
+            ], track_count=3,
+        )
+        page = playlists.yandex_page("secret", "3")
+        account.users_playlists.assert_called_once_with("3", user_id=42, timeout=5)
+        self.assertEqual(list(page.tracks), ["yandex/5-6", "yandex/8-9"])
+        self.assertEqual(page.unavailable, 1)

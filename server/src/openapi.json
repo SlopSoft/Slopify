@@ -8,7 +8,7 @@
     "securitySchemes": { "sessionToken": { "type": "http", "scheme": "bearer" } },
     "responses": {
       "ImportStream": {
-        "description": "One JSON object per line. Progress events contain received and total source bytes (zero total means unknown) and a processing flag. A new source attempt resets the counters. The final event contains either album (LibraryAlbum) or error (HTTP status code). A stream ending without either is incomplete.",
+        "description": "One JSON object per line. Progress events contain received and total source bytes (zero total means unknown) and a processing flag. A new source attempt resets the counters. The final event contains either album (LibraryAlbum) and track_id (Slopify track ID) or error (HTTP status code). A stream ending without either is incomplete.",
         "content": {
           "application/x-ndjson": {
             "schema": { "type": "string" },
@@ -632,6 +632,66 @@
           "502": { "description": "YouTube Music or downloader request failed." },
           "503": { "description": "YouTube Music proxy is not configured or the downloader is busy." },
           "504": { "description": "Search timed out." }
+        }
+      }
+    },
+    "/me/youtube": {
+      "post": {
+        "operationId": "manageGoogleMusicLogin",
+        "summary": "Manage the current user's Google connection for read-only YouTube playlist access",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["action"],
+          "properties": { "action": { "type": "string", "pattern": "^(status|start|confirm:[0-9]{8}|cancel|disconnect)$" } }
+        } } } },
+        "responses": {
+          "200": { "description": "Connection state. When pending, code contains the Google authorization URL for this session." },
+          "401": { "description": "Missing or expired session." },
+          "422": { "description": "Invalid action." }
+        }
+      }
+    },
+    "/oauth/google": {
+      "get": {
+        "operationId": "googleCallback",
+        "summary": "Receive Google's authorization response and display a one-time confirmation code",
+        "parameters": [
+          { "in": "query", "name": "state", "required": true, "schema": { "type": "string" } },
+          { "in": "query", "name": "code", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Enter the code in the initiating session." },
+          "400": { "description": "Missing, expired or reused authorization." }
+        }
+      }
+    },
+    "/me/playlists": {
+      "post": {
+        "operationId": "providerPlaylists",
+        "summary": "List owned playlists or retrieve ordered track IDs for a playlist",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["provider"],
+          "properties": {
+            "provider": { "type": "string", "enum": ["youtube_music", "yandex_music"] },
+            "playlist": { "type": "string" },
+            "page": { "type": "string" }
+          }
+        } } } },
+        "responses": {
+          "200": { "description": "Page of playlists or track import IDs.", "content": { "application/json": { "schema": {
+            "type": "object", "required": ["playlists", "tracks", "unavailable", "next"],
+            "properties": {
+              "playlists": { "type": "array", "items": { "type": "object", "properties": {
+                "id": { "type": "string" }, "name": { "type": "string" }, "count": { "type": "integer" }
+              } } },
+              "tracks": { "type": "array", "items": { "type": "string" } },
+              "unavailable": { "type": "integer" },
+              "next": { "type": "string", "description": "Empty on the last page." }
+            }
+          } } } },
+          "401": { "description": "Missing or expired session." },
+          "428": { "description": "Connect the selected provider first." }
         }
       }
     },

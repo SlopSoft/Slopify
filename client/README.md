@@ -53,6 +53,10 @@ Use **Цвета интерфейса** in **Настройки** to set the bac
 
 ### Playlists and playback
 
+Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music requires [server-side Google OAuth setup](../server/README.md#импорт-плейлистов). Open Google in the browser, grant read access and enter the eight-digit code from Slopify in the same app within ten minutes.
+
+Use **Библиотека → Плейлисты → Импортировать плейлист** to select one of your playlists, including private ones. The app creates a private copy and adds the audio to the shared library. Keep the app running. You can switch tabs, check progress or stop the import from the playlists screen. Completed entries remain in order. The result counts skipped duplicates and unavailable or failed tracks. Starting again creates a separate copy.
+
 Open **Библиотека → Плейлисты** to create a private playlist. In an album or playlist, select **+** beside a track to add it to a playlist. Use the **…** menu in the playlist header to manage the playlist. The owner can rename or delete the playlist and grant edit access immediately by entering an existing username under **Пригласить**. Members can use the **…** menu beside a track to remove or reorder it. Select **Обновить** to see changes by other users.
 
 Select a track to play from that point in the album, playlist or downloaded tracks. Expand the player to skip tracks, shuffle or repeat one track or the queue. **Волна** starts a repeating sample of up to 100 random library tracks. Tap it again for a new selection.

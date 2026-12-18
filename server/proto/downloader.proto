@@ -7,6 +7,9 @@ service Downloader {
   rpc RekeyYandexToken(RekeyRequest) returns (Credential);
   rpc Search(SearchRequest) returns (SearchResponse);
   rpc SearchYandex(SearchRequest) returns (YandexResults);
+  rpc GoogleLogin(LoginRequest) returns (LoginStatus);
+  rpc GoogleCallback(CallbackRequest) returns (LoginStatus);
+  rpc Playlists(PlaylistRequest) returns (PlaylistPage);
   rpc YandexLogin(LoginRequest) returns (LoginStatus);
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailResponse);
   rpc Download(DownloadRequest) returns (stream DownloadPart);
@@ -117,7 +120,33 @@ message KeyVersion {
   int32 version = 1;
 }
 
+message CallbackRequest {
+  string query = 1;
+}
+
+message PlaylistRequest {
+  int64 account_id = 1;
+  Credential credential = 2;
+  string provider = 3;
+  string playlist = 4;
+  string page = 5;
+}
+
+message PlaylistInfo {
+  string id = 1;
+  string name = 2;
+  uint32 count = 3;
+}
+
+message PlaylistPage {
+  repeated PlaylistInfo playlists = 1;
+  repeated string tracks = 2;
+  uint32 unavailable = 3;
+  string next = 4;
+}
+
 message RekeyRequest {
+  string provider = 3;
   int64 account_id = 1;
   Credential credential = 2;
 }

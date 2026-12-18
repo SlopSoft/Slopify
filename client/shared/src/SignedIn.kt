@@ -83,6 +83,10 @@ internal fun SignedIn(
     var albums by remember { mutableStateOf<List<LibraryAlbum>?>(null) }
     var libraryError by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
+    val playlistImport =
+        remember(endpoint, token) {
+            PlaylistImport(scope, api, endpoint, token, trackDownloads, onSessionExpired) { refresh++ }
+        }
     var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
     var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
     val saving = remember { mutableStateListOf<SavingTrack>() }
@@ -392,8 +396,9 @@ internal fun SignedIn(
                                     endpoint,
                                     token,
                                     username,
-                                    selectedList.takeIf { adding == null },
-                                    adding,
+                                    selected = selectedList.takeIf { adding == null },
+                                    adding = adding,
+                                    importer = playlistImport,
                                     onSelect = { selectedList = it },
                                     onAdded = ::finishAdding,
                                     onAdd = { adding = it },
@@ -479,6 +484,7 @@ internal fun SignedIn(
                             musicLogin = {
                                 key(endpoint, token) {
                                     MusicLogin({ api.musicLogin(endpoint, token, it) }, onSessionExpired)
+                                    MusicLogin({ api.musicLogin(endpoint, token, it, google = true) }, onSessionExpired, google = true)
                                 }
                             },
                             onInvite = onInvite.takeIf { account.isAdmin },

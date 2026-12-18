@@ -69,6 +69,7 @@ internal fun Playlists(
     endpoint: Url,
     token: String,
     username: String,
+    importer: PlaylistImport,
     selected: Long?,
     adding: LibraryTrack?,
     onSelect: (Long?) -> Unit,
@@ -163,7 +164,7 @@ internal fun Playlists(
         dialog = action
     }
 
-    LaunchedEffect(selected) { runAction { reload() } }
+    LaunchedEffect(selected, importer.completed) { runAction { reload() } }
     dialog?.let { action ->
         val title =
             when (action) {
@@ -215,6 +216,9 @@ internal fun Playlists(
             if (current == null) {
                 ScreenTitle(if (adding == null) "Плейлисты" else "Добавить в плейлист")
                 adding?.let { Text(it.title) }
+                if (adding == null && selected == null) {
+                    ImportControls(importer, enabled = !busy)
+                }
                 Row {
                     if (selected == null) {
                         Button(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }

@@ -19,7 +19,7 @@ class OnlineSearchTest {
         {"unavailable":"","results":[
           {"id":"artist/1","title":"Artist","source":"Яндекс Музыка"},
           {"id":"album/2","title":"Album","artist":"Artist","source":"Яндекс Музыка"},
-          {"id":"yandex/3-2","fallback":"youtube/abcdefghijk","title":"Song","artist":"Artist","source":"Яндекс Музыка"}
+          {"id":"yandex/3-2","fallback":"youtube_music/abcdefghijk","title":"Song","artist":"Artist","source":"Яндекс Музыка"}
         ]}
         """
 
@@ -147,30 +147,21 @@ class OnlineSearchTest {
     fun separatesCollectionsFromTracksAndRejectsUnsafeRoutes() {
         val results = onlineResults(response)
         assertEquals(listOf(SearchKind.Artist, SearchKind.Album, SearchKind.Track), results.items.map { it.kind })
+        val song = """{"id":"youtube_music/abcdefghijk","title":"Song","source":"YouTube Music"}"""
+        assertEquals(setOf("youtube_music"), onlineResults("""{"unavailable":"","results":[$song]}""").items.single().providers)
         assertFailsWith<IllegalArgumentException> { onlineResults(response.replace("artist/1", "../setup")) }
     }
 
     @Test
     fun mergedTrackKeepsBothPlatformsWhenUsingFallback() {
         val track = onlineResults(response).items.last()
-        assertEquals(setOf("yandex_music", "youtube"), track.providers)
+        assertEquals(setOf("yandex_music", "youtube_music"), track.providers)
         runBlocking {
             track.withFallback { if (it == track.id) throw TrackUnavailable() }
         }
-        assertEquals(setOf("yandex_music", "youtube"), track.providers)
-        assertEquals(setOf("yandex_music"), track.copy(fallback = null).providers)
-        assertEquals(setOf("youtube"), track.copy(id = "youtube/abcdefghijk", fallback = null).providers)
-    }
-
-    @Test
-    fun youtubeMusicUsesTheSharedVideoRoute() {
-        val song = """{"id":"youtube/abcdefghijk","title":"Song","source":"YouTube Music"}"""
-        val direct = onlineResults("""{"unavailable":"","results":[$song]}""").items.single()
-        assertEquals(setOf("youtube_music"), direct.providers)
-        val merged = response.replace(""""fallback":""", """"fallback_source":"YouTube Music","fallback":""")
-        val track = onlineResults(merged).items.last()
         assertEquals(setOf("yandex_music", "youtube_music"), track.providers)
-        assertEquals(direct.id, track.fallback)
+        assertEquals(setOf("yandex_music"), track.copy(fallback = null).providers)
+        assertEquals(setOf("youtube_music"), track.copy(id = "youtube_music/abcdefghijk", fallback = null).providers)
     }
 
     @Test
@@ -179,7 +170,7 @@ class OnlineSearchTest {
         runBlocking {
             assertEquals(track.id, track.withFallback { it })
             val used = track.withFallback { if (it == track.id) throw TrackUnavailable() else it }
-            assertEquals("youtube/abcdefghijk", used)
+            assertEquals("youtube_music/abcdefghijk", used)
             assertFailsWith<SessionExpired> { track.withFallback { if (it == track.id) throw SessionExpired() else it } }
             assertFailsWith<SetupError> { track.withFallback { throw TrackUnavailable() } }
         }

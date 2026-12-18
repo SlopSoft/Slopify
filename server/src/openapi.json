@@ -399,7 +399,7 @@
     "/search/online": {
       "post": {
         "operationId": "searchOnline",
-        "summary": "Search YouTube, YouTube Music and Yandex Music or list tracks for a Yandex album or artist",
+        "summary": "Search YouTube Music and Yandex Music or list tracks for a Yandex album or artist",
         "security": [{ "sessionToken": [] }],
         "requestBody": {
           "required": true,
@@ -413,22 +413,21 @@
         },
         "responses": {
           "200": {
-            "description": "Results grouped by ID prefix. YouTube and YouTube Music share video IDs.",
+            "description": "Results grouped by ID prefix.",
             "content": { "application/json": { "schema": {
               "type": "object", "required": ["results", "unavailable"],
               "properties": {
-                "unavailable": { "type": "string", "description": "Comma-separated unavailable services, empty if all succeeded." },
+                "unavailable": { "type": "string", "description": "Name of the unavailable service, empty if both succeeded." },
                 "results": { "type": "array", "items": {
                   "type": "object", "required": ["id", "title", "artist", "source"],
                   "properties": {
-                    "id": { "type": "string", "pattern": "^(youtube/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(album|artist)/[0-9]{1,32})$" },
+                    "id": { "type": "string", "pattern": "^(youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(album|artist)/[0-9]{1,32})$" },
                     "title": { "type": "string" },
                     "artist": { "type": "string" },
                     "album": { "type": "string" },
-                    "source": { "type": "string", "enum": ["YouTube", "YouTube Music", "Яндекс Музыка"] },
+                    "source": { "type": "string", "enum": ["YouTube Music", "Яндекс Музыка"] },
                     "cover_url": { "type": "string" },
-                    "fallback_source": { "type": "string", "enum": ["YouTube", "YouTube Music"] },
-                    "fallback": { "type": "string", "pattern": "^youtube/[A-Za-z0-9_-]{11}$" }
+                    "fallback": { "type": "string", "pattern": "^youtube_music/[A-Za-z0-9_-]{11}$" }
                   }
                 } }
               }
@@ -447,7 +446,7 @@
     "/search": {
       "post": {
         "operationId": "searchTracks",
-        "summary": "Search YouTube for tracks",
+        "summary": "Search YouTube Music for tracks",
         "security": [{ "sessionToken": [] }],
         "requestBody": {
           "required": true,
@@ -475,7 +474,7 @@
                       "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
                       "title": { "type": "string" },
                       "artist": { "type": "string" },
-                      "source": { "type": "string", "const": "YouTube" }
+                      "source": { "type": "string", "const": "YouTube Music" }
                     }
                   }
                 }
@@ -486,8 +485,8 @@
           "404": { "description": "Search is disabled on this server." },
           "422": { "description": "Invalid search query." },
           "429": { "description": "Too many active searches." },
-          "502": { "description": "YouTube or downloader request failed." },
-          "503": { "description": "YouTube proxy is not configured or the downloader is busy." },
+          "502": { "description": "YouTube Music or downloader request failed." },
+          "503": { "description": "YouTube Music proxy is not configured or the downloader is busy." },
           "504": { "description": "Search timed out." }
         }
       }
@@ -603,10 +602,10 @@
         }
       }
     },
-    "/search/youtube/{id}/audio": {
+    "/search/youtube_music/{id}/audio": {
       "get": {
-        "operationId": "playYouTubeTrack",
-        "summary": "Play a YouTube search result, preferring a matching full track from Yandex Music",
+        "operationId": "playYouTubeMusicTrack",
+        "summary": "Play a YouTube Music search result, preferring a matching full track from Yandex Music",
         "security": [{ "sessionToken": [] }],
         "parameters": [{
           "in": "path",
@@ -623,16 +622,16 @@
           "404": { "description": "Playback is disabled or the video has no downloadable audio." },
           "422": { "description": "Invalid video ID." },
           "429": { "description": "A playback request is already in progress." },
-          "502": { "description": "YouTube or downloader request failed." },
+          "502": { "description": "YouTube Music or downloader request failed." },
           "503": { "description": "The downloader could not accept the request." },
           "504": { "description": "The playback request timed out." }
         }
       }
     },
-    "/search/youtube/{id}/cover": {
+    "/search/youtube_music/{id}/cover": {
       "get": {
-        "operationId": "getYouTubeThumbnail",
-        "summary": "Get the thumbnail for a YouTube search result",
+        "operationId": "getYouTubeMusicThumbnail",
+        "summary": "Get the thumbnail for a YouTube Music search result",
         "security": [{ "sessionToken": [] }],
         "parameters": [{
           "in": "path",
@@ -642,13 +641,13 @@
         }],
         "responses": {
           "200": {
-            "description": "The YouTube thumbnail.",
+            "description": "The YouTube Music thumbnail.",
             "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } }
           },
           "401": { "description": "Missing or expired session." },
           "404": { "description": "The thumbnail is unavailable." },
           "422": { "description": "Invalid video ID." },
-          "502": { "description": "YouTube or downloader request failed." },
+          "502": { "description": "YouTube Music or downloader request failed." },
           "503": { "description": "The downloader could not accept the request." },
           "504": { "description": "The thumbnail request timed out." }
         }
@@ -673,10 +672,10 @@
         }
       }
     },
-    "/library/imports/youtube/{id}": {
+    "/library/imports/youtube_music/{id}": {
       "put": {
-        "operationId": "importYouTubeTrack",
-        "summary": "Import a YouTube search result, preferring a matching full track from Yandex Music",
+        "operationId": "importYouTubeMusicTrack",
+        "summary": "Import a YouTube Music search result, preferring a matching full track from Yandex Music",
         "security": [{ "sessionToken": [] }],
         "parameters": [{
           "in": "path",

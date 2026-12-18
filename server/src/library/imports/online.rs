@@ -28,47 +28,37 @@ pub(super) async fn search(
             .map(|r| r.into_inner().tracks)
             .map_err(upstream)
     };
-    let youtube = async |provider: &str| {
+    let youtube_music = async {
         if kind != "all" {
             return Ok(vec![]);
         }
-        let mut request = search_request(&fields, account)?;
-        request.get_mut().kind = provider.to_owned();
         imports
             .downloader
             .clone()
-            .search(request)
+            .search(search_request(&fields, account)?)
             .await
             .map(|r| r.into_inner().results)
             .map_err(upstream)
     };
-    let (music, songs, videos) = tokio::join!(
+    let (music, videos) = tokio::join!(
         timeout(SEARCH_TIMEOUT, yandex),
-        timeout(SEARCH_TIMEOUT, youtube("youtube_music")),
-        timeout(SEARCH_TIMEOUT, youtube("youtube"))
+        timeout(SEARCH_TIMEOUT, youtube_music)
     );
     let music = music.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
-    let songs = songs.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
     let videos = videos.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
     if let Err(status) = &music
-        && (kind != "all" || (videos.is_err() && songs.is_err()))
+        && (kind != "all" || videos.is_err())
     {
         return Err(*status);
     }
-    let missing = [
-        music.is_err().then_some("Яндекс Музыка"),
-        songs.is_err().then_some("YouTube Music"),
-        videos.is_err().then_some("YouTube"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(", ");
-    let results = merge(
-        music.unwrap_or_default(),
-        songs.unwrap_or_default(),
-        videos.unwrap_or_default(),
-    );
+    let missing = if music.is_err() {
+        "Яндекс Музыка"
+    } else if videos.is_err() {
+        "YouTube Music"
+    } else {
+        ""
+    };
+    let results = merge(music.unwrap_or_default(), videos.unwrap_or_default());
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(HashMap::from([
@@ -106,11 +96,7 @@ fn same_recording(track: &proto::YandexTrack, video: &proto::SearchResult) -> bo
             .any(|sep| title == format!("{artist}{sep}{expected}"))
 }
 
-fn merge(
-    music: Vec<proto::YandexTrack>,
-    songs: Vec<proto::SearchResult>,
-    videos: Vec<proto::SearchResult>,
-) -> Vec<JsonValue> {
+fn merge(music: Vec<proto::YandexTrack>, videos: Vec<proto::SearchResult>) -> Vec<JsonValue> {
     let mut seen = HashSet::new();
     let mut results = Vec::new();
     let mut tracks = Vec::new();
@@ -144,12 +130,8 @@ fn merge(
             .collect(),
         ));
     }
-    // Both searches use the same video IDs. Prefer the song metadata for duplicates.
-    for (source, video) in [("YouTube Music", songs), ("YouTube", videos)]
-        .into_iter()
-        .flat_map(|(source, items)| items.into_iter().map(move |video| (source, video)))
-    {
-        let id = format!("youtube/{}", video.video_id);
+    for video in videos {
+        let id = format!("youtube_music/{}", video.video_id);
         if !video_id(&video.video_id) || !seen.insert(id.clone()) {
             continue;
         }
@@ -161,7 +143,6 @@ fn merge(
         {
             if results[*index].get("fallback").is_none() {
                 results[*index]["fallback"] = id.into();
-                results[*index]["fallback_source"] = source.into();
             }
             continue;
         }
@@ -170,7 +151,7 @@ fn merge(
                 ("id".into(), id.into()),
                 ("title".into(), video.title.into()),
                 ("artist".into(), video.artist.into()),
-                ("source".into(), source.into()),
+                ("source".into(), "YouTube Music".into()),
             ]
             .into_iter()
             .collect(),
@@ -200,18 +181,14 @@ mod tests {
             artist: "Artist - Topic".into(),
             duration_ms: 136000,
         };
-        let results = merge(vec![song.clone()], vec![], vec![video.clone()]);
+        let results = merge(vec![song.clone()], vec![video.clone()]);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["id"], "yandex/12-34");
-        assert_eq!(results[0]["fallback"], "youtube/abcdefghijk");
-        assert_eq!(results[0]["fallback_source"], "YouTube");
-        let merged = merge(vec![song.clone()], vec![video.clone()], vec![video.clone()]);
-        assert_eq!(merged.len(), 1);
-        assert_eq!(merged[0]["fallback_source"], "YouTube Music");
-        let songs = merge(vec![], vec![video.clone()], vec![video.clone()]);
+        assert_eq!(results[0]["fallback"], "youtube_music/abcdefghijk");
+        let songs = merge(vec![], vec![video.clone(), video.clone()]);
         assert_eq!(songs.len(), 1);
         assert_eq!(songs[0]["source"], "YouTube Music");
-        assert_eq!(songs[0]["id"], "youtube/abcdefghijk");
+        assert_eq!(songs[0]["id"], "youtube_music/abcdefghijk");
         for different in [
             proto::SearchResult {
                 duration_ms: 138000,
@@ -226,20 +203,25 @@ mod tests {
                 ..video.clone()
             },
         ] {
-            assert_eq!(merge(vec![song.clone()], vec![], vec![different]).len(), 2);
+            assert_eq!(merge(vec![song.clone()], vec![different]).len(), 2);
         }
         let other = proto::YandexTrack {
             album_id: "35".into(),
             ..song.clone()
         };
-        assert_eq!(merge(vec![song, other], vec![], vec![video]).len(), 3);
+        assert_eq!(merge(vec![song, other], vec![video]).len(), 3);
     }
 
     #[test]
     fn validates_external_ids_before_using_them_as_paths() {
         assert_eq!(import_key("yandex", "12-34").unwrap(), "yandex:12-34");
         assert!(import_key("yandex", "../34").is_err());
-        assert!(import_key("youtube", "12-34").is_err());
+        assert!(import_key("youtube_music", "12-34").is_err());
+        assert!(import_key("youtube", "abcdefghijk").is_err());
+        assert_eq!(
+            import_key("youtube_music", "abcdefghijk").unwrap(),
+            "abcdefghijk"
+        );
         assert!(import_key("unknown", "abcdefghijk").is_err());
     }
 }

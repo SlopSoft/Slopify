@@ -42,7 +42,7 @@ def yandex_audio(track, root, context, deadline, limit):
     for variant in catalog.audio_variants(track):
         if not context.is_active() or time.monotonic() >= deadline:
             break
-        # Release partial files before trying another variant or falling back to YouTube.
+        # Release partial files before trying another variant or falling back to YouTube Music.
         with tempfile.TemporaryDirectory(dir=root) as directory:
             source = Path(directory) / "source"
             try:
@@ -69,7 +69,7 @@ def report_transfer(transfer):
         yield messages.DownloadPart(progress=progress)
 
 
-def youtube_transfer(fetch, root, total):
+def youtube_music_transfer(fetch, root, total):
     # yt-dlp writes the HTTPS stream to a .part file before renaming it.
     yield 0, total
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -145,7 +145,7 @@ def run(context, deadline, *command, input_data=None, capture=False):
             stop_process()
             context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "Operation timed out")
         if process.returncode:
-            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube or media processing failed")
+            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music or media processing failed")
         return output
 
 
@@ -193,7 +193,7 @@ def artist(info):
     for field in ("artist", "uploader", "channel"):
         if name := label(info.get(field), ""):
             return name
-    return "YouTube"
+    return "YouTube Music"
 
 
 def year(info):
@@ -210,7 +210,7 @@ class Downloader(service.DownloaderServicer):
         self.logins = {}
         self.logins_lock = Lock()
         self.yandex_downloads = BoundedSemaphore(2)
-        self.youtube_downloads = BoundedSemaphore(2)
+        self.youtube_music_downloads = BoundedSemaphore(2)
 
     def YandexLogin(self, request, context):
         if request.account_id <= 0 or not request.session:
@@ -223,33 +223,27 @@ class Downloader(service.DownloaderServicer):
 
     def require_proxy(self, context):
         if self.proxy is None:
-            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "YouTube proxy is not configured")
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "YouTube Music proxy is not configured")
 
-    def youtube(self, context, deadline, *args):
+    def youtube_music(self, context, deadline, *args):
         self.require_proxy(context)
         config = (shlex.join(("--proxy", self.proxy)) + "\n").encode()
         data = run(context, deadline, *YTDLP, *args, input_data=config, capture=True)
         try:
             return json.loads(data)
         except ValueError:
-            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube did not return results")
+            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music did not return results")
 
     def Search(self, request, context):
         query = request.query.strip()
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
         deadline = time.monotonic() + 10
-        if request.kind == "youtube_music":
-            self.require_proxy(context)
-            data = json.loads(run(
-                context, deadline, sys.executable, str(Path(__file__).with_name("music_search.py")),
-                input_data=json.dumps({"query": query, "proxy": self.proxy}).encode(), capture=True,
-            ))
-        else:
-            data = self.youtube(
-                context, deadline, "--flat-playlist", "--dump-single-json",
-                "--socket-timeout", "5", "--extractor-retries", "0", "--", f"ytsearch15:{query}",
-            )
+        self.require_proxy(context)
+        data = json.loads(run(
+            context, deadline, sys.executable, str(Path(__file__).with_name("music_search.py")),
+            input_data=json.dumps({"query": query, "proxy": self.proxy}).encode(), capture=True,
+        ))
         results = []
         seen = set()
         for entry in data.get("entries") or []:
@@ -305,7 +299,7 @@ class Downloader(service.DownloaderServicer):
 
     def Thumbnail(self, request, context):
         if not VIDEO_ID.fullmatch(request.video_id):
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube video ID")
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music video ID")
         self.require_proxy(context)
         url = f"https://i.ytimg.com/vi/{request.video_id}/mqdefault.jpg"
         try:
@@ -315,12 +309,12 @@ class Downloader(service.DownloaderServicer):
         except HTTPError as error:
             error.close()
             if error.status == 404:
-                context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return a thumbnail")
-            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube thumbnail request failed")
+                context.abort(grpc.StatusCode.NOT_FOUND, "YouTube Music did not return a thumbnail")
+            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music thumbnail request failed")
         except RequestError:
-            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube thumbnail request failed")
+            context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music thumbnail request failed")
         if len(jpeg) > MAX_THUMBNAIL_BYTES or not jpeg.startswith(b"\xff\xd8\xff"):
-            context.abort(grpc.StatusCode.UNAVAILABLE, "Invalid YouTube thumbnail")
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Invalid YouTube Music thumbnail")
         return messages.ThumbnailResponse(jpeg=jpeg)
 
     def Download(self, request, context):
@@ -330,7 +324,7 @@ class Downloader(service.DownloaderServicer):
                                            for value in (request.yandex_id, request.album_id)):
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid Yandex Music ID")
         elif not VIDEO_ID.fullmatch(request.video_id):
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube video ID")
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music video ID")
         deadline = time.monotonic() + 140
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -338,12 +332,13 @@ class Downloader(service.DownloaderServicer):
                 "--no-playlist", "--dump-single-json", "--no-progress",
                 "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                 "--max-filesize", "64M",
+                "--extractor-args", "youtube:player_client=web_music",
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
             )
-            info = {} if direct else self.youtube(
+            info = {} if direct else self.youtube_music(
                 context, deadline, *options, "--simulate", "--",
-                f"https://www.youtube.com/watch?v={request.video_id}",
+                f"https://music.youtube.com/watch?v={request.video_id}",
             )
             audio = root / "track.mp3"
             metadata = messages.TrackMetadata(
@@ -376,7 +371,7 @@ class Downloader(service.DownloaderServicer):
                 try:
                     # Leave room for the cover and ID3 frames in the final MP3.
                     limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
-                    # YouTube matches and previews can also download Yandex audio.
+                    # YouTube Music matches and previews can also download Yandex audio.
                     with self.yandex_downloads:
                         source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
                 except Exception as error:
@@ -392,18 +387,18 @@ class Downloader(service.DownloaderServicer):
                 details.write_text(json.dumps(info))
 
                 def fetch():
-                    self.youtube(
+                    self.youtube_music(
                         context, deadline, *options, "--no-simulate",
                         "-o", str(root / "source.%(ext)s"), "--load-info-json", str(details),
                     )
 
                 size = info.get("filesize")
                 total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0
-                with self.youtube_downloads:
-                    yield from report_transfer(youtube_transfer(fetch, root, total))
+                with self.youtube_music_downloads:
+                    yield from report_transfer(youtube_music_transfer(fetch, root, total))
                 sources = list(root.glob("source.*"))
                 if len(sources) != 1:
-                    context.abort(grpc.StatusCode.NOT_FOUND, "YouTube did not return audio")
+                    context.abort(grpc.StatusCode.NOT_FOUND, "YouTube Music did not return audio")
                 source = sources[0]
                 encoding = MP3
             cover_input = ()
@@ -433,7 +428,7 @@ class Downloader(service.DownloaderServicer):
 if __name__ == "__main__":
     proxy = proxy_config(os.environ.pop("SLOPIFY_YOUTUBE_PROXY", ""))
     if proxy is None:
-        print("YouTube search and download require a valid SLOPIFY_YOUTUBE_PROXY")
+        print("YouTube Music search and download require a valid SLOPIFY_YOUTUBE_PROXY")
     server = grpc.server(ThreadPoolExecutor(max_workers=8), maximum_concurrent_rpcs=8)
     service.add_DownloaderServicer_to_server(Downloader(proxy, Vault.load()), server)
     server.add_insecure_port("0.0.0.0:50051")

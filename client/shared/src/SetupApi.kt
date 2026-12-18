@@ -94,14 +94,11 @@ internal data class SearchTrack(
     val album: String = "",
     val coverUrl: String = "",
     val fallback: String? = null,
-    val fallbackSource: String = "",
 ) {
     val providers =
         buildSet {
             if (id.startsWith("yandex/")) add("yandex_music")
-            if (id.startsWith("youtube/") || fallback != null) {
-                add(if (source == "YouTube Music" || fallbackSource == "YouTube Music") "youtube_music" else "youtube")
-            }
+            if (id.startsWith("youtube_music/") || fallback != null) add("youtube_music")
         }
 
     val kind =
@@ -128,14 +125,13 @@ internal fun onlineResults(body: String): OnlineResults {
                 field("source"),
                 field("album"),
                 field("cover_url"),
-                field("fallback").takeIf { id.startsWith("yandex/") && it.startsWith("youtube/") && onlineId.matches(it) },
-                field("fallback_source"),
+                field("fallback").takeIf { id.startsWith("yandex/") && it.startsWith("youtube_music/") && onlineId.matches(it) },
             )
         }
     return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)
 }
 
-private val onlineId = Regex("youtube/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
+private val onlineId = Regex("youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
 private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
 internal sealed interface TrackAudio {
@@ -483,7 +479,7 @@ internal class SetupApi {
         token: String,
         track: SearchTrack,
     ): ByteArray? {
-        if (track.id.startsWith("youtube/")) return cover(endpoint, token, "/search/${track.id}/cover")
+        if (track.id.startsWith("youtube_music/")) return cover(endpoint, token, "/search/${track.id}/cover")
         if (!yandexCover.matches(track.coverUrl)) return null
         return client.prepareGet(track.coverUrl).execute { response ->
             val length = response.headers[HttpHeaders.ContentLength]?.toIntOrNull()

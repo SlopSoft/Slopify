@@ -133,7 +133,7 @@ mod tests {
              INSERT INTO tracks(album_id,title,track_number,audio_path)
              SELECT 1,'Song '||i,i,'path'||i FROM generate_series(1,101) i;
              INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
-             VALUES (101, 'youtube', 'video', true, false), (101, 'yandex_music', 'track', false, true);",
+             VALUES (101, 'youtube_music', 'video', true, false), (101, 'yandex_music', 'track', false, true);",
         )
         .execute(&pool)
         .await
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(songs[0]["album"]["id"], 1);
         assert_eq!(
             songs[0]["providers"],
-            JsonValue::from(vec!["yandex_music", "youtube"])
+            JsonValue::from(vec!["yandex_music", "youtube_music"])
         );
         assert!(
             matching_songs(&pool, "Song 99").await.unwrap()[0]["providers"]

@@ -43,7 +43,7 @@ class MusicSearchTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs["default_client"], "web_music")
         self.assertEqual(fetch.call_args.kwargs["query"]["query"], "A&B #1")
         self.assertEqual(len(entries), 15)
-        request = messages.SearchRequest(query="A&B #1", kind="youtube_music")
+        request = messages.SearchRequest(query="A&B #1")
         proxy = "http://proxy.example:3128"
         with patch("worker.run", return_value=json.dumps({"entries": entries})) as run:
             results = Downloader(proxy, test_vault()).Search(request, Mock()).results
@@ -76,9 +76,9 @@ class ProxyTests(unittest.TestCase):
             context = Mock()
             context.abort.side_effect = RuntimeError
             with self.assertRaises(RuntimeError):
-                Downloader(None, test_vault()).youtube(context, time.monotonic() + 5)
+                Downloader(None, test_vault()).youtube_music(context, time.monotonic() + 5)
             context.abort.assert_called_once_with(
-                grpc.StatusCode.FAILED_PRECONDITION, "YouTube proxy is not configured",
+                grpc.StatusCode.FAILED_PRECONDITION, "YouTube Music proxy is not configured",
             )
             launch.assert_not_called()
 
@@ -95,7 +95,7 @@ class ProxyTests(unittest.TestCase):
 
 
 class DownloadTests(unittest.TestCase):
-    def test_youtube_progress_while_file_is_incomplete(self):
+    def test_youtube_music_progress_while_file_is_incomplete(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             finish = threading.Event()
@@ -107,7 +107,7 @@ class DownloadTests(unittest.TestCase):
                 part.write_bytes(b"abcdef")
                 part.rename(root / "source.m4a")
 
-            transfer = worker.youtube_transfer(fetch, root, 6)
+            transfer = worker.youtube_music_transfer(fetch, root, 6)
             self.assertEqual(next(transfer), (0, 6))
             try:
                 self.assertEqual(next(transfer), (3, 6))
@@ -118,6 +118,8 @@ class DownloadTests(unittest.TestCase):
     def test_download_can_return_audio_when_the_thumbnail_is_missing(self):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
+                self.assertEqual(args[-1], "https://music.youtube.com/watch?v=TestVideo_1")
+                self.assertIn("youtube:player_client=web_music", args)
                 return {"title": "Track", "artist": "Artist", "release_year": 2026}
             template = args[args.index("-o") + 1]
             Path(template.replace("%(ext)s", "m4a")).write_bytes(b"source")
@@ -126,7 +128,7 @@ class DownloadTests(unittest.TestCase):
             Path(args[-1]).write_bytes(b"audio")
 
         downloader = Downloader("unused", test_vault())
-        with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg) as run:
+        with patch.object(downloader, "youtube_music", side_effect=download), patch("worker.run", side_effect=ffmpeg) as run:
             request = messages.DownloadRequest(video_id="TestVideo_1")
             parts = list(downloader.Download(request, Mock()))
 
@@ -186,7 +188,7 @@ class CatalogTests(unittest.TestCase):
         result = Downloader(None, test_vault()).SearchYandex(request, Mock())
         self.assertEqual([item.id for item in result.tracks], [track.id for track in tracks])
 
-    def test_direct_yandex_download_never_calls_youtube(self):
+    def test_direct_yandex_download_never_calls_youtube_music(self):
         self.album.cover_uri = None
         self.track.artists_name = lambda: ["A, B", "C"]
         self.client.tracks.return_value = [self.track]
@@ -204,7 +206,7 @@ class CatalogTests(unittest.TestCase):
         def encode(_context, _deadline, *args):
             Path(args[-1]).write_bytes(b"tagged")
 
-        with patch.object(downloader, "youtube") as youtube, patch("worker.yandex_audio", side_effect=audio), \
+        with patch.object(downloader, "youtube_music") as youtube_music, patch("worker.yandex_audio", side_effect=audio), \
                 patch("worker.run", side_effect=encode):
             parts = list(downloader.Download(request, context))
             self.assertEqual(parts.pop(0).progress.received, 3)
@@ -215,7 +217,7 @@ class CatalogTests(unittest.TestCase):
             request.album_id = "999"
             with self.assertRaises(RuntimeError):
                 list(downloader.Download(request, context))
-            youtube.assert_not_called()
+            youtube_music.assert_not_called()
 
     def test_cover_hosts(self):
         self.album.cover_uri = "music-avatars.music.yandex.net/get-music-content/123/abc/%%"
@@ -264,7 +266,7 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertEqual(catalog.match_track(None, self.info)[2], 3)
 
-    def test_no_youtube_cover_on_failure(self):
+    def test_no_youtube_music_cover_on_failure(self):
         self.client.search.side_effect = TimeoutError
 
         def download(_context, _deadline, *args):
@@ -278,7 +280,7 @@ class CatalogTests(unittest.TestCase):
             Path(args[-1]).write_bytes(b"audio")
 
         downloader = Downloader("unused", test_vault())
-        with patch.object(downloader, "youtube", side_effect=download), patch("worker.run", side_effect=ffmpeg):
+        with patch.object(downloader, "youtube_music", side_effect=download), patch("worker.run", side_effect=ffmpeg):
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
         self.assertEqual([p.WhichOneof("part") for p in parts], ["progress", "progress", "progress", "metadata", "audio"])
         self.assertFalse(parts[3].metadata.yandex_id)
@@ -298,14 +300,14 @@ class CatalogTests(unittest.TestCase):
         context.time_remaining.return_value = None
         downloader = Downloader("unused", test_vault())
 
-        def youtube(_context, _deadline, *args):
+        def youtube_music(_context, _deadline, *args):
             if "--simulate" not in args:
                 self.assertIn("--load-info-json", args)
                 path = args[args.index("-o") + 1].replace("%(ext)s", "wav")
                 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", path], check=True)
             return self.info
 
-        with patch.object(downloader, "youtube", side_effect=youtube) as fetch, patch("catalog.build_opener") as opener:
+        with patch.object(downloader, "youtube_music", side_effect=youtube_music) as fetch, patch("catalog.build_opener") as opener:
             response = io.BytesIO(data)
             response.status = 200
             response.length = None
@@ -370,7 +372,7 @@ class CatalogTests(unittest.TestCase):
                     next(parts)
                 self.assertTrue(done.exception.value)
 
-    def test_best_full_mp3_is_copied_without_downloading_youtube_audio(self):
+    def test_best_full_mp3_is_copied_without_downloading_youtube_music_audio(self):
         low, high, preview = self.audio_variant(128), self.audio_variant(320), self.audio_variant(320, True)
         data = subprocess.check_output([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", "-b:a", "320k", "-f", "mp3", "-",
@@ -402,7 +404,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertTrue(selected)
                 self.assertTrue(audio.startswith(b"ID3\x03"))
 
-    def test_youtube_fallback_for_preview_partial_audio_and_unavailable_links(self):
+    def test_youtube_music_fallback_for_preview_partial_audio_and_unavailable_links(self):
         short = subprocess.check_output([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-f", "mp3", "-",
         ])
@@ -435,7 +437,7 @@ class CatalogTests(unittest.TestCase):
         context = Mock()
         context.time_remaining.return_value = None
         downloader = Downloader("unused", test_vault())
-        with patch.object(downloader, "youtube", side_effect=download), patch("catalog.build_opener") as opener:
+        with patch.object(downloader, "youtube_music", side_effect=download), patch("catalog.build_opener") as opener:
             response = opener.return_value.open.return_value.__enter__.return_value
             response.read.return_value = jpeg("640x360")
             self.assertIsNone(catalog.cover_bytes(self.album, 100000))

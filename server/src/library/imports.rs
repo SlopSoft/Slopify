@@ -65,14 +65,14 @@ struct Imports {
 }
 
 struct DownloadSlots {
-    youtube: Semaphore,
+    youtube_music: Semaphore,
     yandex: Semaphore,
 }
 
 impl DownloadSlots {
     fn new() -> Self {
         Self {
-            youtube: Semaphore::new(2),
+            youtube_music: Semaphore::new(2),
             yandex: Semaphore::new(2),
         }
     }
@@ -81,7 +81,7 @@ impl DownloadSlots {
         if yandex_ids(id).is_some() {
             &self.yandex
         } else {
-            &self.youtube
+            &self.youtube_music
         }
     }
 }
@@ -125,7 +125,7 @@ pub(crate) async fn routes(
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route(
-            "/search/youtube/{id}/cover",
+            "/search/youtube_music/{id}/cover",
             get(thumbnail).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route("/library/imports/{provider}/{id}", put(add))
@@ -364,7 +364,7 @@ async fn search(
                 ("id", entry.video_id),
                 ("title", entry.title),
                 ("artist", entry.artist),
-                ("source", "YouTube".to_owned()),
+                ("source", "YouTube Music".to_owned()),
             ])
         })
         .collect();
@@ -489,7 +489,7 @@ fn catalog_id(id: &str) -> bool {
 
 fn import_key(provider: &str, id: &str) -> Result<String, StatusCode> {
     match provider {
-        "youtube" if video_id(id) => Ok(id.to_owned()),
+        "youtube_music" if video_id(id) => Ok(id.to_owned()),
         "yandex"
             if id
                 .split_once('-')
@@ -527,7 +527,7 @@ fn upstream(error: tonic::Status) -> StatusCode {
 }
 
 fn internal(error: impl std::fmt::Display) -> StatusCode {
-    eprintln!("YouTube import: {error}");
+    eprintln!("YouTube Music import: {error}");
     INTERNAL
 }
 
@@ -638,7 +638,7 @@ async fn existing_album(
     id: &str,
 ) -> Result<Option<JsonValue>, StatusCode> {
     let (provider, external) =
-        yandex_ids(id).map_or(("youtube", id), |(track, _)| ("yandex_music", track));
+        yandex_ids(id).map_or(("youtube_music", id), |(track, _)| ("yandex_music", track));
     if let Some(album) = linked_album(pool, provider, external)
         .await
         .map_err(internal)?
@@ -979,7 +979,7 @@ async fn download_to_stage(
     .await
     .map_err(internal)?
     .map_err(|error| {
-        eprintln!("Invalid media from YouTube downloader: {error}");
+        eprintln!("Invalid media from YouTube Music downloader: {error}");
         BAD_GATEWAY
     })?;
     Ok(single)
@@ -1039,7 +1039,7 @@ async fn index_single(
         link_source(
             &mut tx,
             track_id,
-            "youtube",
+            "youtube_music",
             id,
             !single.yandex_audio,
             single.yandex_id.is_none(),
@@ -1125,16 +1125,16 @@ mod tests {
     #[test]
     fn download_slots_are_independent_per_service() {
         let slots = DownloadSlots::new();
-        let youtube = slots.for_track("abcdefghijk");
+        let youtube_music = slots.for_track("abcdefghijk");
         let yandex = slots.for_track("yandex:12-34");
-        let _first = youtube.try_acquire().unwrap();
-        let second = youtube.try_acquire().unwrap();
+        let _first = youtube_music.try_acquire().unwrap();
+        let second = youtube_music.try_acquire().unwrap();
         let _third = yandex.try_acquire().unwrap();
         let _fourth = yandex.try_acquire().unwrap();
         assert!(slots.for_track("12345678901").try_acquire().is_err());
         assert!(slots.for_track("yandex:13-34").try_acquire().is_err());
         drop(second);
-        assert!(youtube.try_acquire().is_ok());
+        assert!(youtube_music.try_acquire().is_ok());
         assert!(yandex.try_acquire().is_err());
     }
 
@@ -1213,7 +1213,7 @@ mod tests {
                 if number != 103 {
                     "yandex_music"
                 } else {
-                    "youtube"
+                    "youtube_music"
                 }
             );
             assert_eq!(
@@ -1269,7 +1269,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(providers, ["yandex_music", "youtube", "yandex_music"]);
+        assert_eq!(providers, ["yandex_music", "youtube_music", "yandex_music"]);
         let links: i64 = sqlx::query_scalar("SELECT count(*) FROM track_sources JOIN tracks ON tracks.id=track_id WHERE track_number=104")
             .fetch_one(&pool).await.unwrap();
         assert_eq!(links, 1);
@@ -1353,7 +1353,7 @@ mod tests {
         tx.commit().await.unwrap();
 
         for (provider, key) in [
-            ("youtube", id),
+            ("youtube_music", id),
             ("yandex_music", id),
             ("youtube_music", "other"),
         ] {

@@ -183,7 +183,7 @@ pub(crate) async fn import_at_startup(
              JOIN media_imports y USING (import_key)
          )
          INSERT INTO track_sources (track_id, provider, external_id, is_audio, is_metadata)
-         SELECT track_id, 'youtube', import_key, NOT yandex_audio, yandex_id IS NULL FROM pending
+         SELECT track_id, 'youtube_music', import_key, NOT yandex_audio, yandex_id IS NULL FROM pending
          WHERE import_key NOT LIKE 'yandex:%'
          UNION ALL
          SELECT track_id, 'yandex_music', yandex_id, yandex_audio, true FROM pending

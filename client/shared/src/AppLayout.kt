@@ -1,6 +1,6 @@
 package slopsoft.slopify
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -46,7 +50,6 @@ import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_settings
-import slopsoft.slopify.resources.slopify_icon
 
 internal val LocalBackHandler = staticCompositionLocalOf<@Composable (Boolean, () -> Unit) -> Unit> { { _, _ -> } }
 
@@ -91,7 +94,7 @@ internal fun AppLayout(
     LaunchedEffect(track == null) {
         if (track == null && (sheet.expanded || sheet.moving)) sheet.settle(false)
     }
-    LocalBackHandler.current(sheet.expanded || onBack != null) {
+    LocalBackHandler.current(sheet.expanded || (!desktop && onBack != null)) {
         if (sheet.expanded) sheet.settle(false) else onBack?.invoke()
     }
 
@@ -144,7 +147,26 @@ internal fun Brand(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(painterResource(Res.drawable.slopify_icon), contentDescription = null, modifier = Modifier.size(34.dp))
+        val colors = MaterialTheme.colorScheme
+        Canvas(Modifier.size(34.dp)) {
+            drawCircle(colors.onPrimary)
+            scale(size.width / 180f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                fun stripe(
+                    start: Float,
+                    y: Float,
+                    peak: Float,
+                    width: Float,
+                ) {
+                    val path = Path()
+                    path.moveTo(start, y)
+                    path.quadraticTo(88f, peak, 178f - start, y + 2f)
+                    drawPath(path, colors.primary, style = Stroke(width, cap = StrokeCap.Round))
+                }
+                stripe(32f, 69f, 38f, 17f)
+                stripe(40f, 97f, 72f, 15f)
+                stripe(50f, 121f, 102f, 13f)
+            }
+        }
         Text("Slopify", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     }
 }

@@ -87,7 +87,10 @@ def cover_bytes(album, limit):
     if not url:
         return None
     with build_opener(NoRedirect).open(url, timeout=TIMEOUT) as response:
-        data = response.read(limit + 1)
+        return checked_cover(response.read(limit + 1), limit)
+
+
+def checked_cover(data, limit):
     if len(data) > limit or not data.startswith(b"\xff\xd8\xff"):
         return None
     dimensions = subprocess.run(

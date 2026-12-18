@@ -17,6 +17,7 @@ from cryptography.exceptions import InvalidTag
 
 import catalog
 import music_keys
+import music_release
 import music_search
 import worker
 from vault import Vault
@@ -53,6 +54,54 @@ class MusicSearchTests(unittest.TestCase):
         self.assertEqual(results[0], messages.SearchResult(
             video_id="abcdefghijk", title="Song", artist="Artist", duration_ms=137000,
         ))
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_release_uses_song_credits_and_counts_tracks_across_discs(self):
+        def link(text, key):
+            return {"text": text, "navigationEndpoint": {"browseEndpoint": {"browseId": key}}}
+
+        def text(value):
+            return {"runs": [{"text": value}]}
+
+        def shelf(item):
+            return {"musicShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": item}]}}
+
+        song = {
+            "videoId": "abcdefghijk", "title": text("Song"),
+            "longBylineText": {"runs": [link("First", "UC1"), link("Second", "UC2"), link("Release", "MPRE1")]},
+        }
+        queue = {"playlistPanelRenderer": {"contents": [{"playlistPanelVideoRenderer": song}]}}
+        tab = {"tabRenderer": {"content": {"musicQueueRenderer": {"content": queue}}}}
+        response = {"contents": {"singleColumnMusicWatchNextResultsRenderer": {
+            "tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [tab]}},
+        }}}
+        header = {"title": text("Release"), "subtitle": text("2024")}
+        section = {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": header}]}}
+        item = {"menu": {"menuRenderer": {"items": [{"menuNavigationItemRenderer": link("", "MPTCabcdefghijk")}]}}}
+        discs = [shelf({"playlistItemData": {"videoId": "other"}}), shelf(item)]
+        album = {"tabs": [{"tabRenderer": {"content": section}}],
+                 "secondaryContents": {"sectionListRenderer": {"contents": discs}}}
+        ie = music_release.YoutubeMusicSearchURLIE()
+        with (
+            patch.object(ie, "_download_ytcfg", return_value={}),
+            patch.object(ie, "generate_api_headers", return_value={}),
+            patch.object(ie, "_extract_response", side_effect=[response, {"contents": {"twoColumnBrowseResultsRenderer": album}}]),
+        ):
+            self.assertEqual(music_release.release(ie, "abcdefghijk"), {
+                "title": "Song", "artists": ["First", "Second"], "album": "Release",
+                "number": 2, "year": 2024, "cover": None,
+            })
+        self.assertIsNone(music_release.track_number(album, "not-found"))
+        discs.append(shelf({"playlistItemData": {"videoId": "abcdefghijk"}}))
+        self.assertIsNone(music_release.track_number(album, "abcdefghijk"))
+
+    def test_cover_only_uses_album_art_from_known_hosts(self):
+        images = [{"url": "https://yt3.googleusercontent.com.example.org/test=w544-h544-l90-rj"}]
+        header = {"thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": images}}}}
+        self.assertIsNone(music_release.cover_url(header))
+        images.append({"url": "https://yt3.googleusercontent.com/art=w544-h544-l90-rj"})
+        self.assertEqual(music_release.cover_url(header), "https://yt3.googleusercontent.com/art=w600-h600-l90-rj")
 
 
 class ProxyTests(unittest.TestCase):
@@ -116,7 +165,9 @@ class DownloadTests(unittest.TestCase):
                 finish.set()
             self.assertEqual(list(transfer), [(6, 6), None])
 
-    def test_download_can_return_audio_when_the_thumbnail_is_missing(self):
+    @patch("catalog.match_track", return_value=None)
+    @patch("worker.music_release", return_value=(None, None))
+    def test_download_can_return_audio_when_the_thumbnail_is_missing(self, release, match):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
                 self.assertEqual(args[-1], "https://music.youtube.com/watch?v=TestVideo_1")
@@ -134,6 +185,7 @@ class DownloadTests(unittest.TestCase):
             parts = list(downloader.Download(request, Mock()))
 
         run.assert_called_once()
+        release.assert_called_once()
         self.assertEqual(parts, [
             messages.DownloadPart(progress=messages.DownloadProgress()),
             messages.DownloadPart(progress=messages.DownloadProgress(received=6)),
@@ -267,7 +319,11 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertEqual(catalog.match_track(None, self.info)[2], 3)
 
-    def test_no_youtube_music_cover_on_failure(self):
+    @patch("worker.music_release")
+    def test_yandex_failure_keeps_music_release_without_cover(self, release):
+        release.return_value = (messages.TrackMetadata(
+            title="Song", artist="Artist", artists=["Artist"], album="Music release", number=4, year=2024,
+        ), None)
         self.client.search.side_effect = TimeoutError
 
         def download(_context, _deadline, *args):
@@ -284,7 +340,8 @@ class CatalogTests(unittest.TestCase):
         with patch.object(downloader, "youtube_music", side_effect=download), patch("worker.run", side_effect=ffmpeg):
             parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
         self.assertEqual([p.WhichOneof("part") for p in parts], ["progress", "progress", "progress", "metadata", "audio"])
-        self.assertFalse(parts[3].metadata.yandex_id)
+        release.assert_called_once()
+        self.assertEqual(parts[3].metadata, release.return_value[0])
 
     def audio_variant(self, bitrate, preview=False, codec="mp3"):
         item = Mock(codec=codec, bitrate_in_kbps=bitrate, preview=preview,
@@ -421,7 +478,8 @@ class CatalogTests(unittest.TestCase):
                 self.assertTrue(audio.startswith(b"ID3\x03"))
         preview.get_direct_link.assert_not_called()
 
-    def test_mp3_tags_and_cover(self):
+    @patch("worker.music_release")
+    def test_mp3_tags_and_cover(self, release):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
                 return self.info
@@ -446,6 +504,7 @@ class CatalogTests(unittest.TestCase):
             parts = [part for part in downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context)
                      if not part.HasField("progress")]
         self.assertEqual(parts[0].metadata.yandex_id, "123")
+        release.assert_not_called()
         self.assertEqual(b"".join(p.cover for p in parts), image)
         audio = b"".join(p.audio for p in parts)
         self.assertTrue(audio.startswith(b"ID3\x03"))

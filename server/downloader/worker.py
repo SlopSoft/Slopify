@@ -118,6 +118,11 @@ def audio_parts(path):
             yield messages.DownloadPart(audio=chunk)
 
 
+def media_environment():
+    # urllib consults NO_PROXY even when yt-dlp has an explicit HTTP proxy.
+    return {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+
+
 def run(context, deadline, *command, input_data=None, capture=False):
     remaining = deadline - time.monotonic()
     if (rpc_limit := context.time_remaining()) is not None:
@@ -126,8 +131,7 @@ def run(context, deadline, *command, input_data=None, capture=False):
         context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "Operation timed out")
     with subprocess.Popen(
         command,
-        # urllib consults NO_PROXY even when yt-dlp has an explicit HTTP proxy.
-        env={key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")},
+        env=media_environment(),
         stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -202,6 +206,34 @@ def year(info):
         if re.fullmatch(r"[0-9]{4}", str(value)) and int(value) > 0:
             return int(value)
     return time.gmtime().tm_year
+
+
+def music_release(video_id, proxy, root, deadline):
+    # Keep optional metadata failures independent of the audio download.
+    payload = json.dumps({"video_id": video_id, "proxy": proxy, "limit": MAX_COVER_BYTES}).encode()
+    with suppress(subprocess.TimeoutExpired):
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("music_release.py"))],
+            input=payload, cwd=root, env=media_environment(), stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=min(12, deadline - time.monotonic()),
+        )
+    path = root / "release.json"
+    if not path.exists():
+        return None, None
+    data = json.loads(path.read_bytes())
+    names = artist_names(data["artists"])
+    album = label(data["album"], "")
+    title = label(data["title"], "")
+    if not names or not album or not title or not 1 <= data["number"] <= 32767:
+        return None, None
+    metadata = messages.TrackMetadata(
+        title=title, artist=label(", ".join(names), ""), artists=names,
+        album=album, year=data["year"], number=data["number"],
+    )
+    image = None
+    with suppress(OSError, subprocess.SubprocessError):
+        image = catalog.checked_cover((root / "release.jpg").read_bytes(), MAX_COVER_BYTES)
+    return metadata, image
 
 
 class Downloader(service.DownloaderServicer):
@@ -381,6 +413,13 @@ class Downloader(service.DownloaderServicer):
                     image = catalog.cover_bytes(album, MAX_COVER_BYTES)
             except Exception as error:
                 print(f"Yandex Music metadata unavailable ({type(error).__name__})")
+            if not direct and not metadata.yandex_id and context.is_active():
+                try:
+                    release, image = music_release(request.video_id, self.proxy, root, deadline)
+                    if release:
+                        metadata = release
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    print(f"YouTube Music metadata unavailable ({type(error).__name__})")
             source = None
             if metadata.yandex_id:
                 try:

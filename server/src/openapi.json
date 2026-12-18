@@ -399,7 +399,7 @@
     "/search/online": {
       "post": {
         "operationId": "searchOnline",
-        "summary": "Search YouTube and Yandex Music or list tracks for a Yandex album or artist",
+        "summary": "Search YouTube, YouTube Music and Yandex Music or list tracks for a Yandex album or artist",
         "security": [{ "sessionToken": [] }],
         "requestBody": {
           "required": true,
@@ -413,11 +413,11 @@
         },
         "responses": {
           "200": {
-            "description": "Results grouped by ID prefix. An unavailable service is named if only one search succeeded.",
+            "description": "Results grouped by ID prefix. YouTube and YouTube Music share video IDs.",
             "content": { "application/json": { "schema": {
               "type": "object", "required": ["results", "unavailable"],
               "properties": {
-                "unavailable": { "type": "string", "enum": ["", "YouTube", "Яндекс Музыка"] },
+                "unavailable": { "type": "string", "description": "Comma-separated unavailable services, empty if all succeeded." },
                 "results": { "type": "array", "items": {
                   "type": "object", "required": ["id", "title", "artist", "source"],
                   "properties": {
@@ -425,8 +425,9 @@
                     "title": { "type": "string" },
                     "artist": { "type": "string" },
                     "album": { "type": "string" },
-                    "source": { "type": "string", "enum": ["YouTube", "Яндекс Музыка"] },
+                    "source": { "type": "string", "enum": ["YouTube", "YouTube Music", "Яндекс Музыка"] },
                     "cover_url": { "type": "string" },
+                    "fallback_source": { "type": "string", "enum": ["YouTube", "YouTube Music"] },
                     "fallback": { "type": "string", "pattern": "^youtube/[A-Za-z0-9_-]{11}$" }
                   }
                 } }

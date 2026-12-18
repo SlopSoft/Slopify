@@ -4,6 +4,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -238,10 +239,17 @@ class Downloader(service.DownloaderServicer):
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
         deadline = time.monotonic() + 10
-        data = self.youtube(
-            context, deadline, "--flat-playlist", "--dump-single-json",
-            "--socket-timeout", "5", "--extractor-retries", "0", "--", f"ytsearch15:{query}",
-        )
+        if request.kind == "youtube_music":
+            self.require_proxy(context)
+            data = json.loads(run(
+                context, deadline, sys.executable, str(Path(__file__).with_name("music_search.py")),
+                input_data=json.dumps({"query": query, "proxy": self.proxy}).encode(), capture=True,
+            ))
+        else:
+            data = self.youtube(
+                context, deadline, "--flat-playlist", "--dump-single-json",
+                "--socket-timeout", "5", "--extractor-retries", "0", "--", f"ytsearch15:{query}",
+            )
         results = []
         seen = set()
         for entry in data.get("entries") or []:

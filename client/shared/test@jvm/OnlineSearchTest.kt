@@ -163,6 +163,17 @@ class OnlineSearchTest {
     }
 
     @Test
+    fun youtubeMusicUsesTheSharedVideoRoute() {
+        val song = """{"id":"youtube/abcdefghijk","title":"Song","source":"YouTube Music"}"""
+        val direct = onlineResults("""{"unavailable":"","results":[$song]}""").items.single()
+        assertEquals(setOf("youtube_music"), direct.providers)
+        val merged = response.replace(""""fallback":""", """"fallback_source":"YouTube Music","fallback":""")
+        val track = onlineResults(merged).items.last()
+        assertEquals(setOf("yandex_music", "youtube_music"), track.providers)
+        assertEquals(direct.id, track.fallback)
+    }
+
+    @Test
     fun onlyRetriesMissingFullAudio() {
         val track = onlineResults(response).items.last()
         runBlocking {

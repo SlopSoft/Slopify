@@ -16,9 +16,42 @@ import grpc
 from cryptography.exceptions import InvalidTag
 
 import catalog
+import music_search
 import worker
 from vault import Vault
 from worker import Downloader, messages, proxy_config, run
+
+
+class MusicSearchTests(unittest.TestCase):
+    def test_songs_use_music_client_and_keep_metadata(self):
+        def column(text):
+            return {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": text}]}}}
+
+        item = {"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": "abcdefghijk"},
+            "flexColumns": [column("Song"), column("Artist • Album • 2:17")],
+        }}
+        shelf = {"musicShelfRenderer": {"contents": [item] * 16}}
+        response = {"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {
+            "content": {"sectionListRenderer": {"contents": [shelf]}},
+        }}]}}}
+        with (
+            patch.object(music_search.SongSearch, "_download_ytcfg", return_value={}),
+            patch.object(music_search.SongSearch, "_extract_response", return_value=response) as fetch,
+        ):
+            entries = music_search.songs("A&B #1", "http://proxy.example:3128")
+        self.assertEqual(fetch.call_args.kwargs["default_client"], "web_music")
+        self.assertEqual(fetch.call_args.kwargs["query"]["query"], "A&B #1")
+        self.assertEqual(len(entries), 15)
+        request = messages.SearchRequest(query="A&B #1", kind="youtube_music")
+        proxy = "http://proxy.example:3128"
+        with patch("worker.run", return_value=json.dumps({"entries": entries})) as run:
+            results = Downloader(proxy, test_vault()).Search(request, Mock()).results
+        self.assertEqual(json.loads(run.call_args.kwargs["input_data"]), {"proxy": proxy, "query": request.query})
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0], messages.SearchResult(
+            video_id="abcdefghijk", title="Song", artist="Artist", duration_ms=137000,
+        ))
 
 
 class ProxyTests(unittest.TestCase):

@@ -94,11 +94,14 @@ internal data class SearchTrack(
     val album: String = "",
     val coverUrl: String = "",
     val fallback: String? = null,
+    val fallbackSource: String = "",
 ) {
     val providers =
         buildSet {
             if (id.startsWith("yandex/")) add("yandex_music")
-            if (id.startsWith("youtube/") || fallback != null) add("youtube")
+            if (id.startsWith("youtube/") || fallback != null) {
+                add(if (source == "YouTube Music" || fallbackSource == "YouTube Music") "youtube_music" else "youtube")
+            }
         }
 
     val kind =
@@ -126,6 +129,7 @@ internal fun onlineResults(body: String): OnlineResults {
                 field("album"),
                 field("cover_url"),
                 field("fallback").takeIf { id.startsWith("yandex/") && it.startsWith("youtube/") && onlineId.matches(it) },
+                field("fallback_source"),
             )
         }
     return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)

@@ -59,6 +59,7 @@ import slopsoft.slopify.resources.ic_play
 import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_yandex_music
 import slopsoft.slopify.resources.ic_youtube
+import slopsoft.slopify.resources.ic_youtube_music
 
 internal class SearchState(
     val scope: CoroutineScope,
@@ -271,7 +272,7 @@ internal fun Search(
         state.results?.takeUnless { state.searching }?.let { results ->
             val collection = state.collection
             if (collection == null) {
-                if (results.unavailable.isNotBlank()) Text("Сервис «${results.unavailable}» недоступен.")
+                if (results.unavailable.isNotBlank()) Text("Недоступно в поиске — ${results.unavailable}.")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (kind in SearchKind.entries) {
                         FilterChip(
@@ -372,6 +373,9 @@ private fun TrackTitle(
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if ("yandex_music" in providers) {
             Image(painterResource(Res.drawable.ic_yandex_music), "Яндекс Музыка", Modifier.size(20.dp))
+        }
+        if ("youtube_music" in providers) {
+            Image(painterResource(Res.drawable.ic_youtube_music), "YouTube Music", Modifier.size(20.dp))
         }
         if ("youtube" in providers) {
             Image(painterResource(Res.drawable.ic_youtube), "YouTube", Modifier.size(20.dp))

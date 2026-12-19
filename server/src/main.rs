@@ -57,13 +57,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await
             .map_err(|_| io::Error::other("Cannot recover library edit"))?;
     }
+    // The photo worker starts with the committed catalog, including local tracks.
+    library::import_at_startup(&pool, roots.clone()).await?;
     let imports = library::imports::routes(
         pool.clone(),
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),
         roots.local.clone(),
     )
     .await?;
-    library::import_at_startup(&pool, roots.clone()).await?;
     setup::log_pending_code(&pool).await?;
     println!("Listening on {}", listener.local_addr()?);
     let app = Router::new()

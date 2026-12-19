@@ -58,6 +58,7 @@ const BAD_GATEWAY: StatusCode = StatusCode::BAD_GATEWAY;
 struct Imports {
     downloader: DownloaderClient<Channel>,
     root: PathBuf,
+    artist_updates: mpsc::Sender<()>,
     searches: Semaphore,
     connections: Semaphore,
     downloads: DownloadSlots,
@@ -108,7 +109,9 @@ pub(crate) async fn routes(
     let stage = root.join(STAGING_DIR);
     reset_staging(&stage).await?;
     fs::create_dir_all(stage.join("prepared")).await?;
+    let (artist_updates, updates) = mpsc::channel(1);
     let imports = Arc::new(Imports {
+        artist_updates,
         downloader: DownloaderClient::new(channel).max_decoding_message_size(128 * 1024),
         root,
         searches: Semaphore::new(2),
@@ -119,7 +122,11 @@ pub(crate) async fn routes(
         lyrics: Semaphore::new(2),
         prepared: Mutex::new(VecDeque::new()),
     });
-    tokio::spawn(artists::run(pool.clone(), imports.downloader.clone()));
+    tokio::spawn(artists::run(
+        pool.clone(),
+        imports.downloader.clone(),
+        updates,
+    ));
     tokio::spawn(rotation::run(pool, imports.downloader.clone()));
     Ok(Router::new()
         .route(
@@ -630,7 +637,11 @@ async fn add(
             Err(error) => Err(busy(error)),
         };
         let line = match result {
-            Ok((track, album)) => event([("album", album), ("track_id", track.into())]),
+            Ok((track, album)) => {
+                // One pending signal covers all committed imports while the worker is busy.
+                let _ = imports.artist_updates.try_send(());
+                event([("album", album), ("track_id", track.into())])
+            }
             Err(status) => event([("error", status.as_u16().into())]),
         };
         let _ = tx.send(Ok(line)).await;

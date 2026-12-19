@@ -54,6 +54,12 @@ private class GstreamerPlayback : Playback {
     private var wantsPlay = true
     private var buffering = false
 
+    init {
+        scope.launch(Dispatchers.IO) {
+            inhibitSleepDuringPlayback(status, ::acquireSleepInhibitor)
+        }
+    }
+
     override fun play(
         audio: TrackAudio,
         paused: Boolean,
@@ -195,8 +201,11 @@ private class GstreamerPlayback : Playback {
 
     override fun close() {
         scope.launch {
-            release()
-            scope.cancel()
+            try {
+                release()
+            } finally {
+                scope.cancel()
+            }
         }
     }
 

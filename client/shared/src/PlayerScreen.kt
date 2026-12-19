@@ -28,10 +28,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,22 +85,15 @@ internal fun MiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val verticalPadding = if (desktop) 12.dp else 8.dp
-    val progress = controls.progress
-    val fraction =
-        if (progress.durationMillis > 0) {
-            (progress.positionMillis.toFloat() / progress.durationMillis).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
+    val verticalPadding = if (desktop) 3.dp else 1.dp
     Surface(
-        modifier = modifier.playerSwipe(sheet),
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
         color = colors.surfaceContainerHigh,
     ) {
         Column {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                modifier = Modifier.fillMaxWidth().playerSwipe(sheet).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
@@ -133,12 +126,7 @@ internal fun MiniPlayer(
                 }
                 PlayerToggle(controls, expanded = false)
             }
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
+            PlaybackSlider(track, controls, compact = true)
         }
     }
 }
@@ -371,10 +359,6 @@ private fun PlayerDetails(
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val progress = controls.progress
-    val duration = progress.durationMillis
-    var dragPosition by remember(track) { mutableStateOf<Float?>(null) }
-    val position = dragPosition?.toLong() ?: progress.positionMillis.coerceIn(0L, duration)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -396,28 +380,7 @@ private fun PlayerDetails(
             )
             ArtistLine(track.artists, linked) { name -> onOpen(PlayerDestination.Artist(name)) }
         }
-        Column {
-            val slider = remember(track, duration) { SliderState(trackRange = 0f..duration.coerceAtLeast(1).toFloat()) }
-            slider.value = position.toFloat()
-            Slider(
-                state = slider,
-                onValueChange = { dragPosition = it },
-                onValueChangeFinished = {
-                    dragPosition?.let { controls.seek(it.toLong()) }
-                    dragPosition = null
-                },
-                enabled = controls.canSeek,
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(playbackTime(position), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                Text(
-                    if (duration > 0) playbackTime(duration) else "–:––",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
+        PlaybackSlider(track, controls, compact = false)
         PlaybackButtons(controls)
         controls.message()?.let {
             Text(
@@ -427,6 +390,51 @@ private fun PlayerDetails(
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSlider(
+    track: PlayerTrack,
+    controls: PlayerControls,
+    compact: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val progress = controls.progress
+    val duration = progress.durationMillis
+    var dragPosition by remember(track, controls.deviceName, controls.canSeek) { mutableStateOf<Float?>(null) }
+    val position = dragPosition?.toLong() ?: progress.positionMillis.coerceIn(0L, duration)
+    val modifier = if (compact) Modifier.padding(horizontal = 12.dp).height(20.dp) else Modifier
+    Column {
+        val slider = remember(track, duration) { SliderState(trackRange = 0f..duration.coerceAtLeast(1).toFloat()) }
+        slider.value = position.toFloat()
+        Slider(
+            state = slider,
+            track = {
+                SliderDefaults.Track(
+                    it,
+                    modifier = if (compact) Modifier.height(4.dp) else Modifier,
+                    enabled = controls.canSeek,
+                )
+            },
+            onValueChange = { dragPosition = it },
+            onValueChangeFinished = {
+                dragPosition?.let { controls.seek(it.toLong()) }
+                dragPosition = null
+            },
+            enabled = controls.canSeek,
+            modifier = modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
+        )
+        if (!compact) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(playbackTime(position), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(
+                    if (duration > 0) playbackTime(duration) else "–:––",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }

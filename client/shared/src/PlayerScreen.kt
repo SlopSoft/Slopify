@@ -151,6 +151,9 @@ internal sealed interface PlayerDestination {
     ) : PlayerDestination
 }
 
+// Balance the visible gaps around the credits, including the slider's touch padding.
+private val artworkToCredits = 22.dp
+
 @Composable
 internal fun PlayerScreen(
     track: PlayerTrack,
@@ -242,7 +245,7 @@ internal fun PlayerScreen(
                                     .verticalScroll(scroll)
                                     .padding(top = 16.dp, bottom = 20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(24.dp),
+                                verticalArrangement = Arrangement.spacedBy(artworkToCredits),
                             ) {
                                 TrackArtwork(cover, Modifier.size(artworkSize))
                                 PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
@@ -293,7 +296,7 @@ private fun WidePlayer(
             val stackWidth = minOf(column, (height - 248.dp).coerceAtLeast(280.dp).roundToPx())
             val stackLeft = (column - stackWidth) / 2
             val details = children[1].measure(Constraints.fixedWidth(lerp(detailsWidth, stackWidth, horizontal)))
-            val spacing = 16.dp.roundToPx()
+            val spacing = artworkToCredits.roundToPx()
             val side = lerp(large, stackWidth, vertical)
             val artwork = children[0].measure(Constraints.fixed(side, side))
             val closed = maxOf(h, maxOf(large, details.height) + 40.dp.roundToPx())

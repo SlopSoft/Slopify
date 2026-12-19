@@ -125,6 +125,7 @@ internal fun AppLayout(
                         cover,
                         controls,
                         sheet = sheet,
+                        desktop = desktop,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = if (desktop) 16.dp else 8.dp, vertical = 6.dp),
                     )
                 }

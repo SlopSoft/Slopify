@@ -81,9 +81,11 @@ internal fun MiniPlayer(
     cover: ImageBitmap?,
     controls: PlayerControls,
     sheet: PlayerSheet,
+    desktop: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val verticalPadding = if (desktop) 12.dp else 8.dp
     val progress = controls.progress
     val fraction =
         if (progress.durationMillis > 0) {
@@ -106,7 +108,7 @@ internal fun MiniPlayer(
                         Modifier
                             .weight(1f)
                             .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = { sheet.settle(true) })
-                            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            .padding(start = 8.dp, top = verticalPadding, bottom = verticalPadding, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

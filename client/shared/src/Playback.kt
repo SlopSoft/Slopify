@@ -125,6 +125,8 @@ internal class PlayerState(
 ) : QueueControls {
     var request by mutableStateOf<PlaybackRequest?>(null)
         private set
+    private val history = WaveHistory()
+    private var isWave by mutableStateOf(false)
     private var original = emptyList<PlayerTrack>()
     private var queue by mutableStateOf(original)
     private var index by mutableStateOf(0)
@@ -145,8 +147,9 @@ internal class PlayerState(
     ) {
         if (at !in tracks.indices) return
         onStart()
-        original = tracks
-        queue = tracks
+        isWave = wave
+        original = if (wave && at == 0) history.order(tracks) else tracks
+        queue = original
         shuffled = false
         repeatMode = if (wave) RepeatMode.All else RepeatMode.Off
         select(at)
@@ -168,6 +171,7 @@ internal class PlayerState(
             putJsonArray("tracks") { original.forEach { add(checkNotNull(it.libraryId)) } }
             putJsonArray("order") { queue.forEach { add(positions.getValue(it).removeFirst()) } }
             put("index", index)
+            if (isWave) put("wave", true)
         }
     }
 
@@ -182,17 +186,20 @@ internal class PlayerState(
         require(order.sorted() == tracks.indices.toList() && at in tracks.indices)
         val mode = RepeatMode.valueOf(source.getValue("repeat").jsonPrimitive.content)
         onStart()
+        isWave = offer["wave"]?.jsonPrimitive?.content == "true"
         original = tracks
         queue = order.map(tracks::get)
         index = at
         shuffled = source.getValue("shuffle").jsonPrimitive.content == "true"
         repeatMode = mode
         request = PlaybackRequest(queue[index], id, startPaused = true)
+        history.record(queue[index])
     }
 
     fun release(revision: Long) {
         if (request?.revision != revision) return
         request = null
+        isWave = false
         queue = emptyList()
         original = emptyList()
         index = 0
@@ -203,6 +210,7 @@ internal class PlayerState(
     private fun select(at: Int) {
         index = at
         request = PlaybackRequest(queue[at])
+        history.record(queue[at])
     }
 
     override fun move(step: Int) {
@@ -225,6 +233,7 @@ internal class PlayerState(
         if (request !== finished) return
         val next = upcoming ?: return
         if (repeatMode != RepeatMode.One) index = (index + 1).mod(queue.size)
+        history.record(next)
         request = prepared?.takeIf { it.track === next } ?: PlaybackRequest(next)
     }
 
@@ -238,6 +247,22 @@ internal class PlayerState(
         shuffled = !shuffled
         queue = if (shuffled) listOf(current) + (original - current).shuffled() else original
         index = queue.indexOf(current)
+    }
+
+    fun waveDislikes(rating: (Long) -> Boolean?): Set<Long> =
+        if (isWave) queue.mapNotNull { it.libraryId }.filter { rating(it) == false }.toSet() else emptySet()
+
+    fun excludeFromWave(ids: Set<Long>) {
+        if (!isWave || ids.isEmpty()) return
+        val current = request ?: return
+        val before = queue.take(index).count { it.libraryId !in ids }
+        original = original.filterNot { it.libraryId in ids }
+        queue = queue.filterNot { it.libraryId in ids }
+        when {
+            queue.isEmpty() -> release(current.revision)
+            current.track.libraryId in ids -> select(before % queue.size)
+            else -> index = before
+        }
     }
 
     fun removeDownload(id: String) {

@@ -26,6 +26,7 @@
           "tracks": { "$ref": "#/components/schemas/QueueIds" },
           "order": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 0 } },
           "index": { "type": "integer", "minimum": 0 },
+          "wave": { "type": "boolean" },
           "preview": { "type": "string" }, "fallback": { "type": "string" }
         }
       },
@@ -378,7 +379,7 @@
     "/library/wave": {
       "get": {
         "operationId": "wave",
-        "summary": "Sample up to 100 random library tracks excluding personal dislikes",
+        "summary": "Sample up to 100 distinct tracks with weight 1.25 for likes, excluding personal dislikes",
         "security": [
           {
             "sessionToken": []

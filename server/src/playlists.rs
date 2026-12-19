@@ -195,11 +195,15 @@ async fn wave(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     let user = authenticated_username(&pool, &headers).await?;
+    // Exponential races sample without replacement, with 25% more weight for likes.
     let rows = sqlx::query_scalar(
-        "SELECT song FROM (SELECT id, random() AS rank FROM tracks
-         WHERE NOT EXISTS (SELECT FROM track_ratings r WHERE r.track_id=tracks.id
-            AND r.account_id=(SELECT id FROM accounts WHERE username=$1) AND NOT r.liked)
-         ORDER BY rank LIMIT 100) sample
+        "SELECT song FROM (
+            SELECT t.id, -ln(1 - random()) / CASE WHEN r.liked THEN 1.25 ELSE 1 END AS rank
+            FROM tracks t LEFT JOIN track_ratings r ON r.track_id=t.id
+                AND r.account_id=(SELECT id FROM accounts WHERE username=$1)
+            WHERE r.liked IS NOT FALSE
+            ORDER BY rank LIMIT 100
+         ) sample
          JOIN library_songs USING (id) ORDER BY sample.rank",
     )
     .bind(user)
@@ -363,6 +367,11 @@ mod tests {
         assert_eq!(ids(favorites("1").await.unwrap()).await, [1]);
         assert!(!ids(sample("1").await.unwrap()).await.contains(&2));
         assert!(ids(sample("2").await.unwrap()).await.contains(&2));
+        set(1, Some(false)).await.unwrap();
+        set(3, Some(false)).await.unwrap();
+        assert!(ids(sample("1").await.unwrap()).await.is_empty());
+        set(1, Some(true)).await.unwrap();
+        set(3, None).await.unwrap();
         set(2, None).await.unwrap();
         assert!(ids(sample("1").await.unwrap()).await.contains(&2));
         assert_eq!(

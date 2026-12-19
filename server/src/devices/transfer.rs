@@ -92,7 +92,11 @@ fn valid_queue(queue: &Value) -> bool {
     let Some(index) = queue["index"].as_u64() else {
         return false;
     };
-    if fields.len() != 4
+    if !fields
+        .keys()
+        .all(|key| matches!(key.as_str(), "id" | "tracks" | "order" | "index" | "wave"))
+        || !queue["id"].is_i64()
+        || fields.get("wave").is_some_and(|wave| !wave.is_boolean())
         || tracks.is_empty()
         || tracks.len() > MAX_TRACKS
         || index >= tracks.len() as u64
@@ -239,6 +243,8 @@ mod tests {
         let mut offer: Value = r#"{"id":42,"tracks":[1,1],"order":[1,0],"index":0}"#
             .parse()
             .unwrap();
+        assert!(valid_queue(&offer));
+        offer["wave"] = true.into();
         assert!(valid_queue(&offer));
         offer["order"][1] = 1.into();
         assert!(!valid_queue(&offer));

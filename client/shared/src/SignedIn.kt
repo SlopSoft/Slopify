@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -161,6 +162,10 @@ internal fun SignedIn(
             )
         }
     val player = remember(devices) { PlayerState { devices.select(null) } }
+
+    LaunchedEffect(player, ratings) {
+        snapshotFlow { player.waveDislikes(ratings::get) }.collect(player::excludeFromWave)
+    }
 
     fun playSongs(
         songs: List<Song>,

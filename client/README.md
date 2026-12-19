@@ -73,7 +73,7 @@ Use the download arrow in the playlist or album header to save individual tracks
 
 ### Linux Desktop playback
 
-During playback, Slopify asks the desktop to prevent automatic suspend. Pausing, buffering, ending playback or closing the player releases the request. This uses GIO and the session D-Bus portal `org.freedesktop.portal.Inhibit` with suspend flag 4. If the portal is unavailable or rejects the request, playback continues under the usual system power settings.
+During playback, Slopify asks the desktop to keep the display awake and prevent automatic suspend. The request stays active while a playing track buffers. Pausing, ending playback or closing the player releases it. This uses GIO and the session D-Bus portal `org.freedesktop.portal.Inhibit` with both suspend (4) and idle (8) flags. If the portal is unavailable or rejects the request, playback continues under the usual system power settings.
 
 Install GStreamer 1.x with the base playback plugins, the `souphttpsrc` HTTP source, an MP3 decoder such as `mpg123audiodec`, and an audio output plugin for your system. On Debian-based distributions these are available in `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good`, and an audio output package such as `gstreamer1.0-pulseaudio`.
 

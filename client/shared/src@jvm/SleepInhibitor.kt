@@ -4,18 +4,24 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
 
 internal suspend fun inhibitSleepDuringPlayback(
-    status: StateFlow<PlaybackStatus>,
+    status: Flow<PlaybackStatus>,
     acquire: () -> AutoCloseable?,
 ) {
-    status.collectLatest { state ->
-        if (state == PlaybackStatus.Playing) {
-            acquire()?.use { awaitCancellation() }
+    // Loading covers both initial preloading and buffering during playback.
+    status
+        .filterNot { it == PlaybackStatus.Loading }
+        .distinctUntilChanged()
+        .collectLatest { state ->
+            if (state == PlaybackStatus.Playing) {
+                acquire()?.use { awaitCancellation() }
+            }
         }
-    }
 }
 
 @Suppress("ktlint:standard:function-naming") // JNA uses the exported C names.
@@ -81,7 +87,7 @@ private fun Gio.inhibitSuspend(address: String): AutoCloseable? {
         }
     var acquired = false
     try {
-        // Inhibit flag 4 prevents suspend while allowing the screen to turn off.
+        // Request both suspend (4) and idle (8) so the desktop also keeps the display awake.
         // call_sync consumes the floating parameters variant.
         val reply =
             g_dbus_connection_call_sync(
@@ -90,7 +96,7 @@ private fun Gio.inhibitSuspend(address: String): AutoCloseable? {
                 "/org/freedesktop/portal/desktop",
                 "org.freedesktop.portal.Inhibit",
                 "Inhibit",
-                g_variant_new_parsed("('', uint32 4, {'reason': <'Slopify playback'>})"),
+                g_variant_new_parsed("('', uint32 12, {'reason': <'Slopify playback'>})"),
                 null,
                 0,
                 2000,

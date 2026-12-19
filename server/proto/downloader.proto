@@ -60,6 +60,8 @@ message TrackMetadata {
   string yandex_id = 6;
   bool yandex_audio = 7;
   repeated string artists = 8;
+  // artist and artists identify the release. Empty track_artists inherits its credit.
+  repeated string track_artists = 9;
 }
 
 message DownloadProgress {

@@ -10,9 +10,10 @@ struct Track {
 
 async fn lookup(pool: &PgPool, id: i64) -> Result<Track, StatusCode> {
     sqlx::query_as(
-        "SELECT a.artist_credit AS artist, t.title, a.title AS album, l.lyrics AS cached
+        "SELECT credit.artist, t.title, a.title AS album, l.lyrics AS cached
          FROM tracks t JOIN albums a ON a.id=t.album_id
-         LEFT JOIN track_lyrics l ON l.track_id=t.id AND l.artist=a.artist_credit
+         CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(array_to_string(t.track_artists, ', '), ''), a.artist_credit) AS artist) credit
+         LEFT JOIN track_lyrics l ON l.track_id=t.id AND l.artist=credit.artist
             AND l.title=t.title AND l.album=a.title
             AND (l.lyrics <> 'null'::jsonb OR l.fetched_at > now() - interval '1 day')
          WHERE t.id=$1",

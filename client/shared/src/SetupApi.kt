@@ -72,7 +72,10 @@ internal data class LibraryTrack(
     val title: String,
     val number: Int,
     val providers: Set<String> = emptySet(),
-)
+    val artists: List<String> = emptyList(),
+) {
+    fun credit(albumArtist: String) = if (artists.isEmpty()) albumArtist else artists.joinToString(", ")
+}
 
 internal enum class SearchKind(
     val label: String,
@@ -778,6 +781,7 @@ internal class SetupApi {
                 ?.map { it.jsonPrimitive.content }
                 ?.toSet()
                 .orEmpty(),
+            track["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
         )
 
     private suspend fun libraryResponse(

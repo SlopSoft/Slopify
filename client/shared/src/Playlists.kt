@@ -348,7 +348,7 @@ internal fun Playlists(
                     Column(Modifier.weight(1f)) {
                         Text(song.track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            song.album.artist,
+                            song.track.credit(song.album.artist),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,

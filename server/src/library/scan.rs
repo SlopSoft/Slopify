@@ -178,6 +178,13 @@ pub(crate) async fn import_at_startup(
         .await?;
     }
     sqlx::query(
+        "UPDATE tracks t SET track_artists=i.track_artists
+         FROM unlinked_media_imports u JOIN media_imports i USING (import_key)
+         WHERE t.id=u.track_id AND cardinality(i.track_artists)>0",
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
         "WITH pending AS (
              SELECT u.*, y.yandex_audio FROM unlinked_media_imports u
              JOIN media_imports y USING (import_key)

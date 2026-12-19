@@ -7,7 +7,7 @@ private class WaveEntry(
     track: PlayerTrack,
 ) {
     val id = track.libraryId
-    val artists = (track.album?.artists ?: listOf(track.artist)).map { it.trim().lowercase() }.toSet()
+    val artists = track.artists.map { it.trim().lowercase() }.toSet()
 
     fun overlaps(other: WaveEntry) = artists.any(other.artists::contains)
 }

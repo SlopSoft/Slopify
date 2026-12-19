@@ -55,6 +55,7 @@ async fn albums(
     authenticated_username(&pool, &headers).await?;
     let albums: Vec<JsonValue> = sqlx::query_scalar(
         "SELECT album FROM library_albums JOIN albums USING (id)
+         WHERE EXISTS (SELECT FROM tracks WHERE album_id=albums.id)
          ORDER BY artist_credit, release_year, title, id",
     )
     .fetch_all(&pool)
@@ -72,7 +73,8 @@ async fn tracks(
     let tracks: JsonValue = sqlx::query_scalar(
         "SELECT COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
-                 'id', tracks.id, 'title', tracks.title, 'track_number', tracks.track_number
+                 'id', tracks.id, 'title', tracks.title, 'track_number', tracks.track_number,
+                 'artists', tracks.track_artists
              ) ORDER BY tracks.track_number)
              FROM tracks WHERE tracks.album_id = albums.id
          ), '[]'::jsonb)
@@ -115,6 +117,7 @@ async fn matching_songs(pool: &PgPool, query: &str) -> Result<Vec<JsonValue>, sq
                    a.artist_credit AS name, a.release_year, a.id AS album, t.track_number
             FROM tracks t JOIN albums a ON a.id=t.album_id
             WHERE strpos(lower(t.title), lower($1)) > 0 OR strpos(lower(a.title), lower($1)) > 0
+               OR strpos(lower(array_to_string(t.track_artists, ', ')), lower($1)) > 0
                OR strpos(lower(a.artist_credit), lower($1)) > 0
                OR EXISTS (SELECT FROM album_artists ar JOIN artists r ON r.id=ar.artist_id
                           WHERE ar.album_id=a.id AND strpos(lower(r.name), lower($1)) > 0)
@@ -130,6 +133,48 @@ async fn matching_songs(pool: &PgPool, query: &str) -> Result<Vec<JsonValue>, sq
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn unify_featured_tracks(pool: PgPool) {
+        sqlx::raw_sql(
+            "INSERT INTO albums(artist_credit,title,release_year)
+             VALUES ('Artist','Album',2025),('Artist, Guest','Album',2025),('Artist, Other','Album',2025);
+             INSERT INTO tracks(album_id,title,track_number,audio_path)
+             VALUES (1,'Solo',1,'solo.mp3'),(2,'Duet',2,'duet.mp3'),(3,'Other',3,'other.mp3');
+             INSERT INTO track_sources(provider, external_id,track_id,is_audio,is_metadata)
+             SELECT 'yandex_music',id::text,id,true,true FROM tracks;
+             INSERT INTO media_imports(import_key,artist,title,release_year,album,track_number,yandex_id,yandex_audio,artists)
+             SELECT 'yandex:'||t.id||CASE WHEN t.id=3 THEN '-20' ELSE '-10' END, a.artist_credit,
+                    t.title,a.release_year,a.title,t.track_number,t.id::text,true,string_to_array(a.artist_credit,', ')
+             FROM tracks t JOIN albums a ON a.id=t.album_id;
+             INSERT INTO accounts(username,password_hash) VALUES ('alice','x');
+             INSERT INTO playlists(owner_id,name) VALUES (1,'List');
+             INSERT INTO playlist_tracks(playlist_id,track_id) VALUES (1,2);",
+        ).execute(&pool).await.unwrap();
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!("../migrations/0018_unify_featured_tracks.sql"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            let ids: Vec<i64> = sqlx::query_scalar("SELECT album_id FROM tracks ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert_eq!(ids, [1, 1, 3]);
+            let entry: (i64, String, Vec<String>) = sqlx::query_as(
+                "SELECT t.id,t.audio_path,t.track_artists FROM playlist_tracks p JOIN tracks t ON p.track_id=t.id",
+            ).fetch_one(&pool).await.unwrap();
+            assert_eq!(
+                entry,
+                (2, "duet.mp3".into(), vec!["Artist".into(), "Guest".into()])
+            );
+            let songs = matching_songs(&pool, "guest").await.unwrap();
+            assert_eq!(songs.len(), 1);
+            assert_eq!(songs[0]["album"]["artist"], "Artist");
+            assert_eq!(songs[0]["artists"][1], "Guest");
+        }
+    }
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]

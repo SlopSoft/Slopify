@@ -91,6 +91,8 @@ internal class PlayerTrack(
     val downloadId: String? = null,
     val album: LibraryAlbum? = null,
     val downloadedAlbumId: Long? = null,
+    val artists: List<String> = album?.artists ?: listOfNotNull(artist.takeIf { it.isNotBlank() }),
+    val albumArtist: String = album?.artist ?: artist,
 )
 
 internal class PlaybackRequest(

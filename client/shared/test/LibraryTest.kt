@@ -45,6 +45,27 @@ class LibraryTest {
     }
 
     @Test
+    fun guestCreditsKeepTheOriginalAlbumAndSeparateArtistLinks() {
+        val artists = listOf("Artist", "Guest, Jr.")
+        val song = download.copy(track = download.track.copy(artists = artists), albumId = 1)
+        assertEquals("Artist", download.track.credit(download.artist))
+        assertEquals("Artist, Guest, Jr.", song.track.credit(song.artist))
+        assertTrue(song.matches("guest"))
+        val track =
+            PlayerTrack(
+                song.track.title,
+                song.track.credit(song.artist),
+                song.album,
+                load = { _, _ -> song.audio },
+                artists = artists,
+                albumArtist = song.artist,
+                downloadedAlbumId = song.albumId,
+            )
+        assertTrue(track.downloadPage(PlayerDestination.Album).includes(download))
+        assertTrue(track.downloadPage(PlayerDestination.Artist("Guest, Jr.")).includes(song))
+    }
+
+    @Test
     fun searchesDownloadsByTitleAlbumAndArtist() {
         assertTrue(download.matches("ЛЕТ"))
         assertTrue(download.matches("зоны"))

@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -239,6 +240,7 @@ internal class AppStorage(
                             put("album", album.title)
                             put("albumId", album.id)
                             put("artist", album.artist)
+                            put("artists", JsonArray(track.artists.ifEmpty { album.artists }.map(::JsonPrimitive)))
                             put("size", audio.size)
                             put("revision", audio.revision)
                         }
@@ -373,6 +375,7 @@ internal class AppStorage(
                     id = values.string("trackId")?.toLongOrNull() ?: return null,
                     title = values.string("track") ?: return null,
                     number = values.string("number")?.toIntOrNull() ?: return null,
+                    artists = (values["artists"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
                 ),
             album = values.string("album") ?: return null,
             albumId = values.string("albumId")?.toLongOrNull(),

@@ -102,7 +102,8 @@ class ReleaseTests(unittest.TestCase):
         response = {"contents": {"singleColumnMusicWatchNextResultsRenderer": {
             "tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [tab]}},
         }}}
-        header = {"title": text("Release"), "subtitle": text("2024")}
+        header = {"title": text("Release"), "subtitle": text("2024"),
+                  "straplineTextOne": {"runs": [link("First", "UC1")]}}
         section = {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": header}]}}
         item = {"menu": {"menuRenderer": {"items": [{"menuNavigationItemRenderer": link("", "MPTCabcdefghijk")}]}}}
         discs = [shelf({"playlistItemData": {"videoId": "other"}}), shelf(item)]
@@ -115,7 +116,7 @@ class ReleaseTests(unittest.TestCase):
             patch.object(ie, "_extract_response", side_effect=[response, {"contents": {"twoColumnBrowseResultsRenderer": album}}]),
         ):
             self.assertEqual(music_release.release(ie, "abcdefghijk"), {
-                "title": "Song", "artists": ["First", "Second"], "album": "Release",
+                "title": "Song", "artists": ["First", "Second"], "album_artists": ["First"], "album": "Release",
                 "number": 2, "year": 2024, "cover": None,
             })
         self.assertIsNone(music_release.track_number(album, "not-found"))
@@ -224,7 +225,7 @@ class DownloadTests(unittest.TestCase):
 class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.album = SimpleNamespace(
-            id=321, title="Release", version=None, year=2025,
+            id=321, title="Release", version=None, year=2025, artists=["NIGYL"], artists_name=lambda: ["NIGYL"],
             cover_uri="avatars.yandex.net/get-music-content/123/abc/%%",
             track_position=SimpleNamespace(volume=1, index=2),
         )
@@ -270,6 +271,8 @@ class CatalogTests(unittest.TestCase):
     def test_direct_yandex_download_never_calls_youtube_music(self):
         self.album.cover_uri = None
         self.track.artists_name = lambda: ["A, B", "C"]
+        self.album.artists = ["A, B"]
+        self.album.artists_name = lambda: ["A, B"]
         self.client.tracks.return_value = [self.track]
         downloader = Downloader(None, test_vault())
         request = messages.DownloadRequest(yandex_id="123", album_id="321")
@@ -283,13 +286,16 @@ class CatalogTests(unittest.TestCase):
             return source
 
         def encode(_context, _deadline, *args):
+            self.assertIn("artist=A, B, C", args)
+            self.assertIn("album_artist=A, B", args)
             Path(args[-1]).write_bytes(b"tagged")
 
         with patch.object(downloader, "youtube_music") as youtube_music, patch("worker.yandex_audio", side_effect=audio), \
                 patch("worker.run", side_effect=encode):
             parts = list(downloader.Download(request, context))
             self.assertEqual(parts.pop(0).progress.received, 3)
-            self.assertEqual(list(parts[0].metadata.artists), ["A, B", "C"])
+            self.assertEqual(list(parts[0].metadata.artists), ["A, B"])
+            self.assertEqual(list(parts[0].metadata.track_artists), ["A, B", "C"])
             self.assertTrue(parts[0].metadata.yandex_audio)
             self.assertEqual(parts[0].metadata.yandex_id, "123")
             self.assertEqual(parts[1].audio, b"tagged")
@@ -337,6 +343,12 @@ class CatalogTests(unittest.TestCase):
         self.track.artists_name = lambda: ["A, B", "C"]
         info = {**self.info, "artists": ["A, B", "C"], "artist": "A， B, C"}
         self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
+
+    def test_missing_album_credit_uses_release_instead_of_guests(self):
+        release = SimpleNamespace(**vars(self.album))
+        self.album.artists = []
+        self.client.albums_with_tracks.return_value = release
+        self.assertEqual(catalog.release_track(self.client, self.track, self.album), (self.track, release, 2))
 
     def test_continuous_numbering(self):
         self.album.track_position.volume = 2

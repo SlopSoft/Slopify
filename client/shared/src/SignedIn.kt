@@ -119,7 +119,8 @@ internal fun SignedIn(
         val id = storage.trackId(endpoint, username, track.id)
         return PlayerTrack(
             title = track.title,
-            artist = release.artist,
+            artist = track.credit(release.artist),
+            artists = track.artists.ifEmpty { release.artists },
             collection = release.title,
             album = release,
             libraryId = track.id,
@@ -576,11 +577,13 @@ internal fun GuestDownloads(
 private fun DownloadedTrack.playerTrack(inAccount: (DownloadedTrack) -> Boolean = { false }): PlayerTrack =
     PlayerTrack(
         track.title,
-        artist,
+        track.credit(artist),
         album,
         load = { _, _ -> audio },
         libraryId = track.id.takeIf { inAccount(this) },
         downloadId = id,
+        artists = track.artists.ifEmpty { listOf(artist) },
+        albumArtist = artist,
         downloadedAlbumId = albumId,
     )
 

@@ -78,7 +78,10 @@ def release(ie, video_id):
     name = ie._get_text(header, "title")
     if not number or not year or not title or not name:
         return None
-    return dict(title=title, artists=artists, album=name, year=year, number=number, cover=cover_url(header))
+    album_artists = [run["text"] for field in ("straplineTextOne", "subtitle")
+                     for run in header.get(field, {}).get("runs", []) if browse_id(run).startswith("UC")]
+    return dict(title=title, artists=artists, album_artists=album_artists, album=name, year=year,
+                number=number, cover=cover_url(header))
 
 
 def lookup(video_id, proxy, directory, limit):

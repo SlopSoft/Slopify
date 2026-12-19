@@ -196,6 +196,12 @@ def artist_names(values):
     return list(dict.fromkeys(name for value in values if (name := label(value, ""))))
 
 
+def release_credit(performers, album_artists, fallback=""):
+    artists = artist_names(album_artists) or performers
+    return dict(artist=label(", ".join(artists), fallback), artists=artists,
+                track_artists=performers if performers != artists else [])
+
+
 def artist(info):
     for field in ("artist", "uploader", "channel"):
         if name := label(info.get(field), ""):
@@ -229,7 +235,7 @@ def music_release(video_id, proxy, root, deadline):
     if not names or not album or not title or not 1 <= data["number"] <= 32767:
         return None, None
     metadata = messages.TrackMetadata(
-        title=title, artist=label(", ".join(names), ""), artists=names,
+        title=title, **release_credit(names, data.get("album_artists")),
         album=album, year=data["year"], number=data["number"],
     )
     image = None
@@ -440,7 +446,7 @@ class Downloader(service.DownloaderServicer):
                     names = artist_names(track.artists_name())
                     metadata = messages.TrackMetadata(
                         title=label(catalog.full_title(track), metadata.title),
-                        artist=label(", ".join(names), metadata.artist), artists=names,
+                        **release_credit(names, album.artists_name() if album.artists else [], metadata.artist),
                         album=label(catalog.full_title(album), metadata.title),
                         year=album.year, number=number, yandex_id=str(track.id),
                     )
@@ -501,7 +507,8 @@ class Downloader(service.DownloaderServicer):
                 "-i", str(source), *cover_input, "-map", "0:a:0", *cover_map,
                 "-map_metadata", "-1", *encoding,
                 "-id3v2_version", "3", "-metadata", f"title={metadata.title}",
-                "-metadata", f"album={metadata.album}", "-metadata", f"artist={metadata.artist}",
+                "-metadata", f"album={metadata.album}", "-metadata", f"artist={', '.join(metadata.track_artists) or metadata.artist}",
+                "-metadata", f"album_artist={metadata.artist}",
                 "-metadata", f"date={metadata.year}", "-metadata", f"track={metadata.number}", str(audio),
             )
             if not 0 < audio.stat().st_size <= MAX_AUDIO_BYTES:

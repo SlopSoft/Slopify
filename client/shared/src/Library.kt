@@ -2,6 +2,7 @@ package slopsoft.slopify
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +64,28 @@ import slopsoft.slopify.resources.ic_check
 import slopsoft.slopify.resources.ic_download
 import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_play
+
+@Composable
+internal fun ArtistLine(
+    names: List<String>,
+    linked: Boolean = true,
+    onArtist: (String) -> Unit,
+) {
+    if (names.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        names.forEachIndexed { index, name ->
+            if (index > 0) Text(", ", color = colors.onSurfaceVariant)
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (linked) colors.primary else colors.onSurfaceVariant,
+                maxLines = 1,
+                modifier = if (linked) Modifier.clickable(onClickLabel = "Открыть артиста") { onArtist(name) } else Modifier,
+            )
+        }
+    }
+}
 
 internal class SavingTrack(
     val id: Long,
@@ -306,13 +330,7 @@ internal fun AlbumScreen(
             TrackArtwork(cover, Modifier.size(84.dp), 14)
             Column(Modifier.weight(1f)) {
                 ScreenTitle(album.title)
-                album.artists.forEach { name ->
-                    Text(
-                        name,
-                        modifier = Modifier.clickable(onClickLabel = "Открыть артиста") { onArtist(name) },
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                ArtistLine(album.artists, onArtist = onArtist)
                 Text(album.releaseYear.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             entries?.takeIf { it.isNotEmpty() }?.let { tracks ->
@@ -355,6 +373,12 @@ internal fun AlbumScreen(
                     items(tracks, key = LibraryTrack::id) { track ->
                         ListItem(
                             leadingContent = { Text(track.number.toString()) },
+                            supportingContent =
+                                if (track.artists.isEmpty()) {
+                                    null
+                                } else {
+                                    { Text(track.credit(album.artist), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                },
                             trailingContent = {
                                 Row {
                                     TrackActions(Song(album, track), isSaved(track), saving, onAdd, onSave)

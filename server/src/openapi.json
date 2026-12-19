@@ -164,6 +164,11 @@
           "title": {
             "type": "string"
           },
+          "artists": {
+            "type": "array",
+            "description": "Performers in credit order. Empty or absent inherits the album artists.",
+            "items": { "type": "string" }
+          },
           "track_number": {
             "type": "integer",
             "minimum": 1

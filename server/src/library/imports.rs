@@ -681,6 +681,7 @@ fn internal(error: impl std::fmt::Display) -> StatusCode {
 
 #[derive(sqlx::FromRow)]
 struct Single {
+    track_artists: Vec<String>,
     artists: Vec<String>,
     artist: String,
     title: String,
@@ -701,7 +702,11 @@ impl Single {
                 && !name.chars().any(char::is_control)
         }
         if !safe(&meta.artist)
-            || !meta.artists.iter().all(|name| safe(name))
+            || !meta
+                .artists
+                .iter()
+                .chain(&meta.track_artists)
+                .all(|name| safe(name))
             || !safe(&meta.title)
             || !safe(&meta.album)
             || !(1..=32767).contains(&meta.number)
@@ -714,6 +719,7 @@ impl Single {
             return Err(BAD_GATEWAY);
         }
         Ok(Self {
+            track_artists: meta.track_artists,
             artists: meta.artists,
             artist: meta.artist,
             title: meta.title,
@@ -821,7 +827,7 @@ pub(super) async fn download_paths(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<std::collections::HashSet<String>, sqlx::Error> {
     let imports = sqlx::query_as::<_, Single>(
-        "SELECT artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports",
+        "SELECT track_artists, artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports",
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -837,7 +843,7 @@ async fn existing_import(
     id: &str,
 ) -> Result<Option<Single>, StatusCode> {
     let single = sqlx::query_as::<_, Single>(
-        "SELECT artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports
+        "SELECT track_artists, artists, artist, title, release_year, album, track_number, yandex_id, yandex_audio FROM media_imports
          WHERE import_key = $1 OR yandex_id = $2",
     )
     .bind(id)
@@ -963,8 +969,8 @@ async fn publish_track(
         Err(e) => return Err(internal(e)),
     };
     let reserved = sqlx::query(
-        "INSERT INTO media_imports (import_key, artist, title, release_year, album, track_number, yandex_id, yandex_audio, artists)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+        "INSERT INTO media_imports (import_key, artist, title, release_year, album, track_number, yandex_id, yandex_audio, artists, track_artists)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
          WHERE NOT EXISTS (
              SELECT 1 FROM albums
              JOIN tracks ON tracks.album_id = albums.id
@@ -976,7 +982,7 @@ async fn publish_track(
          ON CONFLICT (import_key) DO UPDATE
          SET artist = EXCLUDED.artist, title = EXCLUDED.title, release_year = EXCLUDED.release_year,
              album = EXCLUDED.album, track_number = EXCLUDED.track_number, yandex_id = EXCLUDED.yandex_id,
-             yandex_audio = EXCLUDED.yandex_audio, artists = EXCLUDED.artists",
+             yandex_audio = EXCLUDED.yandex_audio, artists = EXCLUDED.artists, track_artists = EXCLUDED.track_artists",
     )
     .bind(id)
     .bind(&single.artist)
@@ -987,6 +993,7 @@ async fn publish_track(
     .bind(&single.yandex_id)
     .bind(single.yandex_audio)
     .bind(&single.artists)
+    .bind(&single.track_artists)
     .execute(pool)
     .await
     .map_err(|error| match error.as_database_error() {
@@ -1169,7 +1176,7 @@ async fn index_single(
         .await
         .map_err(internal)?;
     let (track_id, stored): (i64, String) = sqlx::query_as(
-        "INSERT INTO tracks (album_id, title, track_number, audio_path) VALUES ($1, $2, $4, $3)
+        "INSERT INTO tracks (album_id, title, track_number, audio_path, track_artists) VALUES ($1, $2, $4, $3, $5)
          ON CONFLICT (album_id, track_number) DO UPDATE SET track_number = EXCLUDED.track_number
          RETURNING id, audio_path",
     )
@@ -1177,6 +1184,7 @@ async fn index_single(
     .bind(&single.title)
     .bind(&audio)
     .bind(single.track_number)
+    .bind(&single.track_artists)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
@@ -1325,6 +1333,11 @@ mod tests {
             let single = Single {
                 artist: "A, B, C".into(),
                 artists: vec!["A, B".into(), "C".into()],
+                track_artists: if number == 103 {
+                    vec!["A, B".into(), "C".into(), "Guest".into()]
+                } else {
+                    vec![]
+                },
                 title: format!("Track {number}"),
                 album: "Release".into(),
                 release_year: 2025,
@@ -1382,6 +1395,9 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
+        assert_eq!(before[1].1["artists"][2], "Guest");
+        assert_eq!(before[1].1["album"]["id"], before[0].1["album"]["id"]);
+        assert_eq!(before[1].1["album"]["artists"].as_array().unwrap().len(), 2);
         sqlx::query("DELETE FROM album_artists")
             .execute(&pool)
             .await
@@ -1462,6 +1478,7 @@ mod tests {
         let single = Single {
             artist: "Artist".into(),
             artists: vec![],
+            track_artists: vec![],
             title: "Single".into(),
             release_year: 2026,
             album: "Album".into(),

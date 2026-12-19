@@ -391,21 +391,7 @@ private fun PlayerDetails(
                         Modifier
                     },
             )
-            val artists = track.album?.artists ?: listOfNotNull(track.artist.takeIf { it.isNotBlank() })
-            artists.forEach { name ->
-                Text(
-                    name,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (linked) colors.primary else colors.onSurfaceVariant,
-                    modifier =
-                        if (linked) {
-                            Modifier.clickable(onClickLabel = "Открыть артиста") { onOpen(PlayerDestination.Artist(name)) }
-                        } else {
-                            Modifier
-                        },
-                )
-            }
+            ArtistLine(track.artists, linked) { name -> onOpen(PlayerDestination.Artist(name)) }
         }
         Column {
             val slider = remember(track, duration) { SliderState(trackRange = 0f..duration.coerceAtLeast(1).toFloat()) }

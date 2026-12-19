@@ -160,12 +160,16 @@ def release_track(client, track, album):
     if not album.title or not album.year:
         return None
     position = album.track_position
-    if position and position.volume == 1:
-        number = position.index
-    else:
+    first_disc = position and position.volume == 1
+    if not first_disc or not album.artists:
         release = client.albums_with_tracks(album.id, timeout=TIMEOUT)
         if not release or release.id != album.id:
             return None
+        if not album.artists and release.artists:
+            album = release
+    if first_disc:
+        number = position.index
+    else:
         ids = [str(t.id) for volume in release.volumes for t in volume]
         if ids.count(str(track.id)) != 1:
             return None

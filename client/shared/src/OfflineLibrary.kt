@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,15 +69,15 @@ internal data class DownloadPage(
     val albumId: Long?,
 ) {
     fun includes(entry: DownloadedTrack): Boolean {
+        if (album == null) return entry.artist == artist || artist in entry.track.artists
         if (entry.artist != artist) return false
-        if (album == null) return true
         return entry.album == album && (albumId == null || entry.albumId == null || entry.albumId == albumId)
     }
 }
 
 internal fun PlayerTrack.downloadPage(destination: PlayerDestination) =
     when (destination) {
-        PlayerDestination.Album -> DownloadPage(artist, collection, downloadedAlbumId)
+        PlayerDestination.Album -> DownloadPage(albumArtist, collection, downloadedAlbumId)
         is PlayerDestination.Artist -> DownloadPage(destination.name, null, null)
     }
 
@@ -119,7 +120,9 @@ internal fun OfflineLibrary(
                 ListItem(
                     leadingContent = { MusicBadge(Res.drawable.ic_play) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    supportingContent = { Text("${entry.artist} · ${entry.album}") },
+                    supportingContent = {
+                        Text("${entry.track.credit(entry.artist)} · ${entry.album}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
                     trailingContent = {
                         TextButton(enabled = !removal.removing, onClick = {
                             onRemove(entry.id)
@@ -139,4 +142,5 @@ internal fun OfflineLibrary(
 internal fun DownloadedTrack.matches(query: String): Boolean =
     track.title.contains(query, ignoreCase = true) ||
         album.contains(query, ignoreCase = true) ||
-        artist.contains(query, ignoreCase = true)
+        artist.contains(query, ignoreCase = true) ||
+        track.artists.any { it.contains(query, ignoreCase = true) }

@@ -121,7 +121,11 @@ pub(super) fn prepare(root: &Path, stage: &Path, edit: &Edit) -> Result<(), Stat
             .map_err(|_| INVALID)?
             .unwrap_or_default();
         tag.set_title(&track.title);
-        tag.set_artist(&edit.credit);
+        if track.track_artists.is_empty() {
+            tag.set_artist(&edit.credit);
+        } else {
+            tag.set_artist(track.track_artists.join(", "));
+        }
         tag.set_album_artist(&edit.credit);
         tag.set_album(&edit.title);
         tag.remove("TDRC");

@@ -75,6 +75,7 @@ fn name(field: &Value) -> Result<String, StatusCode> {
 
 #[derive(sqlx::FromRow)]
 struct Stored {
+    track_artists: Vec<String>,
     id: i64,
     title: String,
     track_number: i16,
@@ -82,6 +83,7 @@ struct Stored {
 }
 
 struct Track {
+    track_artists: Vec<String>,
     id: i64,
     title: String,
     number: i16,
@@ -142,7 +144,7 @@ async fn plan(pool: &PgPool, id: i64, body: Value) -> Result<Edit, StatusCode> {
     }
     let dir = format!("{credit}/[{year:04}] {title}");
     let mut stored: HashMap<_, _> = sqlx::query_as::<_, Stored>(
-        "SELECT id,title,track_number,audio_path FROM tracks WHERE album_id=$1",
+        "SELECT id,title,track_number,audio_path,track_artists FROM tracks WHERE album_id=$1",
     )
     .bind(id)
     .fetch_all(pool)
@@ -193,7 +195,10 @@ async fn plan(pool: &PgPool, id: i64, body: Value) -> Result<Edit, StatusCode> {
             return Err(INVALID);
         }
         let source = relative(&old.audio_path).to_owned();
-        let changed = all || title != old.title || number != old.track_number;
+        let changed = all
+            || title != old.title
+            || number != old.track_number
+            || std::path::Path::new(&source).parent() != Some(std::path::Path::new(&dir));
         let mut path = old.audio_path;
         if changed {
             let prefix = if path.starts_with(DOWNLOAD_PREFIX) {
@@ -206,6 +211,7 @@ async fn plan(pool: &PgPool, id: i64, body: Value) -> Result<Edit, StatusCode> {
             new_paths.push(relative(&path).to_owned());
         }
         tracks.push(Track {
+            track_artists: old.track_artists,
             id,
             title,
             number,
@@ -368,7 +374,7 @@ async fn publish(
             WHERE t.id=u.id AND t.album_id=$6")
             .bind(edit.id).bind(ids).bind(titles).bind(numbers).bind(paths).bind(temp)
             .execute(&mut *conn).await.map_err(db)?;
-        sqlx::query("UPDATE media_imports m SET artist=$2,album=$3,release_year=$4,title=t.title,track_number=t.track_number,artists=$5
+        sqlx::query("UPDATE media_imports m SET artist=$2,album=$3,release_year=$4,title=t.title,track_number=t.track_number,artists=$5,track_artists=t.track_artists
             FROM track_sources s JOIN tracks t ON t.id=s.track_id WHERE t.album_id=$1
             AND ((s.provider='youtube_music' AND s.external_id=m.import_key)
                 OR (s.provider='yandex_music' AND s.external_id=m.yandex_id))")
@@ -434,6 +440,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::raw_sql("INSERT INTO accounts(username,password_hash,is_admin) VALUES ('alice','x',true),('bob','x',false);
+            UPDATE tracks SET track_artists=ARRAY['A','Guest'] WHERE id=2;
             INSERT INTO sessions(token_hash,account_id) SELECT sha256(convert_to(repeat(id::text,64),'UTF8')),id FROM accounts;
             INSERT INTO playlists(owner_id,name) VALUES (1,'List');
             INSERT INTO playlist_tracks(playlist_id,track_id) VALUES (1,1);
@@ -477,7 +484,11 @@ mod tests {
         for (path, number) in [(&file, 2), (&dest.join("[01] Second.mp3"), 1)] {
             let tag = Tag::read_from_path(path).unwrap();
             assert_eq!(tag.version(), Version::Id3v23);
-            assert_eq!(tag.artist(), Some("B, C"));
+            assert_eq!(tag.album_artist(), Some("B, C"));
+            assert_eq!(
+                tag.artist(),
+                Some(if number == 1 { "A, Guest" } else { "B, C" })
+            );
             assert_eq!(tag.year(), Some(2025));
             assert_eq!(tag.track(), Some(number));
             assert_eq!(

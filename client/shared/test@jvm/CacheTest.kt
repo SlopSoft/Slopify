@@ -90,10 +90,14 @@ class CacheTest {
                 TrackDownloads().collect(flowOf(1, 2)) { id ->
                     val url = Url("http://127.0.0.1:${server.address.port}/$id")
                     val audio = TrackAudio.Remote(url, "token", 1, null) { _, _ -> error("Unexpected range request") }
-                    val track = LibraryTrack(id.toLong(), "Track $id", id)
+                    val artists = if (id == 2) listOf("Artist", "Guest, Jr.") else emptyList()
+                    val track = LibraryTrack(id.toLong(), "Track $id", id, artists = artists)
                     storage.save("$id", album, track, audio, api, DownloadProgress())
                 }
-                assertEquals(listOf("1", "2"), storage.downloads().map { it.id })
+                val downloads = storage.downloads()
+                assertEquals(listOf("1", "2"), downloads.map { it.id })
+                assertEquals(listOf("Artist"), downloads.map { it.artist }.distinct())
+                assertEquals(listOf("Artist", "Guest, Jr."), downloads.last().track.artists)
                 for (id in 1..2) assertEquals("$id", root.resolve("data/downloads/$id.mp3").readText())
             } finally {
                 server.stop(0)

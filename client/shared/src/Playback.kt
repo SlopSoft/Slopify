@@ -336,8 +336,11 @@ internal fun rememberPlayerControls(
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {
                 if (status == PlaybackStatus.Paused) fade?.pause()
                 while (isActive) {
+                    val version = seekVersion
                     val sample = playback.progress()
-                    val mixing = status == PlaybackStatus.Playing && fade?.update(sample) == true
+                    if (version != seekVersion) continue
+                    val mixing = sample.durationMillis > 0 && status == PlaybackStatus.Playing && fade?.update(sample) == true
+                    if (version != seekVersion) continue
                     // Sample the volume ramp more frequently than the visible progress bar.
                     if (sample.durationMillis > 0 && (!mixing || abs(sample.positionMillis - progress.positionMillis) >= 300)) {
                         progress = sample

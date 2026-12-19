@@ -1,6 +1,9 @@
 package slopsoft.slopify
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,7 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -38,6 +44,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlin.math.abs
 
+private const val LINE_TRANSITION_MS = 420
 internal const val MAX_LYRICS_BYTES = 640 * 1024
 private val timestamp = Regex("""\[(\d{1,3}):([0-5]\d)(?:\.(\d{1,3}))?\]""")
 private val offset = Regex("""\[offset:([+-]?\d{1,8})\]""", RegexOption.IGNORE_CASE)
@@ -107,24 +114,24 @@ internal fun parseLyrics(body: String): Lyrics? {
     return Lyrics(duration, ordered)
 }
 
-@Composable
-internal fun LyricsPanel(
-    track: PlayerTrack,
-    controls: PlayerControls,
-    load: suspend (PlayerTrack) -> String?,
-    onSessionExpired: () -> Unit,
-    modifier: Modifier,
-) = key(track) {
-    var lyrics by remember { mutableStateOf<Lyrics?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var failed by remember { mutableStateOf(false) }
-    var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(retry) {
+internal class LyricsState {
+    var song by mutableStateOf<Lyrics?>(null)
+        private set
+    var loading by mutableStateOf(true)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var retry by mutableStateOf(0)
+
+    suspend fun fetch(
+        load: suspend () -> String?,
+        onSessionExpired: () -> Unit,
+    ) {
         loading = true
         failed = false
         try {
-            val body = load(track)
-            lyrics = withContext(Dispatchers.Default) { body?.let(::parseLyrics) }
+            val body = load()
+            song = withContext(Dispatchers.Default) { body?.let(::parseLyrics) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SessionExpired) {
@@ -135,11 +142,20 @@ internal fun LyricsPanel(
             loading = false
         }
     }
+}
+
+@Composable
+internal fun LyricsPanel(
+    track: PlayerTrack,
+    controls: PlayerControls,
+    state: LyricsState,
+    modifier: Modifier,
+) = key(track) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(track.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(track.artist, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val song = lyrics
+        val song = state.song
         if (song == null) {
             Column(
                 Modifier.weight(1f),
@@ -147,13 +163,13 @@ internal fun LyricsPanel(
                 verticalArrangement = Arrangement.Center,
             ) {
                 when {
-                    loading -> {
+                    state.loading -> {
                         CircularProgressIndicator()
                     }
 
-                    failed -> {
+                    state.failed -> {
                         Text("Не удалось загрузить текст.")
-                        TextButton(onClick = { retry++ }) { Text("Повторить") }
+                        TextButton(onClick = { state.retry++ }) { Text("Повторить") }
                     }
 
                     else -> {
@@ -162,44 +178,87 @@ internal fun LyricsPanel(
                 }
             }
         } else {
-            val timed = song.timed(controls.progress.durationMillis)
-            val active = if (timed) song.active(controls.progress.positionMillis) else -1
-            val state = rememberLazyListState()
-            LaunchedEffect(active, timed) {
-                if (timed) state.animateScrollToItem(active.coerceAtLeast(0))
+            LyricsLines(song, controls, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+internal fun LyricsLines(
+    song: Lyrics,
+    controls: PlayerControls?,
+    modifier: Modifier,
+    wide: Boolean = false,
+) = key(song) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        val timed = controls != null && song.timed(controls.progress.durationMillis)
+        val active = if (timed) song.active(controls.progress.positionMillis) else -1
+        val state = rememberLazyListState()
+        LaunchedEffect(active, timed) {
+            if (!timed) return@LaunchedEffect
+            val target = active.coerceAtLeast(0)
+            val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+            if (wide && item != null) {
+                state.animateScrollBy(item.offset.toFloat(), tween(LINE_TRANSITION_MS))
+            } else {
+                state.animateScrollToItem(target)
             }
-            BoxWithConstraints(Modifier.widthIn(max = 680.dp).weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = state,
-                    contentPadding = PaddingValues(vertical = if (timed) maxHeight * 0.4f else 20.dp),
-                ) {
-                    itemsIndexed(song.lines) { index, line ->
-                        Text(
-                            line.text,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = timed && controls.canSeek && line.text.isNotBlank()) {
-                                        controls.seek(line.time)
-                                    }.padding(vertical = 8.dp),
-                            color =
-                                when {
-                                    index == active -> colors.primary
-                                    timed -> colors.onSurfaceVariant
-                                    else -> colors.onSurface
-                                },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = if (timed) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
+        }
+        BoxWithConstraints(Modifier.widthIn(max = 680.dp).weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = state,
+                contentPadding =
+                    when {
+                        !timed -> PaddingValues(vertical = 20.dp)
+                        wide -> PaddingValues(top = maxHeight * 0.4f, bottom = maxHeight * 0.6f)
+                        else -> PaddingValues(vertical = maxHeight * 0.4f)
+                    },
+            ) {
+                itemsIndexed(song.lines) { index, line ->
+                    val highlight by animateFloatAsState(
+                        targetValue = if (index == active) 1f else 0f,
+                        animationSpec = tween(LINE_TRANSITION_MS),
+                    )
+                    // Keep line breaks and scroll offsets stable while the active line grows.
+                    val scale =
+                        if (wide && timed) {
+                            val type = MaterialTheme.typography
+                            val resting = type.headlineMedium.fontSize.value / type.headlineLarge.fontSize.value
+                            Modifier.graphicsLayer {
+                                scaleX = resting + (1f - resting) * highlight
+                                scaleY = scaleX
+                            }
+                        } else {
+                            Modifier
+                        }
+                    Text(
+                        line.text,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = timed && controls.canSeek && line.text.isNotBlank()) {
+                                    controls?.seek?.invoke(line.time)
+                                }.padding(vertical = 8.dp)
+                                .then(scale),
+                        color = if (timed) lerp(colors.onSurfaceVariant, colors.primary, highlight) else colors.onSurface,
+                        textAlign = if (wide) TextAlign.Center else TextAlign.Start,
+                        style =
+                            when {
+                                !wide -> MaterialTheme.typography.titleLarge
+                                timed -> MaterialTheme.typography.headlineLarge
+                                else -> MaterialTheme.typography.headlineMedium
+                            },
+                        fontWeight = if (timed) FontWeight.Bold else FontWeight.Normal,
+                    )
                 }
             }
-            Text(
-                if (timed) "LRCLIB" else "Без синхронизации · LRCLIB",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
         }
+        Text(
+            if (timed) "LRCLIB" else "Без синхронизации · LRCLIB",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+        )
     }
 }

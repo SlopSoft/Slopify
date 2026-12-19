@@ -108,9 +108,9 @@ internal class PlaybackTransfer(
                         return
                     }
                     val actual = local.sample?.invoke() ?: local.progress
-                    if (abs(actual.positionMillis - position) > 350) {
+                    if (actual.durationMillis <= 0 || abs(actual.positionMillis - position) > 350) {
                         check(checkNotNull(seekStarted).elapsedNow().inWholeSeconds < 4)
-                        local.seek(seekTo)
+                        if (actual.durationMillis > 0) local.seek(seekTo)
                         return
                     }
                     started = true

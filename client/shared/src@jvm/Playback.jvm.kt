@@ -22,6 +22,16 @@ import java.util.concurrent.TimeUnit
 
 internal actual fun createPlayback(): Playback = GstreamerPlayback()
 
+internal fun gstreamerProgress(
+    positionNanos: Long,
+    durationNanos: Long,
+): PlaybackProgress {
+    // A flushing seek can leave the position unknown (-1 ns) while duration is still valid.
+    // Converting to milliseconds first would turn that sentinel into a real seek to zero.
+    if (positionNanos < 0 || durationNanos <= 0) return PlaybackProgress()
+    return PlaybackProgress(TimeUnit.NANOSECONDS.toMillis(positionNanos), TimeUnit.NANOSECONDS.toMillis(durationNanos))
+}
+
 private object GstreamerRuntime {
     val available by lazy {
         try {
@@ -180,10 +190,7 @@ private class GstreamerPlayback : Playback {
     override suspend fun progress(): PlaybackProgress =
         withContext(dispatcher) {
             val pipeline = player ?: return@withContext PlaybackProgress()
-            PlaybackProgress(
-                TimeUnit.NANOSECONDS.toMillis(pipeline.queryPosition(Format.TIME)).coerceAtLeast(0),
-                TimeUnit.NANOSECONDS.toMillis(pipeline.queryDuration(Format.TIME)).coerceAtLeast(0),
-            )
+            gstreamerProgress(pipeline.queryPosition(Format.TIME), pipeline.queryDuration(Format.TIME))
         }
 
     override fun close() {

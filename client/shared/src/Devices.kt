@@ -262,7 +262,10 @@ internal class Devices(
                 val local = controls()
                 val sampled =
                     if (transfer.active != null && local?.canSeek == true) {
-                        local.sample?.invoke()?.let { local.copy(progress = it) } ?: local
+                        local.sample
+                            ?.invoke()
+                            ?.takeIf { it.durationMillis > 0 }
+                            ?.let { local.copy(progress = it) } ?: local
                     } else {
                         local
                     }

@@ -1,20 +1,25 @@
 package slopsoft.slopify
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -22,8 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,43 +38,51 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
+import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_play
 import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_yandex_music
 import slopsoft.slopify.resources.ic_youtube_music
+import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
 
 internal class SearchState(
     val scope: CoroutineScope,
     private val downloads: TrackDownloads = TrackDownloads(),
 ) {
-    var library by mutableStateOf(true)
-    var songs by mutableStateOf<List<Song>?>(null)
+    var request: Job? = null
+    val expanded = mutableStateMapOf<SearchKind, Boolean>()
     var query by mutableStateOf("")
-    var searching by mutableStateOf(false)
+    var loadingCollection by mutableStateOf(false)
     val pending = mutableStateMapOf<String, SearchTrack>()
     val progress = mutableStateMapOf<String, ImportProgress>()
-    var results by mutableStateOf<OnlineResults?>(null)
-    var kind by mutableStateOf(SearchKind.Track)
+    var results by mutableStateOf<SearchResults?>(null)
     var collection by mutableStateOf<SearchTrack?>(null)
     var tracks by mutableStateOf<List<SearchTrack>?>(null)
     val added = mutableStateMapOf<String, LibraryAlbum>()
@@ -114,6 +125,9 @@ internal class SearchState(
 internal fun Search(
     ratings: Ratings,
     state: SearchState,
+    albums: List<LibraryAlbum>,
+    albumCover: suspend (LibraryAlbum) -> ByteArray?,
+    onArtist: (String) -> Unit,
     searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
     search: suspend (String, SearchTrack?) -> OnlineResults,
@@ -125,7 +139,11 @@ internal fun Search(
     onSessionExpired: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    val canSearch = state.query.isNotBlank() && !state.searching
+    val results = state.results
+    val canSearch =
+        state.query.isNotBlank() && !state.loadingCollection && (results?.loading != true || state.query.trim() != results.query)
+    val thumbnails = remember { AlbumThumbnails() }
+    val listState = key(results) { rememberLazyListState() }
 
     suspend fun runRequest(action: suspend () -> Unit) {
         state.error = null
@@ -148,68 +166,39 @@ internal fun Search(
         }
     }
 
-    fun submit(collection: SearchTrack? = null) {
-        if (state.searching || (collection == null && !canSearch)) return
-        val submitted = state.query.trim()
+    fun submit() {
+        if (!canSearch) return
         focus.clearFocus()
-        state.searching = true
+        state.request?.cancel()
         state.closeCollection()
-        if (collection == null) state.results = null
-        state.songs = null
+        state.expanded.clear()
+        val submitted = SearchResults(state.query.trim())
+        state.results = submitted
+        state.request =
+            state.scope.launch {
+                runRequest { submitted.load(searchLibrary) { search(it, null) } }
+            }
+    }
+
+    fun openCollection(item: SearchTrack) {
+        if (state.loadingCollection || results == null) return
+        state.loadingCollection = true
         state.scope.launch {
             try {
                 runRequest {
-                    if (state.library) {
-                        state.songs = searchLibrary(submitted)
-                    } else {
-                        val results = search(submitted, collection)
-                        if (collection == null) {
-                            state.results = results
-                            state.kind =
-                                SearchKind.entries.firstOrNull { kind -> results.items.any { it.kind == kind } } ?: SearchKind.Track
-                        } else {
-                            state.collection = collection
-                            val matches =
-                                state.results
-                                    ?.items
-                                    .orEmpty()
-                                    .filter { it.fallback != null }
-                                    .associateBy { it.id }
-                            state.tracks = results.items.map { matches[it.id] ?: it }
-                        }
-                    }
+                    val tracks = search(results.query, item).items
+                    val matches = results.online.filter { it.fallback != null }.associateBy { it.id }
+                    state.tracks = tracks.map { matches[it.id] ?: it }
+                    state.collection = item
                 }
             } finally {
-                state.searching = false
+                state.loadingCollection = false
             }
         }
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenTitle("Поиск")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (library in listOf(true, false)) {
-                FilterChip(
-                    shape = CircleShape,
-                    colors =
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    selected = state.library == library,
-                    enabled = !state.searching,
-                    onClick = {
-                        if (state.library != library) {
-                            state.library = library
-                            state.closeCollection()
-                            state.songs = null
-                            state.results = null
-                        }
-                    },
-                    label = { Text(if (library) "Библиотека" else "Онлайн") },
-                )
-            }
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -229,79 +218,73 @@ internal fun Search(
                 Icon(painterResource(Res.drawable.ic_search), contentDescription = "Найти")
             }
         }
-        for ((id, progress) in state.progress) {
-            val current = state.pending[id] ?: continue
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(current.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(progress.label)
-            }
-            progress.fraction?.let { value ->
-                LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth())
-            }
-        }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (state.searching) {
-            CircularProgressIndicator()
+        if (results == null) {
+            EmptyMusic(Res.drawable.ic_search, "Найдите музыку", "Поиск в библиотеке, Яндекс Музыке и YouTube Music")
+            return@Column
         }
-        if (!state.searching && state.songs == null && state.results == null && state.error == null && state.progress.isEmpty()) {
-            EmptyMusic(
-                Res.drawable.ic_search,
-                if (state.library) "Поиск в библиотеке" else "Поиск онлайн",
-                "Введите название трека, альбома или имя артиста",
-            )
-        }
-        state.songs?.let { songs ->
-            if (songs.isEmpty()) Text("В библиотеке ничего не найдено.")
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
-                    ListItem(
-                        supportingContent = {
-                            Text("${song.album.artist} · ${song.album.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingContent = { MusicBadge(Res.drawable.ic_play) },
-                        trailingContent = {
-                            Row {
-                                TextButton(onClick = { onOpen(song.album) }) { Text("Альбом") }
-                                RatingMenu(ratings, song.track)
-                            }
-                        },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier =
-                            Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Воспроизвести") {
-                                playSongs(songs, index)
-                            },
-                    ) { TrackTitle(song.track.title, song.track.providers) }
+
+        @Composable
+        fun ResultRow(hit: SearchHit) {
+            val online = (hit as? SearchHit.Online)?.item
+            val song = (hit as? SearchHit.Track)?.song
+            val album = (hit as? SearchHit.Album)?.album ?: song?.album
+            val cover =
+                when {
+                    album != null -> rememberCover(album.id to album.revision, { albumCover(album) }, onSessionExpired, thumbnails)
+                    online != null -> rememberCover(online.id, { loadCover(online) }, onSessionExpired, thumbnails)
+                    else -> null
+                }
+
+            fun open() {
+                when (hit) {
+                    is SearchHit.Track -> playSongs(results.songs, hit.index)
+                    is SearchHit.Album -> onOpen(hit.album)
+                    is SearchHit.Artist -> onArtist(hit.title)
+                    is SearchHit.Online -> if (hit.kind == SearchKind.Track) onPlay(hit.item) else openCollection(hit.item)
                 }
             }
-        }
-        state.results?.takeUnless { state.searching }?.let { results ->
-            val collection = state.collection
-            if (collection == null) {
-                if (results.unavailable.isNotBlank()) Text("Сервис «${results.unavailable}» недоступен.")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (kind in SearchKind.entries) {
-                        FilterChip(
-                            shape = CircleShape,
-                            colors =
-                                FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            selected = kind == state.kind,
-                            onClick = { state.kind = kind },
-                            enabled = results.items.any { it.kind == kind },
-                            label = { Text(kind.label) },
-                        )
+            val playable = hit.kind == SearchKind.Track
+            val enabled =
+                when {
+                    online == null -> true
+                    playable -> selectedPreview != online.id
+                    else -> !state.loadingCollection
+                }
+            ListItem(
+                modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = ::open),
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                leadingContent = {
+                    if (playable) {
+                        SearchPlayButton(hit.title, cover, enabled, ::open)
+                    } else {
+                        TrackArtwork(cover, Modifier.size(48.dp), if (hit.kind == SearchKind.Artist) 24 else 8)
                     }
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = state::closeCollection) { Text("К результатам") }
-                    Text(collection.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            val tracks = state.tracks ?: results.items.filter { it.kind == state.kind }
-            if (collection?.kind == SearchKind.Album && tracks.isNotEmpty()) {
+                },
+                supportingContent = {
+                    Text(hit.subtitle, maxLines = if (playable) 1 else 2, overflow = TextOverflow.Ellipsis)
+                },
+                trailingContent = {
+                    val release = song?.album ?: online?.let { state.added[it.id] }
+                    if (release != null) {
+                        Row {
+                            IconButton(onClick = { onOpen(release) }) {
+                                Icon(painterResource(Res.drawable.ic_library), "Открыть альбом")
+                            }
+                            if (song != null) RatingMenu(ratings, song.track)
+                        }
+                    } else if (online != null && playable) {
+                        DownloadAction(online, state) { download(listOf(online)) }
+                    }
+                },
+            ) { TrackTitle(hit.title, song?.track?.providers ?: online?.providers.orEmpty()) }
+        }
+
+        val collection = state.collection
+        if (collection != null) {
+            Text(collection.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val tracks = state.tracks.orEmpty()
+            if (collection.kind == SearchKind.Album && tracks.isNotEmpty()) {
                 val count = tracks.count { it.id in state.added }
                 val downloading = tracks.any { it.id in state.pending }
                 Button(
@@ -320,52 +303,123 @@ internal fun Search(
             }
             if (tracks.isEmpty()) Text("Ничего не найдено.")
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(tracks, key = SearchTrack::id) { track ->
-                    if (track.kind != SearchKind.Track) {
-                        ListItem(
-                            supportingContent = { Text(listOf(track.artist, track.source).filter { it.isNotBlank() }.joinToString(" · ")) },
-                            trailingContent = { Text("Треки", color = MaterialTheme.colorScheme.primary) },
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { submit(track) },
-                        ) { Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        return@items
-                    }
-                    ListItem(
-                        supportingContent = {
-                            val subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
-                            Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)),
-                        leadingContent = {
-                            val cover = rememberCover(track.id, { loadCover(track) }, onSessionExpired)
-                            SearchPlayButton(track.title, cover, enabled = selectedPreview != track.id) { onPlay(track) }
-                        },
-                        trailingContent = {
-                            val album = state.added[track.id]
-                            if (album != null) {
-                                TextButton(onClick = { onOpen(album) }) { Text("Открыть") }
-                            } else {
-                                IconButton(enabled = track.id !in state.pending, onClick = { download(listOf(track)) }) {
-                                    val fraction = state.progress[track.id]?.fraction
-                                    if (fraction != null) {
-                                        CircularProgressIndicator(
-                                            progress = { fraction },
-                                            modifier = Modifier.size(24.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            painterResource(Res.drawable.ic_download),
-                                            contentDescription = "Добавить ${track.title} в библиотеку",
-                                        )
-                                    }
+                items(tracks, key = SearchTrack::id) { ResultRow(SearchHit.Online(it)) }
+            }
+            return@Column
+        }
+
+        val sections = remember(results, results.songs, results.online, albums) { results.sections(albums) }
+        if (results.loading && sections.isEmpty()) {
+            SearchPlaceholders()
+            return@Column
+        }
+        val warnings = listOfNotNull(results.libraryError, results.onlineError)
+        if (!results.loading && sections.isEmpty() && warnings.isEmpty()) {
+            EmptyMusic(Res.drawable.ic_search, "Ничего не найдено", "Попробуйте другое название или имя артиста")
+        }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(warnings) { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                for ((kind, hits) in sections) {
+                    val expanded = state.expanded[kind] == true
+                    val limit = if (kind == SearchKind.Track) 5 else 3
+                    item(key = kind.name) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(kind.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            if (hits.size > limit) {
+                                TextButton(onClick = { state.expanded[kind] = !expanded }) {
+                                    Text(if (expanded) "Свернуть" else "Показать все (${hits.size})")
                                 }
                             }
-                        },
-                    ) { TrackTitle(track.title, track.providers) }
+                        }
+                    }
+                    items(if (expanded) hits else hits.take(limit), key = SearchHit::key) { ResultRow(it) }
                 }
             }
+            if (results.loading || state.loadingCollection) {
+                val label = if (state.loadingCollection) "Загружаем треки" else "Ищем музыку"
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp).semantics { contentDescription = label },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPlaceholders() {
+    val colors = MaterialTheme.colorScheme
+    val pulse = rememberInfiniteTransition(label = "Search")
+    val opacity by pulse.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(850), AnimationRepeatMode.Reverse),
+        label = "Placeholder opacity",
+    )
+    val tint = colors.primary.copy(alpha = 0.16f)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).semantics { contentDescription = "Ищем музыку" },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.padding(vertical = 12.dp).size(112.dp, 20.dp).background(tint, CircleShape))
+        for (width in listOf(0.68f, 0.46f, 0.82f, 0.56f, 0.72f)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceContainerLow, RoundedCornerShape(14.dp))
+                    .graphicsLayer { alpha = opacity }
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(40.dp).background(tint, RoundedCornerShape(8.dp)))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(
+                        Modifier
+                            .widthIn(max = 440.dp)
+                            .fillMaxWidth(width)
+                            .height(14.dp)
+                            .background(tint, CircleShape),
+                    )
+                    Box(
+                        Modifier
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth(0.42f)
+                            .height(10.dp)
+                            .background(tint, CircleShape),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadAction(
+    track: SearchTrack,
+    state: SearchState,
+    download: () -> Unit,
+) {
+    if (track.id in state.pending) {
+        val progress = state.progress[track.id]
+        val fraction = progress?.fraction
+        Box(
+            Modifier.size(48.dp).semantics { contentDescription = progress?.label ?: "В очереди" },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (fraction == null) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            } else {
+                CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+    } else {
+        IconButton(onClick = download) {
+            Icon(painterResource(Res.drawable.ic_download), "Добавить ${track.title} в библиотеку")
         }
     }
 }

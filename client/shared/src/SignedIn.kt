@@ -308,7 +308,7 @@ internal fun SignedIn(
     val inLibrary = tab == AppTab.Library
     val back: (() -> Unit)? =
         when {
-            tab == AppTab.Search && search.collection != null && !search.searching -> {
+            tab == AppTab.Search && search.collection != null -> {
                 search::closeCollection
             }
 
@@ -393,6 +393,9 @@ internal fun SignedIn(
                         Search(
                             ratings = ratings,
                             state = search,
+                            albums = albums.orEmpty(),
+                            albumCover = ::albumCover,
+                            onArtist = { openLibrary(selectedArtist = it) },
                             searchLibrary = { api.searchLibrary(endpoint, token, it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
                             search = { query, collection -> api.search(endpoint, token, query, collection) },
@@ -579,11 +582,11 @@ private fun DownloadedTrack.playerTrack(inAccount: (DownloadedTrack) -> Boolean 
         track.title,
         track.credit(artist),
         album,
+        artists = track.artists.ifEmpty { listOf(artist) },
+        albumArtist = artist,
         load = { _, _ -> audio },
         libraryId = track.id.takeIf { inAccount(this) },
         downloadId = id,
-        artists = track.artists.ifEmpty { listOf(artist) },
-        albumArtist = artist,
         downloadedAlbumId = albumId,
     )
 

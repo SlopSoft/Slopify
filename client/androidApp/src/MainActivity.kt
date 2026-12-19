@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 choose
             }
             CompositionLocalProvider(LocalCoverPicker provides picker) {
-                App(backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+                App(onAccentChanged = ::updateLauncherIcon, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
             }
         }
     }

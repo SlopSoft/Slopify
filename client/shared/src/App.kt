@@ -54,6 +54,7 @@ private enum class SetupStep { Restore, Connect, Register, Invited, Created, Con
 @DevelopmentEntryPoint
 fun App(
     desktop: Boolean = false,
+    onAccentChanged: (Int) -> Unit = {},
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val api = remember { SetupApi() }
@@ -84,6 +85,7 @@ fun App(
             try {
                 storage.saveTheme(updated)
                 colors = updated
+                onAccentChanged(updated.accent)
                 editingTheme = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -101,6 +103,7 @@ fun App(
 
     LaunchedEffect(storage) {
         colors = storage.theme()
+        onAccentChanged(colors.accent)
         storage.loadPlaybackSettings()
     }
     LaunchedEffect(storage, offline, step) {

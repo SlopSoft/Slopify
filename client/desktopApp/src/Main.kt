@@ -2,8 +2,11 @@ package slopsoft.slopify
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -12,13 +15,11 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import org.jetbrains.compose.resources.painterResource
-import slopsoft.slopify.resources.Res
-import slopsoft.slopify.resources.slopify_icon
 import java.awt.FileDialog
 
 fun main() =
     application {
+        var icon by remember { mutableStateOf(windowIcon()) }
         val escape = remember { EscapeHandler() }
         Window(
             onKeyEvent = { event ->
@@ -31,7 +32,7 @@ fun main() =
             onCloseRequest = ::exitApplication,
             state = rememberWindowState(placement = WindowPlacement.Maximized),
             title = "Slopify",
-            icon = painterResource(Res.drawable.slopify_icon),
+            icon = icon,
         ) {
             val picker: CoverPicker = { receive ->
                 {
@@ -47,7 +48,7 @@ fun main() =
                 }
             }
             CompositionLocalProvider(LocalCoverPicker provides picker) {
-                App(desktop = true) { enabled, collapse ->
+                App(desktop = true, onAccentChanged = { icon = windowIcon(it) }) { enabled, collapse ->
                     val current = rememberUpdatedState(collapse)
                     DisposableEffect(enabled) {
                         if (enabled) escape.action = { current.value() }

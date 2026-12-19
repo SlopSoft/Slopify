@@ -1,6 +1,6 @@
 package slopsoft.slopify
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,13 +32,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -143,17 +148,23 @@ internal fun AppLayout(
     }
 }
 
-@Composable
-internal fun Brand(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val colors = MaterialTheme.colorScheme
-        Canvas(Modifier.size(34.dp)) {
-            drawCircle(colors.onPrimary)
-            scale(size.width / 180f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+fun windowIcon(accent: Int = ThemeColors().accent): Painter {
+    val colors = ThemeColors(accent = accent).scheme()
+    return LogoPainter(colors.primary, colors.onPrimary)
+}
+
+private class LogoPainter(
+    private val accent: Color,
+    private val background: Color,
+) : Painter() {
+    override val intrinsicSize = Size(256f, 256f)
+
+    override fun DrawScope.onDraw() {
+        drawCircle(background)
+        val border = size.minDimension / 38f
+        drawCircle(accent, radius = (size.minDimension - border) / 2f, style = Stroke(border))
+        inset(border * 2f) {
+            scale(size.width / 180f, pivot = Offset.Zero) {
                 fun stripe(
                     start: Float,
                     y: Float,
@@ -163,13 +174,26 @@ internal fun Brand(modifier: Modifier = Modifier) {
                     val path = Path()
                     path.moveTo(start, y)
                     path.quadraticTo(88f, peak, 178f - start, y + 2f)
-                    drawPath(path, colors.primary, style = Stroke(width, cap = StrokeCap.Round))
+                    drawPath(path, accent, style = Stroke(width, cap = StrokeCap.Round))
                 }
                 stripe(32f, 69f, 38f, 17f)
                 stripe(40f, 97f, 72f, 15f)
                 stripe(50f, 121f, 102f, 13f)
             }
         }
+    }
+}
+
+@Composable
+internal fun Brand(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val logo = remember(colors.primary, colors.onPrimary) { LogoPainter(colors.primary, colors.onPrimary) }
+        Image(logo, contentDescription = null, modifier = Modifier.size(38.dp))
         Text("Slopify", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     }
 }

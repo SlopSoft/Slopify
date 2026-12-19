@@ -1,0 +1,34 @@
+<resources>
+    <string name="icon_circle" translatable="false">M190,5 A185,185 0,1 0,190,375 A185,185 0,1 0,190,5 Z</string>
+    <string name="icon_top" translatable="false">M32,69 Q88,38 146,71</string>
+    <string name="icon_middle" translatable="false">M40,97 Q88,72 138,99</string>
+    <string name="icon_bottom" translatable="false">M50,121 Q88,102 128,123</string>
+    <color name="icon_orange">#FF963F</color>
+    <item type="mipmap" name="launcher_orange">@drawable/logo_orange</item>
+    <color name="icon_red">#F43737</color>
+    <item type="mipmap" name="launcher_red">@drawable/logo_red</item>
+    <color name="icon_pink">#FF69AD</color>
+    <item type="mipmap" name="launcher_pink">@drawable/logo_pink</item>
+    <color name="icon_magenta">#F329EB</color>
+    <item type="mipmap" name="launcher_magenta">@drawable/logo_magenta</item>
+    <color name="icon_purple">#9451F5</color>
+    <item type="mipmap" name="launcher_purple">@drawable/logo_purple</item>
+    <color name="icon_blue">#3164EE</color>
+    <item type="mipmap" name="launcher_blue">@drawable/logo_blue</item>
+    <color name="icon_sky">#49B9FE</color>
+    <item type="mipmap" name="launcher_sky">@drawable/logo_sky</item>
+    <color name="icon_cyan">#20E4EA</color>
+    <item type="mipmap" name="launcher_cyan">@drawable/logo_cyan</item>
+    <color name="icon_green">#27C962</color>
+    <item type="mipmap" name="launcher_green">@drawable/logo_green</item>
+    <color name="icon_lime">#AEED2D</color>
+    <item type="mipmap" name="launcher_lime">@drawable/logo_lime</item>
+    <color name="icon_yellow">#FFDB32</color>
+    <item type="mipmap" name="launcher_yellow">@drawable/logo_yellow</item>
+    <color name="icon_white">#FFFFFF</color>
+    <item type="mipmap" name="launcher_white">@drawable/logo_white</item>
+    <color name="icon_gray">#858585</color>
+    <item type="mipmap" name="launcher_gray">@drawable/logo_gray</item>
+    <color name="icon_black">#000000</color>
+    <item type="mipmap" name="launcher_black">@drawable/logo_black</item>
+</resources>

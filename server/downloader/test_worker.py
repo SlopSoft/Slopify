@@ -123,6 +123,31 @@ class ReleaseTests(unittest.TestCase):
         discs.append(shelf({"playlistItemData": {"videoId": "abcdefghijk"}}))
         self.assertIsNone(music_release.track_number(album, "abcdefghijk"))
 
+    def test_artist_photo_requires_matching_credited_channel(self):
+        channel = "UC" + "x" * 22
+        link = {"text": "Artist", "navigationEndpoint": {"browseEndpoint": {"browseId": channel}}}
+        song = {"videoId": "abcdefghijk", "longBylineText": {"runs": [link]}}
+        queue = {"playlistPanelRenderer": {"contents": [{"playlistPanelVideoRenderer": song}]}}
+        tab = {"tabRenderer": {"content": {"musicQueueRenderer": {"content": queue}}}}
+        response = {"contents": {"singleColumnMusicWatchNextResultsRenderer": {
+            "tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [tab]}},
+        }}}
+        images = [{"url": "https://lh3.googleusercontent.com/person=w480-h280-l90-rj"}]
+        header = {"title": {"runs": [{"text": "Artist"}]},
+                  "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": images}}}}
+        ie = music_release.YoutubeMusicSearchURLIE()
+        with (
+            patch.object(ie, "_download_ytcfg", return_value={}),
+            patch.object(ie, "generate_api_headers", return_value={}),
+            patch.object(ie, "_extract_response", side_effect=[
+                response, {"header": {"musicImmersiveHeaderRenderer": header}}, response,
+            ]) as fetch,
+        ):
+            self.assertEqual(music_release.release(ie, "abcdefghijk", "Artist"),
+                             "https://lh3.googleusercontent.com/person=w600-h600-c-l90-rj")
+            self.assertEqual(fetch.call_args.kwargs["query"], {"browseId": channel})
+            self.assertIsNone(music_release.release(ie, "abcdefghijk", "Other"))
+
     def test_cover_only_uses_album_art_from_known_hosts(self):
         images = [{"url": "https://yt3.googleusercontent.com.example.org/test=w544-h544-l90-rj"}]
         header = {"thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": images}}}}
@@ -239,6 +264,32 @@ class CatalogTests(unittest.TestCase):
         client = patch("catalog.Client", return_value=self.client)
         client.start()
         self.addCleanup(client.stop)
+
+    @patch.object(catalog, "fetch_image", return_value=b"photo")
+    def test_artist_photo_requires_unique_match_and_real_photo(self, fetch):
+        artist = SimpleNamespace(id=9, name="NIGYL", cover=SimpleNamespace(
+            type="from-artist-photos", uri="avatars.yandex.net/get-music-content/123/abc/%%"))
+        self.track.artists = [artist]
+        self.client.artists.return_value = [artist]
+        request = messages.ArtistPhotoRequest(artist="NIGYL", title="UNDERTAKER", album="Release")
+        downloader = Downloader(None, test_vault())
+        self.assertEqual(downloader.ArtistPhoto(request, Mock()).jpeg, b"photo")
+        fetch.assert_called_once_with("https://avatars.yandex.net/get-music-content/123/abc/600x600",
+                                      worker.MAX_PHOTO_BYTES)
+        self.track.artists.append(SimpleNamespace(id=10, name="NIGYL"))
+        self.assertFalse(downloader.ArtistPhoto(request, Mock()).jpeg)
+        artist.cover.type = "from-album-cover"
+        self.assertFalse(catalog.artist_url(artist))
+
+    @patch.object(catalog, "cover_bytes", return_value=b"latest")
+    def test_latest_available_artist_release(self, fetch):
+        old = SimpleNamespace(year=2010, release_date=None, cover_uri=self.album.cover_uri)
+        empty = SimpleNamespace(year=2026, release_date=None, cover_uri=None)
+        self.album.release_date = "2025-01-01"
+        self.client.artists_direct_albums.return_value.albums = [old, empty, self.album]
+        request = messages.ThumbnailRequest(yandex_artist="9")
+        self.assertEqual(Downloader(None, test_vault()).Thumbnail(request, Mock()).jpeg, b"latest")
+        fetch.assert_called_once_with(self.album, worker.MAX_PHOTO_BYTES)
 
     def test_search(self):
         result = Downloader(None, test_vault()).SearchYandex(messages.SearchRequest(query="NIGYL"), Mock())

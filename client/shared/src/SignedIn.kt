@@ -87,6 +87,7 @@ internal fun SignedIn(
     var albums by remember { mutableStateOf<List<LibraryAlbum>?>(null) }
     var libraryError by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
+    var photoRefresh by remember { mutableStateOf(0) }
     val playlistImport =
         remember(endpoint, token) {
             PlaylistImport(scope, api, endpoint, token, trackDownloads, onSessionExpired) { refresh++ }
@@ -111,6 +112,11 @@ internal fun SignedIn(
         if (!release.hasCover) return null
         return storage.albumCover(endpoint, username, release.id, release.revision) { api.cover(endpoint, token, release.id) }
     }
+
+    val artistImages =
+        remember(albums, endpoint, token, thumbnails) {
+            ArtistImages(albums.orEmpty(), { api.artistPhoto(endpoint, token, it) }, ::albumCover)
+        }
 
     fun albumTrack(
         release: LibraryAlbum,
@@ -265,7 +271,7 @@ internal fun SignedIn(
         }
     }
 
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, photoRefresh) {
         libraryError = null
         val loaded =
             try {
@@ -362,6 +368,7 @@ internal fun SignedIn(
         onSessionExpired = onSessionExpired,
         tab = tab,
         onTab = { next ->
+            if (next == AppTab.Library && artistImages.hasMissingPhotos) photoRefresh++
             if (next == AppTab.Library && tab == next) {
                 openLibrary()
             }
@@ -395,6 +402,7 @@ internal fun SignedIn(
                             state = search,
                             albums = albums.orEmpty(),
                             albumCover = ::albumCover,
+                            artistImages = artistImages,
                             onArtist = { openLibrary(selectedArtist = it) },
                             searchLibrary = { api.searchLibrary(endpoint, token, it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
@@ -496,6 +504,7 @@ internal fun SignedIn(
                                     artist,
                                     libraryError,
                                     thumbnails,
+                                    artistImages,
                                     loadCover = ::albumCover,
                                     onSessionExpired = onSessionExpired,
                                     onRetry = { refresh++ },

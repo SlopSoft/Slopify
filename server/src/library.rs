@@ -37,6 +37,7 @@ pub(crate) fn routes(roots: MediaRoots) -> Router<PgPool> {
             "/library/search",
             post(search).layer(DefaultBodyLimit::max(2048)),
         )
+        .route("/library/artists/{id}/photo", get(media::artist_photo))
         .route("/library/albums", get(albums))
         .route(
             "/library/albums/{id}/edit",
@@ -53,15 +54,25 @@ async fn albums(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     authenticated_username(&pool, &headers).await?;
-    let albums: Vec<JsonValue> = sqlx::query_scalar(
-        "SELECT album FROM library_albums JOIN albums USING (id)
+    let albums = catalog_albums(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(albums)))
+}
+
+async fn catalog_albums(pool: &PgPool) -> Result<Vec<JsonValue>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT album || jsonb_build_object('artist_photos', COALESCE((
+             SELECT jsonb_object_agg(r.name, r.id)
+             FROM album_artists ar JOIN artists r ON r.id=ar.artist_id
+             JOIN artist_photos p ON p.artist_id=r.id AND p.jpeg IS NOT NULL
+             WHERE ar.album_id=albums.id
+         ), '{}'::jsonb)) FROM library_albums JOIN albums USING (id)
          WHERE EXISTS (SELECT FROM tracks WHERE album_id=albums.id)
          ORDER BY artist_credit, release_year, title, id",
     )
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(albums)))
 }
 
 async fn tracks(

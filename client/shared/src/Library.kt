@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +93,45 @@ internal class SavingTrack(
     val progress = DownloadProgress()
 }
 
+internal class ArtistImages(
+    albums: List<LibraryAlbum>,
+    private val loadPhoto: suspend (Long) -> ByteArray?,
+    private val loadCover: suspend (LibraryAlbum) -> ByteArray?,
+) {
+    private val photos = mutableMapOf<String, Long>()
+    private val covers = mutableMapOf<String, LibraryAlbum>()
+
+    init {
+        val byRelease = compareBy<LibraryAlbum>({ it.releaseYear }, { it.id })
+        for (album in albums) {
+            photos.putAll(album.artistPhotos)
+            if (!album.hasCover) continue
+            for (name in album.artists) {
+                val previous = covers[name]
+                if (previous == null || byRelease.compare(album, previous) > 0) covers[name] = album
+            }
+        }
+    }
+
+    val hasMissingPhotos = albums.any { album -> album.artists.any { it !in photos } }
+
+    suspend fun load(name: String): ByteArray? {
+        val photo = photos[name]?.let { loadPhoto(it) }
+        return photo ?: covers[name]?.let { loadCover(it) }
+    }
+
+    @Composable
+    fun image(
+        name: String,
+        onSessionExpired: () -> Unit,
+        thumbnails: AlbumThumbnails? = null,
+    ): ImageBitmap? {
+        val album = covers[name]
+        val id = photos[name]?.let { "photo/$it" } ?: album?.let { it.id to it.revision } ?: return null
+        return rememberCover(id, { load(name) }, onSessionExpired, thumbnails)
+    }
+}
+
 internal fun List<LibraryAlbum>.artistNames(): List<String> = flatMap { it.artists }.distinct().sortedBy { it.lowercase() }
 
 internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
@@ -112,6 +150,7 @@ internal fun Library(
     artist: String?,
     error: String?,
     thumbnails: AlbumThumbnails,
+    artistImages: ArtistImages,
     loadCover: suspend (LibraryAlbum) -> ByteArray?,
     onSessionExpired: () -> Unit,
     onRetry: () -> Unit,
@@ -168,7 +207,7 @@ internal fun Library(
             }
             if (artists != null && error == null) {
                 items(artists, key = { it }) { name ->
-                    ArtistCard(name) { onArtist(name) }
+                    ArtistCard(name, artistImages.image(name, onSessionExpired, thumbnails)) { onArtist(name) }
                 }
             }
         }
@@ -176,7 +215,10 @@ internal fun Library(
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenTitle(artist)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TrackArtwork(artistImages.image(artist, onSessionExpired), Modifier.size(112.dp), 56)
+            ScreenTitle(artist)
+        }
         val releases = remember(albums, artist) { albums?.albumsByArtist(artist) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Альбомы", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -472,6 +514,7 @@ internal fun DownloadButton(
 @Composable
 private fun ArtistCard(
     name: String,
+    image: ImageBitmap?,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -484,16 +527,7 @@ private fun ArtistCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            Modifier.size(46.dp).clearAndSetSemantics {}.background(colors.primary.copy(alpha = 0.16f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                name.firstOrNull()?.takeUnless { it.isSurrogate() }?.uppercase() ?: "♫",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.primary,
-            )
-        }
+        TrackArtwork(image, Modifier.size(46.dp), 23)
         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

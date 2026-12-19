@@ -112,6 +112,29 @@ pub(super) async fn audio(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+pub(super) async fn artist_photo(
+    State(pool): State<PgPool>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response, StatusCode> {
+    authenticated_username(&pool, &headers).await?;
+    let jpeg: Vec<u8> = sqlx::query_scalar(
+        "SELECT jpeg FROM artist_photos WHERE artist_id=$1 AND jpeg IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::CONTENT_LENGTH, jpeg.len())
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(Body::from(jpeg))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 pub(super) async fn cover(
     State(pool): State<PgPool>,
     Extension(roots): Extension<MediaRoots>,

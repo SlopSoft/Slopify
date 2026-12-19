@@ -28,6 +28,7 @@ from vault import Vault
 
 MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
+MAX_PHOTO_BYTES = 512 * 1024
 MAX_COVER_BYTES = 5 * 1024 * 1024
 MAX_AUDIO_BYTES = 32 * 1024 * 1024
 MAX_THUMBNAIL_BYTES = 96 * 1024
@@ -365,7 +366,8 @@ class Downloader(service.DownloaderServicer):
                     continue
                 if kind == "artist":
                     if item.name:
-                        response.tracks.add(kind=kind, id=str(item.id), title=label(item.name, ""))
+                        response.tracks.add(kind=kind, id=str(item.id), title=label(item.name, ""),
+                                            cover_url=catalog.artist_url(item))
                     continue
                 if not item.title or not album.title or not item.artists:
                     continue
@@ -384,7 +386,33 @@ class Downloader(service.DownloaderServicer):
         except Exception:
             context.abort(grpc.StatusCode.UNAVAILABLE, "Yandex Music search failed")
 
+    def ArtistPhoto(self, request, context):
+        try:
+            image = catalog.artist_photo(request, MAX_PHOTO_BYTES)
+        except Exception as error:
+            print(f"Yandex Music artist photo unavailable ({type(error).__name__})")
+            image = None
+        if not image and self.proxy and context.is_active():
+            payload = dict(video_id=request.video_id, artist=request.artist, title=request.title,
+                           proxy=self.proxy, limit=MAX_PHOTO_BYTES)
+            with tempfile.TemporaryDirectory() as root, suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("music_release.py"))],
+                    input=json.dumps(payload).encode(), cwd=root, env=media_environment(),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=True,
+                )
+                image = catalog.checked_cover((Path(root) / "release.jpg").read_bytes(), MAX_PHOTO_BYTES)
+        return messages.ThumbnailResponse(jpeg=image or b"")
+
     def Thumbnail(self, request, context):
+        if re.fullmatch(r"[0-9]{1,32}", request.yandex_artist):
+            try:
+                image = catalog.latest_cover(request.yandex_artist, MAX_PHOTO_BYTES)
+            except Exception:
+                context.abort(grpc.StatusCode.UNAVAILABLE, "Release cover unavailable")
+            if not image:
+                context.abort(grpc.StatusCode.NOT_FOUND, "No release cover")
+            return messages.ThumbnailResponse(jpeg=image)
         if not VIDEO_ID.fullmatch(request.video_id):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music video ID")
         self.require_proxy(context)

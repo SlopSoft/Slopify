@@ -12,6 +12,7 @@ service Downloader {
   rpc GoogleCallback(CallbackRequest) returns (LoginStatus);
   rpc Playlists(PlaylistRequest) returns (PlaylistPage);
   rpc YandexLogin(LoginRequest) returns (LoginStatus);
+  rpc ArtistPhoto(ArtistPhotoRequest) returns (ThumbnailResponse);
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailResponse);
   rpc Download(DownloadRequest) returns (stream DownloadPart);
 }
@@ -43,8 +44,17 @@ message DownloadRequest {
   string album_id = 6;
 }
 
+message ArtistPhotoRequest {
+  string artist = 1;
+  string title = 2;
+  string album = 3;
+  string yandex_track = 4;
+  string video_id = 5;
+}
+
 message ThumbnailRequest {
   string video_id = 1;
+  string yandex_artist = 2;
 }
 
 message ThumbnailResponse {

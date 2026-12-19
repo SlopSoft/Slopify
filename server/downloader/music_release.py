@@ -34,7 +34,7 @@ def track_number(album, video_id):
     return matches[0] if len(matches) == 1 else None
 
 
-def cover_url(header):
+def cover_url(header, crop=False):
     images = traverse_obj(
         header, ("thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails", ..., "url"), expected_type=str,
     )
@@ -43,10 +43,10 @@ def cover_url(header):
             r"(https://(?:yt3|lh3)\.googleusercontent\.com/[A-Za-z0-9_-]+)=w\d+-h\d+[-a-z0-9]*", url,
         )
         if match:
-            return match[1] + "=w600-h600-l90-rj"
+            return match[1] + ("=w600-h600-c-l90-rj" if crop else "=w600-h600-l90-rj")
 
 
-def release(ie, video_id):
+def release(ie, video_id, artist=None):
     config = ie._download_ytcfg("web_music", video_id)
 
     def fetch(endpoint, **query):
@@ -65,6 +65,18 @@ def release(ie, video_id):
     if not song:
         return None
     runs = song["longBylineText"]["runs"]
+    if artist:
+        channels = {browse_id(run) for run in runs if run.get("text", "").casefold() == artist.casefold()
+                    and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", browse_id(run))}
+        if len(channels) != 1:
+            return None
+        page = fetch("browse", browseId=channels.pop())
+        for field in ("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"):
+            header = page.get("header", {}).get(field, {})
+            if (ie._get_text(header, "title") or "").casefold() == artist.casefold():
+                return (cover_url({"thumbnail": header.get("foregroundThumbnail")}, crop=True)
+                        or cover_url(header, crop=True))
+        return None
     artists = [run["text"] for run in runs if browse_id(run).startswith("UC")]
     albums = {browse_id(run) for run in runs if browse_id(run).startswith("MPRE")}
     if len(albums) != 1 or not artists:
@@ -84,14 +96,26 @@ def release(ie, video_id):
                 number=number, cover=cover_url(header))
 
 
-def lookup(video_id, proxy, directory, limit):
+def lookup(video_id, proxy, directory, limit, artist=None, title=None):
+    if artist and not video_id:
+        from music_search import songs
+
+        matches = {item["id"] for item in songs(f"{artist} {title}", proxy)
+                   if item.get("title", "").casefold() == title.casefold()
+                   and (item.get("artist") or "").casefold() == artist.casefold()}
+        if len(matches) != 1:
+            return
+        video_id = matches.pop()
     options = {"proxy": proxy, "socket_timeout": 3, "extractor_retries": 0, "quiet": True, "cachedir": False}
     with YoutubeDL(options, auto_init=False) as ydl:
-        result = release(YoutubeMusicSearchURLIE(ydl), video_id)
+        result = release(YoutubeMusicSearchURLIE(ydl), video_id, artist)
         if not result:
             return
-        url = result.pop("cover")
-        (directory / "release.json").write_text(json.dumps(result))
+        if artist:
+            url = result
+        else:
+            url = result.pop("cover")
+            (directory / "release.json").write_text(json.dumps(result))
         if url:
             with ydl.urlopen(url) as response:
                 data = response.read(limit + 1)

@@ -143,6 +143,11 @@
             "minimum": 1
           },
           "revision": { "type": "integer", "format": "int64", "minimum": 0 },
+          "artist_photos": {
+            "type": "object",
+            "description": "On GET /library/albums, maps credited names with cached photos to Slopify artist IDs.",
+            "additionalProperties": { "type": "integer", "format": "int64", "minimum": 1 }
+          },
           "has_cover": {
             "type": "boolean"
           }
@@ -895,6 +900,35 @@
           "502": { "description": "YouTube Music or downloader request failed." },
           "503": { "description": "The downloader could not accept the request." },
           "504": { "description": "The playback request timed out." }
+        }
+      }
+    },
+    "/search/artist/{id}/cover": {
+      "get": {
+        "operationId": "getLatestArtistCover",
+        "summary": "Get the newest available release cover for a Yandex Music artist without a photo",
+        "security": [{ "sessionToken": [] }],
+        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,32}$" } }],
+        "responses": {
+          "200": { "description": "Release artwork.", "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "No artwork available." },
+          "422": { "description": "Invalid provider ID." },
+          "503": { "description": "Downloader unavailable." },
+          "504": { "description": "Request timed out." }
+        }
+      }
+    },
+    "/library/artists/{id}/photo": {
+      "get": {
+        "operationId": "getArtistPhoto",
+        "summary": "Get a cached artist photo by Slopify artist ID",
+        "security": [{ "sessionToken": [] }],
+        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "Artist photo.", "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "No photo available." }
         }
       }
     },

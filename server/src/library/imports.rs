@@ -32,6 +32,7 @@ use super::{
 };
 use crate::session::authenticated_username;
 
+mod artists;
 mod lyrics;
 mod online;
 mod rotation;
@@ -118,6 +119,7 @@ pub(crate) async fn routes(
         lyrics: Semaphore::new(2),
         prepared: Mutex::new(VecDeque::new()),
     });
+    tokio::spawn(artists::run(pool.clone(), imports.downloader.clone()));
     tokio::spawn(rotation::run(pool, imports.downloader.clone()));
     Ok(Router::new()
         .route(
@@ -136,7 +138,7 @@ pub(crate) async fn routes(
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route(
-            "/search/youtube_music/{id}/cover",
+            "/search/{provider}/{id}/cover",
             get(thumbnail).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route("/library/imports/{provider}/{id}", put(add))
@@ -562,20 +564,30 @@ async fn preview(
 async fn thumbnail(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
-    Path(id): Path<String>,
+    Path((provider, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     authenticated_username(&pool, &headers).await?;
-    if !video_id(&id) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let mut thumbnail = ThumbnailRequest::default();
+    let limit = match provider.as_str() {
+        "youtube_music" if video_id(&id) => {
+            thumbnail.video_id = id;
+            MAX_THUMBNAIL_BYTES
+        }
+        "artist" if catalog_id(&id) => {
+            thumbnail.yandex_artist = id;
+            artists::LIMIT
+        }
+        _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+    };
     let jpeg = timeout(THUMBNAIL_TIMEOUT, async {
         let _permit = imports.thumbnails.acquire().await.map_err(internal)?;
-        let mut request = Request::new(ThumbnailRequest { video_id: id });
+        let mut request = Request::new(thumbnail);
         request.set_timeout(THUMBNAIL_TIMEOUT);
         imports
             .downloader
             .clone()
+            .max_decoding_message_size(limit + 16)
             .thumbnail(request)
             .await
             .map(|response| response.into_inner().jpeg)
@@ -583,7 +595,7 @@ async fn thumbnail(
     })
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
-    if jpeg.len() > MAX_THUMBNAIL_BYTES || !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {
+    if jpeg.len() > limit || !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {
         return Err(BAD_GATEWAY);
     }
     Response::builder()

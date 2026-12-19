@@ -65,6 +65,7 @@ internal data class LibraryAlbum(
     val hasCover: Boolean,
     val artists: List<String> = listOf(artist),
     val revision: Long = 0,
+    val artistPhotos: Map<String, Long> = emptyMap(),
 )
 
 internal data class LibraryTrack(
@@ -333,6 +334,7 @@ internal class SetupApi {
                 listOf(fields.getValue("artist").jsonPrimitive.content)
             },
             fields["revision"]?.jsonPrimitive?.long ?: 0,
+            fields["artist_photos"]?.jsonObject?.mapValues { it.value.jsonPrimitive.long }.orEmpty(),
         )
 
     suspend fun ratings(
@@ -639,12 +641,20 @@ internal class SetupApi {
         albumId: Long,
     ): ByteArray? = cover(endpoint, token, "/library/albums/$albumId/cover")
 
+    suspend fun artistPhoto(
+        endpoint: Url,
+        token: String,
+        artistId: Long,
+    ): ByteArray? = cover(endpoint, token, "/library/artists/$artistId/photo")
+
     suspend fun searchCover(
         endpoint: Url,
         token: String,
         track: SearchTrack,
     ): ByteArray? {
-        if (track.id.startsWith("youtube_music/")) return cover(endpoint, token, "/search/${track.id}/cover")
+        if (track.id.startsWith("youtube_music/") || (track.kind == SearchKind.Artist && track.coverUrl.isEmpty())) {
+            return cover(endpoint, token, "/search/${track.id}/cover")
+        }
         if (!yandexCover.matches(track.coverUrl)) return null
         return client.prepareGet(track.coverUrl).execute { response ->
             val length = response.headers[HttpHeaders.ContentLength]?.toIntOrNull()

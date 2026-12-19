@@ -127,6 +127,7 @@ internal fun Search(
     state: SearchState,
     albums: List<LibraryAlbum>,
     albumCover: suspend (LibraryAlbum) -> ByteArray?,
+    artistImages: ArtistImages,
     onArtist: (String) -> Unit,
     searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
@@ -231,6 +232,7 @@ internal fun Search(
             val album = (hit as? SearchHit.Album)?.album ?: song?.album
             val cover =
                 when {
+                    hit is SearchHit.Artist -> artistImages.image(hit.title, onSessionExpired, thumbnails)
                     album != null -> rememberCover(album.id to album.revision, { albumCover(album) }, onSessionExpired, thumbnails)
                     online != null -> rememberCover(online.id, { loadCover(online) }, onSessionExpired, thumbnails)
                     else -> null

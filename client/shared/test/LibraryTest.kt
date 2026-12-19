@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -7,6 +8,25 @@ import kotlin.test.assertTrue
 
 class LibraryTest {
     private val download = DownloadedTrack("id", LibraryTrack(1, "Лето", 1), "Сезоны", "Artist", TrackAudio.Local("file"))
+
+    @Test
+    fun artistPhotosTakePriorityOverLatestAvailableRelease() =
+        runBlocking {
+            val duet = LibraryAlbum(5, "Duet", "A, B", 2024, true, listOf("A", "B"), artistPhotos = mapOf("A" to 10L))
+            val albums =
+                listOf(
+                    duet,
+                    LibraryAlbum(6, "Missing", "B", 2025, false),
+                    LibraryAlbum(4, "Earlier", "B", 2024, true),
+                    LibraryAlbum(9, "Old", "B", 1999, true),
+                )
+            val images = ArtistImages(albums, { byteArrayOf(it.toByte()) }, { byteArrayOf(it.id.toByte()) })
+            assertEquals(10, images.load("A")?.single()?.toInt())
+            assertEquals(5, images.load("B")?.single()?.toInt())
+            assertEquals(null, images.load("C"))
+            val missing = ArtistImages(albums, { null }, { byteArrayOf(it.id.toByte()) })
+            assertEquals(5, missing.load("A")?.single()?.toInt())
+        }
 
     @Test
     fun downloadProgressUsesReceivedBytesAndResetsForEachTrack() {

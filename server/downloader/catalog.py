@@ -18,10 +18,50 @@ def full_title(item):
 
 
 def cover_url(album):
-    uri = album.cover_uri or ""
+    return image_url(album.cover_uri or "")
+
+
+def image_url(uri):
     if re.fullmatch(r"(?:avatars|music-avatars\.music)\.yandex\.net/get-music-content/[a-zA-Z0-9._/-]+/%%", uri):
         return "https://" + uri.replace("%%", "600x600")
     return ""
+
+
+def artist_url(artist):
+    cover = getattr(artist, "cover", None)
+    if not cover or cover.type != "from-artist-photos":
+        return ""
+    return image_url(cover.uri or "")
+
+
+def latest_cover(artist_id, limit):
+    releases = Client().artists_direct_albums(artist_id, sort_by="year", timeout=TIMEOUT)
+    if not releases:
+        return None
+    albums = sorted(releases.albums, key=lambda a: (a.year or 0, a.release_date or ""), reverse=True)
+    for album in albums:
+        if cover_url(album):
+            return cover_bytes(album, limit)
+
+
+def artist_photo(request, limit):
+    client = Client()
+    if request.yandex_track:
+        tracks = [t for t in client.tracks([request.yandex_track], timeout=TIMEOUT)
+                  if str(t.id) == request.yandex_track]
+    else:
+        matches = search_tracks(client, f"{request.artist} {request.title}")
+        tracks = [t for t in matches if normalize(full_title(t)) == normalize(request.title)
+                  and any(normalize(full_title(a)) == normalize(request.album) for a in t.albums)]
+    ids = {str(person.id) for track in tracks for person in track.artists or []
+           if normalize(person.name or "") == normalize(request.artist) and person.id}
+    if len(ids) != 1:
+        return None
+    artist_id = ids.pop()
+    artists = client.artists([artist_id], timeout=TIMEOUT)
+    for artist in artists:
+        if str(artist.id) == artist_id and normalize(artist.name) == normalize(request.artist):
+            return fetch_image(artist_url(artist), limit)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -83,7 +123,10 @@ def download_audio(variant, path, limit, deadline, active):
 
 
 def cover_bytes(album, limit):
-    url = cover_url(album)
+    return fetch_image(cover_url(album), limit)
+
+
+def fetch_image(url, limit):
     if not url:
         return None
     with build_opener(NoRedirect).open(url, timeout=TIMEOUT) as response:

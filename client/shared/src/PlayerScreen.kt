@@ -180,58 +180,30 @@ internal fun PlayerScreen(
                         ),
                     ),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { sheet.settle(false) }) {
-                            Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
-                        }
-                        if (ratings != null && track.libraryId != null) {
-                            Row { RatingActions(ratings, track.libraryId) }
-                        }
-                        if (available && (!wide || lyrics.song != null || lyrics.failed)) {
-                            IconButton(onClick = {
-                                if (wide && lyrics.failed) lyrics.retry++ else showLyrics = !showLyrics
-                            }) {
-                                Icon(
-                                    painterResource(Res.drawable.ic_lyrics),
-                                    when {
-                                        lyrics.failed && wide -> "Повторить загрузку текста"
-                                        showLyrics -> "Скрыть текст"
-                                        else -> "Текст песни"
-                                    },
-                                    tint = if (showLyrics) colors.primary else colors.onSurface,
-                                )
-                            }
-                        }
-                        if (devices != null) {
-                            val openDevices = { devices.dialog = true }
-                            if (controls.deviceName == null) {
-                                IconButton(onClick = openDevices) {
-                                    Icon(painterResource(Res.drawable.ic_devices), contentDescription = "Устройства")
-                                }
-                            } else {
-                                TextButton(onClick = openDevices) {
-                                    Text(controls.deviceName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
+                    IconButton(onClick = { sheet.settle(false) }, modifier = Modifier.padding(start = 12.dp, top = 4.dp)) {
+                        Icon(painterResource(Res.drawable.ic_collapse), contentDescription = "Свернуть плеер")
+                    }
+                    val actions: @Composable () -> Unit = {
+                        PlayerActions(
+                            ratings,
+                            track.libraryId,
+                            devices,
+                            controls.deviceName,
+                            lyricsAvailable = available && (!wide || lyrics.song != null || lyrics.failed),
+                            showLyrics = showLyrics,
+                            retryLyrics = wide && lyrics.failed,
+                        ) {
+                            if (wide && lyrics.failed) lyrics.retry++ else showLyrics = !showLyrics
                         }
                     }
                     if (controls.deviceName != null) {
                         devices?.error?.let { Text(it, color = colors.error, modifier = Modifier.align(Alignment.CenterHorizontally)) }
                     }
-                    if (!wide && showLyrics) {
-                        LyricsPanel(track, controls, lyrics, lyricsPreferences, Modifier.weight(1f).fillMaxWidth())
-                        PlaybackButtons(controls)
-                        return@Column
-                    }
-                    BoxWithConstraints(
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        if (wide) {
+                    if (wide) {
+                        BoxWithConstraints(
+                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
                             WidePlayer(
                                 track,
                                 cover,
@@ -243,21 +215,95 @@ internal fun PlayerScreen(
                                 scroll,
                                 minOf(maxWidth, 1040.dp),
                                 maxHeight,
+                                actions,
                             )
+                        }
+                    } else {
+                        if (showLyrics) {
+                            LyricsPanel(track, controls, lyrics, lyricsPreferences, Modifier.weight(1f).fillMaxWidth())
                         } else {
-                            val artworkSize = minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
-                            Column(
-                                Modifier
-                                    .widthIn(max = 460.dp)
-                                    .fillMaxWidth()
-                                    .verticalScroll(scroll)
-                                    .padding(top = 16.dp, bottom = 20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(artworkToCredits),
+                            BoxWithConstraints(
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                TrackArtwork(cover, Modifier.size(artworkSize))
-                                PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                                val artworkSize = minOf(maxWidth, (maxHeight - 184.dp).coerceIn(160.dp, 420.dp))
+                                Column(
+                                    Modifier
+                                        .widthIn(max = 460.dp)
+                                        .fillMaxWidth()
+                                        .verticalScroll(scroll)
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(artworkToCredits),
+                                ) {
+                                    TrackArtwork(cover, Modifier.size(artworkSize))
+                                    PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                                }
                             }
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PlaybackButtons(controls)
+                            actions()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerActions(
+    ratings: Ratings?,
+    libraryId: Long?,
+    devices: Devices?,
+    deviceName: String?,
+    lyricsAvailable: Boolean,
+    showLyrics: Boolean,
+    retryLyrics: Boolean,
+    onLyrics: () -> Unit,
+) {
+    val canRate = ratings != null && libraryId != null
+    val hasTools = lyricsAvailable || devices != null
+    if (!canRate && !hasTools) return
+    val colors = MaterialTheme.colorScheme
+    val group = Modifier.background(colors.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(50))
+    Row(
+        Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+        horizontalArrangement = if (canRate && hasTools) Arrangement.SpaceBetween else Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (ratings != null && libraryId != null) {
+            Row(group) { RatingActions(ratings, libraryId) }
+        }
+        if (hasTools) {
+            Row(Modifier.padding(start = if (canRate) 12.dp else 0.dp).then(group), verticalAlignment = Alignment.CenterVertically) {
+                if (lyricsAvailable) {
+                    IconButton(onClick = onLyrics) {
+                        Icon(
+                            painterResource(Res.drawable.ic_lyrics),
+                            when {
+                                retryLyrics -> "Повторить загрузку текста"
+                                showLyrics -> "Скрыть текст"
+                                else -> "Текст песни"
+                            },
+                            tint = if (showLyrics) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (devices != null) {
+                    if (deviceName == null) {
+                        IconButton(onClick = { devices.dialog = true }) {
+                            Icon(painterResource(Res.drawable.ic_devices), "Устройства", tint = colors.onSurfaceVariant)
+                        }
+                    } else {
+                        TextButton(onClick = { devices.dialog = true }) {
+                            Icon(painterResource(Res.drawable.ic_devices), "Устройства")
+                            Text(deviceName, Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -278,6 +324,7 @@ private fun WidePlayer(
     scroll: ScrollState,
     width: Dp,
     height: Dp,
+    actions: @Composable () -> Unit,
 ) {
     val fraction = animateFloatAsState(if (showLyrics) 1f else 0f, tween(500, easing = LinearEasing))
     val lyricsGap = width * 0.14f
@@ -287,7 +334,11 @@ private fun WidePlayer(
         Layout(
             content = {
                 TrackArtwork(cover, Modifier.fillMaxSize())
-                PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PlayerDetails(track, controls, onOpen, Modifier.fillMaxWidth())
+                    PlaybackButtons(controls)
+                    actions()
+                }
             },
             modifier = Modifier.fillMaxWidth().verticalScroll(scroll),
         ) { children, constraints ->
@@ -302,7 +353,7 @@ private fun WidePlayer(
             val vertical = FastOutSlowInEasing.transform((fraction.value / 0.53f).coerceIn(0f, 1f))
             val horizontal = FastOutSlowInEasing.transform(((fraction.value - 0.35f) / 0.65f).coerceIn(0f, 1f))
             // Reserve room for the controls in short windows. Long titles can still scroll.
-            val stackWidth = minOf(column, (height - 248.dp).coerceAtLeast(280.dp).roundToPx())
+            val stackWidth = minOf(column, (height - 308.dp).coerceAtLeast(280.dp).roundToPx())
             val stackLeft = (column - stackWidth) / 2
             val details = children[1].measure(Constraints.fixedWidth(lerp(detailsWidth, stackWidth, horizontal)))
             val spacing = artworkToCredits.roundToPx()
@@ -403,7 +454,6 @@ private fun PlayerDetails(
             ArtistLine(track.artists, linked) { name -> onOpen(PlayerDestination.Artist(name)) }
         }
         PlaybackSlider(track, controls, compact = false)
-        PlaybackButtons(controls)
         controls.message()?.let {
             Text(
                 it,

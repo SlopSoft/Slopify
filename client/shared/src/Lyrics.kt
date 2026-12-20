@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +49,17 @@ private const val LINE_TRANSITION_MS = 420
 internal const val MAX_LYRICS_BYTES = 640 * 1024
 private val timestamp = Regex("""\[(\d{1,3}):([0-5]\d)(?:\.(\d{1,3}))?\]""")
 private val offset = Regex("""\[offset:([+-]?\d{1,8})\]""", RegexOption.IGNORE_CASE)
+
+internal val lyricsFontRange = 70..150
+
+internal data class LyricsPreferences(
+    val fontPercent: Int = 100,
+    val centered: Boolean = true,
+) {
+    init {
+        require(fontPercent in lyricsFontRange)
+    }
+}
 
 internal data class LyricLine(
     val time: Long,
@@ -149,6 +161,7 @@ internal fun LyricsPanel(
     track: PlayerTrack,
     controls: PlayerControls,
     state: LyricsState,
+    preferences: LyricsPreferences,
     modifier: Modifier,
 ) = key(track) {
     val colors = MaterialTheme.colorScheme
@@ -178,7 +191,7 @@ internal fun LyricsPanel(
                 }
             }
         } else {
-            LyricsLines(song, controls, Modifier.weight(1f))
+            LyricsLines(song, controls, preferences, Modifier.weight(1f))
         }
     }
 }
@@ -187,6 +200,7 @@ internal fun LyricsPanel(
 internal fun LyricsLines(
     song: Lyrics,
     controls: PlayerControls?,
+    preferences: LyricsPreferences,
     modifier: Modifier,
     wide: Boolean = false,
 ) = key(song) {
@@ -194,6 +208,15 @@ internal fun LyricsLines(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         val timed = controls != null && song.timed(controls.progress.durationMillis)
         val active = if (timed) song.active(controls.progress.positionMillis) else -1
+        val type = MaterialTheme.typography
+        val base =
+            when {
+                !wide -> type.titleLarge
+                timed -> type.headlineLarge
+                else -> type.headlineMedium
+            }
+        val factor = preferences.fontPercent / 100f
+        val style = base.copy(fontSize = base.fontSize * factor, lineHeight = base.lineHeight * factor)
         val state = rememberLazyListState()
         LaunchedEffect(active, timed) {
             if (!timed) return@LaunchedEffect
@@ -224,9 +247,9 @@ internal fun LyricsLines(
                     // Keep line breaks and scroll offsets stable while the active line grows.
                     val scale =
                         if (wide && timed) {
-                            val type = MaterialTheme.typography
                             val resting = type.headlineMedium.fontSize.value / type.headlineLarge.fontSize.value
                             Modifier.graphicsLayer {
+                                if (!preferences.centered) transformOrigin = TransformOrigin(0f, 0.5f)
                                 scaleX = resting + (1f - resting) * highlight
                                 scaleY = scaleX
                             }
@@ -243,13 +266,8 @@ internal fun LyricsLines(
                                 }.padding(vertical = 8.dp)
                                 .then(scale),
                         color = if (timed) lerp(colors.onSurfaceVariant, colors.primary, highlight) else colors.onSurface,
-                        textAlign = if (wide) TextAlign.Center else TextAlign.Start,
-                        style =
-                            when {
-                                !wide -> MaterialTheme.typography.titleLarge
-                                timed -> MaterialTheme.typography.headlineLarge
-                                else -> MaterialTheme.typography.headlineMedium
-                            },
+                        textAlign = if (preferences.centered) TextAlign.Center else TextAlign.Start,
+                        style = style,
                         fontWeight = if (timed) FontWeight.Bold else FontWeight.Normal,
                     )
                 }

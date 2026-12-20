@@ -3,11 +3,13 @@ package slopsoft.slopify
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -15,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,7 +32,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -664,6 +669,7 @@ private fun Settings(
             TextButton(onClick = { devices.dialog = true }) { Text("Устройства") }
         }
         CrossfadeSettings(storage)
+        LyricsSettings(storage)
         musicLogin()
         CacheSettings(storage)
         Surface(
@@ -728,6 +734,61 @@ private fun CrossfadeSettings(storage: AppStorage) {
                 }
             },
         )
+        if (failed) Text("Не удалось сохранить настройку.", color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun LyricsSettings(storage: AppStorage) {
+    val preferences = storage.lyricsPreferences
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val slider =
+        remember(preferences.fontPercent) {
+            SliderState(
+                value = preferences.fontPercent.toFloat(),
+                steps = (lyricsFontRange.last - lyricsFontRange.first) / 10 - 1,
+                trackRange = lyricsFontRange.first.toFloat()..lyricsFontRange.last.toFloat(),
+            )
+        }
+
+    fun save(updated: LyricsPreferences) {
+        scope.launch {
+            saving = true
+            failed = false
+            try {
+                storage.saveLyricsPreferences(updated)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                slider.value = preferences.fontPercent.toFloat()
+                failed = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().musicPanel().padding(20.dp)) {
+        Text("Текст песен", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Размер шрифта · ${slider.value.roundToInt()} %")
+        Slider(
+            state = slider,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Размер шрифта текста песен" },
+            enabled = !saving,
+            onValueChange = { slider.value = it },
+            onValueChangeFinished = { save(preferences.copy(fontPercent = slider.value.roundToInt())) },
+        )
+        Row(
+            Modifier.fillMaxWidth().toggleable(preferences.centered, enabled = !saving, role = Role.Switch) {
+                save(preferences.copy(centered = it))
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("По центру", Modifier.weight(1f))
+            Switch(checked = preferences.centered, onCheckedChange = null, enabled = !saving)
+        }
         if (failed) Text("Не удалось сохранить настройку.", color = MaterialTheme.colorScheme.error)
     }
 }

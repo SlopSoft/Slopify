@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -309,11 +310,36 @@ internal class AppStorage(
     var crossfadeSeconds by mutableIntStateOf(1)
         private set
 
+    private val lyricsSettings = dataDir.resolve("lyrics-settings.json")
+    var lyricsPreferences by mutableStateOf(LyricsPreferences())
+        private set
+
     suspend fun loadPlaybackSettings() {
+        lyricsPreferences =
+            withContext(Dispatchers.IO) {
+                val values = readJson(lyricsSettings)
+                val defaults = LyricsPreferences()
+                LyricsPreferences(
+                    values.string("fontPercent")?.toIntOrNull()?.takeIf { it in lyricsFontRange } ?: defaults.fontPercent,
+                    values.string("centered")?.toBooleanStrictOrNull() ?: defaults.centered,
+                )
+            }
         crossfadeSeconds =
             withContext(Dispatchers.IO) {
                 readJson(playbackSettings).string("crossfadeSeconds")?.toIntOrNull()?.takeIf { it in 0..MAX_CROSSFADE_SECONDS } ?: 1
             }
+    }
+
+    suspend fun saveLyricsPreferences(preferences: LyricsPreferences) {
+        withContext(Dispatchers.IO) {
+            val values =
+                buildJsonObject {
+                    put("fontPercent", preferences.fontPercent)
+                    put("centered", preferences.centered)
+                }
+            lyricsSettings.writeText(values.toString())
+        }
+        lyricsPreferences = preferences
     }
 
     suspend fun saveCrossfade(seconds: Int) {

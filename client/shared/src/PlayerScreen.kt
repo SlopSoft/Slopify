@@ -152,6 +152,7 @@ internal fun PlayerScreen(
     sheet: PlayerSheet,
     devices: Devices?,
     ratings: Ratings?,
+    lyricsPreferences: LyricsPreferences,
     loadLyrics: suspend (PlayerTrack) -> String?,
     onSessionExpired: () -> Unit,
     onOpen: (PlayerDestination) -> Unit,
@@ -222,7 +223,7 @@ internal fun PlayerScreen(
                         devices?.error?.let { Text(it, color = colors.error, modifier = Modifier.align(Alignment.CenterHorizontally)) }
                     }
                     if (!wide && showLyrics) {
-                        LyricsPanel(track, controls, lyrics, Modifier.weight(1f).fillMaxWidth())
+                        LyricsPanel(track, controls, lyrics, lyricsPreferences, Modifier.weight(1f).fillMaxWidth())
                         PlaybackButtons(controls)
                         return@Column
                     }
@@ -231,7 +232,18 @@ internal fun PlayerScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         if (wide) {
-                            WidePlayer(track, cover, controls, onOpen, lyrics, showLyrics, scroll, minOf(maxWidth, 1040.dp), maxHeight)
+                            WidePlayer(
+                                track,
+                                cover,
+                                controls,
+                                onOpen,
+                                lyrics,
+                                lyricsPreferences,
+                                showLyrics,
+                                scroll,
+                                minOf(maxWidth, 1040.dp),
+                                maxHeight,
+                            )
                         } else {
                             val artworkSize = minOf(maxWidth, (maxHeight - 250.dp).coerceIn(180.dp, 420.dp))
                             Column(
@@ -261,6 +273,7 @@ private fun WidePlayer(
     controls: PlayerControls,
     onOpen: (PlayerDestination) -> Unit,
     lyrics: LyricsState,
+    lyricsPreferences: LyricsPreferences,
     showLyrics: Boolean,
     scroll: ScrollState,
     width: Dp,
@@ -321,6 +334,7 @@ private fun WidePlayer(
                     LyricsLines(
                         song,
                         controls.takeIf { song === lyrics.song },
+                        lyricsPreferences,
                         Modifier.fillMaxSize().padding(vertical = 20.dp),
                         wide = true,
                     )

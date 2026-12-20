@@ -105,6 +105,22 @@ class CacheTest {
         }
 
     @Test
+    fun lyricsPreferencesDefaultToCenteredAndSurviveRestart() =
+        withStorage { settings, root ->
+            settings.loadPlaybackSettings()
+            assertEquals(LyricsPreferences(100, true), settings.lyricsPreferences)
+            settings.saveLyricsPreferences(LyricsPreferences(130, false))
+            settings.saveCrossfade(3)
+            val restored = storage(root)
+            restored.loadPlaybackSettings()
+            assertEquals(LyricsPreferences(130, false), restored.lyricsPreferences)
+            root.resolve("data/lyrics-settings.json").writeText("""{"fontPercent":999,"centered":"invalid"}""")
+            restored.loadPlaybackSettings()
+            assertEquals(LyricsPreferences(100, true), restored.lyricsPreferences)
+            assertEquals(3, restored.crossfadeSeconds)
+        }
+
+    @Test
     fun restoresLocalCrossfadeAndRejectsInvalidDurations() =
         withStorage { settings, root ->
             settings.loadPlaybackSettings()

@@ -2,6 +2,7 @@ package slopsoft.slopify
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -690,8 +693,12 @@ private fun Settings(
 private fun cacheSizeLabel(bytes: Long): String {
     if (bytes < 1024) return "$bytes Б"
     if (bytes < 1024 * 1024) return "${bytes / 1024} КиБ"
-    val tenths = bytes * 10 / (1024 * 1024)
-    return "${tenths / 10},${tenths % 10} МиБ"
+    val mib = 1024L * 1024
+    val gib = 1024 * mib
+    val unit = if (bytes >= gib) gib else mib
+    val label = if (unit == gib) "ГиБ" else "МиБ"
+    val tenths = bytes * 10 / unit
+    return if (tenths % 10 == 0L) "${tenths / 10} $label" else "${tenths / 10},${tenths % 10} $label"
 }
 
 @Composable
@@ -798,6 +805,9 @@ private fun CacheSettings(storage: AppStorage) {
     val size by storage.cacheSize.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     var clearing by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var limitFailed by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -818,9 +828,41 @@ private fun CacheSettings(storage: AppStorage) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Text("Скачанные треки останутся на устройстве.", style = MaterialTheme.typography.bodySmall)
+            Box {
+                TextButton(onClick = { selecting = true }, enabled = !clearing && !saving) {
+                    Text("Лимит аудиокеша · ${cacheSizeLabel(storage.audioCacheLimit)}")
+                }
+                DropdownMenu(expanded = selecting, onDismissRequest = { selecting = false }) {
+                    audioCacheLimits.forEach { limit ->
+                        DropdownMenuItem(
+                            text = { Text(cacheSizeLabel(limit)) },
+                            onClick = {
+                                selecting = false
+                                saving = true
+                                limitFailed = false
+                                scope.launch {
+                                    try {
+                                        storage.saveAudioCacheLimit(limit)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        limitFailed = true
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            if (limitFailed) Text("Не удалось применить лимит кеша.", color = colors.error)
+            Text(
+                "Если места не хватит, плеер удалит из кеша треки, которые давно не использовались. Скачанные треки останутся на устройстве.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             TextButton(
-                enabled = !clearing && (usage?.total ?: 0L) > 0L,
+                enabled = !clearing && !saving && (usage?.total ?: 0L) > 0L,
                 onClick = {
                     clearing = true
                     failed = false

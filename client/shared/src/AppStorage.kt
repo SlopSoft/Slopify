@@ -28,7 +28,8 @@ import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
-internal const val CACHE_LIMIT = 256L * 1024 * 1024
+private const val DEFAULT_CACHE_LIMIT = 1024L * 1024 * 1024
+internal val audioCacheLimits = listOf(128, 256, 512, 1024, 2048, 4096, 8192).map { it * 1024L * 1024 }
 
 private const val COVER_CACHE_LIMIT = 64L * 1024 * 1024
 
@@ -60,6 +61,9 @@ internal class AppStorage(
     var coverGeneration by mutableLongStateOf(0L)
         private set
     private val cacheChanges = MutableStateFlow(0L)
+    private val cacheSettings = dataDir.resolve("cache-settings.json")
+    var audioCacheLimit by mutableLongStateOf(DEFAULT_CACHE_LIMIT)
+        private set
 
     private fun audioFiles() = audioDir.children().filter { it.name.endsWith(".mp3") && !it.name.startsWith("preview-") }
 
@@ -186,29 +190,46 @@ internal class AppStorage(
             file?.let { TrackAudio.Local(it.absolutePath) }
         }
 
+    suspend fun saveAudioCacheLimit(bytes: Long) {
+        require(bytes in audioCacheLimits)
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                cacheSettings.writeText(buildJsonObject { put("audioBytes", bytes) }.toString())
+                audioCacheLimit = bytes
+                check(trimAudioCache(bytes)) { "Could not reduce audio cache" }
+            }
+        }
+    }
+
+    private fun trimAudioCache(limit: Long): Boolean {
+        val files = audioFiles()
+        val initialSize = files.sumOf(AppFile::size)
+        if (initialSize <= limit) return true
+        var used = initialSize
+        for (file in files.sortedBy(AppFile::modified)) {
+            val size = file.size
+            if (file.delete()) used -= size
+            if (used <= limit) break
+        }
+        if (used != initialSize) cacheChanges.update { it + 1 }
+        return used <= limit
+    }
+
     suspend fun cache(
         id: String,
         audio: TrackAudio.Remote,
         api: SetupApi,
     ) {
-        if (audio.revision == null || audio.size > CACHE_LIMIT) return
+        if (audio.revision == null) return
         withContext(Dispatchers.IO) {
             mutex.withLock {
+                if (audio.size > audioCacheLimit) return@withLock
                 val existing = findCache(id, audio) ?: findSavedAudio(id, audio)
                 if (existing != null) {
                     audio.cachedFile = existing
                     return@withLock
                 }
-                val files = audioFiles()
-                val initialSize = files.sumOf(AppFile::size)
-                var used = initialSize
-                for (file in files.sortedBy(AppFile::modified)) {
-                    if (used + audio.size <= CACHE_LIMIT) break
-                    val size = file.size
-                    if (file.delete()) used -= size
-                }
-                if (used != initialSize) cacheChanges.update { it + 1 }
-                if (used + audio.size <= CACHE_LIMIT) {
+                if (trimAudioCache(audioCacheLimit - audio.size)) {
                     val target = cacheFile(id, audio)
                     target.write { write -> api.download(audio, write) }
                     audio.cachedFile = target
@@ -315,6 +336,13 @@ internal class AppStorage(
         private set
 
     suspend fun loadPlaybackSettings() {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val saved = readJson(cacheSettings).string("audioBytes")?.toLongOrNull()
+                audioCacheLimit = saved?.takeIf { it in audioCacheLimits } ?: DEFAULT_CACHE_LIMIT
+                trimAudioCache(audioCacheLimit)
+            }
+        }
         lyricsPreferences =
             withContext(Dispatchers.IO) {
                 val values = readJson(lyricsSettings)

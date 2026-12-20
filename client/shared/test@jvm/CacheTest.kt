@@ -36,6 +36,34 @@ class CacheTest {
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
+    fun audioLimitPersistsAndShrinkingItEvictsOldestTracksOnly() =
+        withStorage { settings, root ->
+            val mib = 1024L * 1024
+            settings.loadPlaybackSettings()
+            assertEquals(1024 * mib, settings.audioCacheLimit)
+            val dir = root.resolve("cache/audio").apply { mkdirs() }
+            val oldest = dir.resolve("old.mp3")
+            val recent = dir.resolve("recent.mp3")
+            for (file in listOf(oldest, recent)) RandomAccessFile(file, "rw").use { it.setLength(80 * mib) }
+            assertTrue(oldest.setLastModified(1000L))
+            val preview = dir.resolve("preview-current.mp3").apply { writeText("playing") }
+            settings.albumCover(endpoint, "user", 1) { cover }
+            settings.saveAudioCacheLimit(128 * mib)
+            assertEquals(CacheSize(80 * mib, cover.size.toLong()), settings.cacheSize.first())
+            assertTrue(recent.exists() && !oldest.exists())
+            assertEquals("playing", preview.readText())
+            val restored = storage(root)
+            restored.loadPlaybackSettings()
+            assertEquals(128 * mib, restored.audioCacheLimit)
+            restored.saveAudioCacheLimit(8 * 1024 * mib)
+            settings.loadPlaybackSettings()
+            assertEquals(8 * 1024 * mib, settings.audioCacheLimit)
+            root.resolve("data/cache-settings.json").writeText("""{"audioBytes":-1}""")
+            settings.loadPlaybackSettings()
+            assertEquals(1024 * mib, settings.audioCacheLimit)
+        }
+
+    @Test
     fun fullQueueBufferSurvivesServerDisconnectAndFallsBackAfterEviction() =
         withStorage { storage, _ ->
             val api = SetupApi()

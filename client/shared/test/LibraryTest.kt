@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,6 +9,25 @@ import kotlin.test.assertTrue
 
 class LibraryTest {
     private val download = DownloadedTrack("id", LibraryTrack(1, "Лето", 1), "Сезоны", "Artist", TrackAudio.Local("file"))
+
+    @Test
+    fun guestPhotosRefreshIndependentlyOfAlbumCredits() =
+        runBlocking {
+            val guest = "Guest, Jr."
+            val album = LibraryAlbum(1, "Release", "A", 2024, true, artistPhotos = mapOf("A" to 10L), guestArtists = listOf(guest))
+            val releases = listOf(album).albumsByArtist(guest)
+            assertEquals(listOf("A", guest), releases.artistNames())
+            val before = ArtistImages(releases, { null }, { byteArrayOf(1) })
+            assertTrue(before.hasMissingPhotos)
+            assertEquals(1, before.load(guest)?.single()?.toInt())
+            val updated = album.copy(artistPhotos = mapOf("A" to 10L, guest to 11L))
+            val after = ArtistImages(listOf(updated), { byteArrayOf(it.toByte()) }, { null })
+            assertFalse(after.hasMissingPhotos)
+            assertEquals(11, after.load(guest)?.single()?.toInt())
+            val duet = LibraryTrack(2, "Duet", 2, artists = listOf("A", guest))
+            val songs = releases.artistSongs(guest) { listOf(LibraryTrack(1, "Solo", 1), duet) }
+            assertEquals(listOf(Song(album, duet)), songs.toList())
+        }
 
     @Test
     fun artistPhotosTakePriorityOverLatestAvailableRelease() =

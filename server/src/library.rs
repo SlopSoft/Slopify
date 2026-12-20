@@ -62,12 +62,20 @@ async fn albums(
 
 async fn catalog_albums(pool: &PgPool) -> Result<Vec<JsonValue>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT album || jsonb_build_object('artist_photos', COALESCE((
-             SELECT jsonb_object_agg(r.name, r.id)
-             FROM album_artists ar JOIN artists r ON r.id=ar.artist_id
-             JOIN artist_photos p ON p.artist_id=r.id AND p.jpeg IS NOT NULL
-             WHERE ar.album_id=albums.id
-         ), '{}'::jsonb)) FROM library_albums JOIN albums USING (id)
+        "WITH credits AS (
+             SELECT DISTINCT album_id, artist_id FROM track_credits
+         ), images AS (
+             SELECT c.album_id,
+                    jsonb_agg(r.name ORDER BY r.name) FILTER (WHERE ar.artist_id IS NULL) AS guests,
+                    jsonb_object_agg(r.name, r.id) FILTER (WHERE p.jpeg IS NOT NULL) AS photos
+             FROM credits c JOIN artists r ON r.id=c.artist_id
+             LEFT JOIN album_artists ar USING (album_id,artist_id)
+             LEFT JOIN artist_photos p USING (artist_id)
+             GROUP BY c.album_id
+         )
+         SELECT album || jsonb_build_object('artist_photos', COALESCE(photos, '{}'::jsonb),
+                                            'guest_artists', COALESCE(guests, '[]'::jsonb))
+         FROM library_albums JOIN albums USING (id) JOIN images ON images.album_id=albums.id
          WHERE EXISTS (SELECT FROM tracks WHERE album_id=albums.id)
          ORDER BY artist_credit, release_year, title, id",
     )

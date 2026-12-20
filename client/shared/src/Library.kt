@@ -106,14 +106,14 @@ internal class ArtistImages(
         for (album in albums) {
             photos.putAll(album.artistPhotos)
             if (!album.hasCover) continue
-            for (name in album.artists) {
+            for (name in album.creditedArtists) {
                 val previous = covers[name]
                 if (previous == null || byRelease.compare(album, previous) > 0) covers[name] = album
             }
         }
     }
 
-    val hasMissingPhotos = albums.any { album -> album.artists.any { it !in photos } }
+    val hasMissingPhotos = albums.any { album -> album.creditedArtists.any { it !in photos } }
 
     suspend fun load(name: String): ByteArray? {
         val photo = photos[name]?.let { loadPhoto(it) }
@@ -132,15 +132,20 @@ internal class ArtistImages(
     }
 }
 
-internal fun List<LibraryAlbum>.artistNames(): List<String> = flatMap { it.artists }.distinct().sortedBy { it.lowercase() }
+internal fun List<LibraryAlbum>.artistNames(): List<String> = flatMap { it.creditedArtists }.distinct().sortedBy { it.lowercase() }
 
 internal fun List<LibraryAlbum>.albumsByArtist(artist: String): List<LibraryAlbum> =
-    filter { artist in it.artists }.sortedByDescending { it.releaseYear }
+    filter { artist in it.creditedArtists }.sortedByDescending { it.releaseYear }
 
-internal fun List<LibraryAlbum>.artistSongs(loadTracks: suspend (Long) -> List<LibraryTrack>): Flow<Song> =
+internal fun List<LibraryAlbum>.artistSongs(
+    artist: String,
+    loadTracks: suspend (Long) -> List<LibraryTrack>,
+): Flow<Song> =
     flow {
         for (album in this@artistSongs) {
-            for (track in loadTracks(album.id)) emit(Song(album, track))
+            for (track in loadTracks(album.id)) {
+                if (artist in album.artists || artist in track.artists) emit(Song(album, track))
+            }
         }
     }
 

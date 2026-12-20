@@ -172,7 +172,8 @@ pub(crate) async fn import_at_startup(
         .await?;
     if removed > 0 {
         sqlx::query(
-            "DELETE FROM artists WHERE NOT EXISTS (SELECT FROM album_artists WHERE artist_id = artists.id)",
+            "DELETE FROM artists WHERE NOT EXISTS (SELECT FROM album_artists WHERE artist_id = artists.id)
+             AND NOT EXISTS (SELECT FROM track_credits WHERE artist_id=artists.id)",
         )
         .execute(&mut *transaction)
         .await?;

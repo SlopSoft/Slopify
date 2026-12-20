@@ -386,7 +386,8 @@ async fn publish(
             .await
             .map_err(db)?;
     }
-    sqlx::query("DELETE FROM artists WHERE NOT EXISTS (SELECT FROM album_artists WHERE artist_id=artists.id)")
+    sqlx::query("DELETE FROM artists WHERE NOT EXISTS (SELECT FROM album_artists WHERE artist_id=artists.id)
+             AND NOT EXISTS (SELECT FROM track_credits WHERE artist_id=artists.id)")
         .execute(&mut *conn).await.map_err(db)?;
     sqlx::query("DELETE FROM pending_library_edit WHERE stage=$1")
         .bind(&stage)

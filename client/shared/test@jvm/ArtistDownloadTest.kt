@@ -15,7 +15,7 @@ class ArtistDownloadTest {
         val tracks = listOf(LibraryTrack(10, "One", 1), LibraryTrack(11, "Two", 2), LibraryTrack(12, "Three", 1))
         val requests = mutableListOf<Long>()
         val songs =
-            listOf(second, other, first).albumsByArtist("Artist").artistSongs { id ->
+            listOf(second, other, first).albumsByArtist("Artist").artistSongs("Artist") { id ->
                 requests.add(id)
                 if (id == first.id) tracks.take(2) else tracks.drop(2)
             }

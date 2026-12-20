@@ -143,6 +143,10 @@
             "minimum": 1
           },
           "revision": { "type": "integer", "format": "int64", "minimum": 0 },
+          "guest_artists": {
+            "description": "On GET /library/albums, performers credited on tracks but absent from the album credit.",
+            "type": "array", "uniqueItems": true, "items": { "type": "string" }
+          },
           "artist_photos": {
             "type": "object",
             "description": "On GET /library/albums, maps credited names with cached photos to Slopify artist IDs.",

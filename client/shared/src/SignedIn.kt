@@ -525,7 +525,7 @@ internal fun SignedIn(
                                     artistSaved = artist in savedArtists,
                                     downloadError = downloadError,
                                     onSaveArtist = { name, releases ->
-                                        save(releases.artistSongs { api.tracks(endpoint, token, it) }, name)
+                                        save(releases.artistSongs(name) { api.tracks(endpoint, token, it) }, name)
                                     },
                                 )
                             }

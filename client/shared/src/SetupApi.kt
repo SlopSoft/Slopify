@@ -67,7 +67,10 @@ internal data class LibraryAlbum(
     val artists: List<String> = listOf(artist),
     val revision: Long = 0,
     val artistPhotos: Map<String, Long> = emptyMap(),
-)
+    val guestArtists: List<String> = emptyList(),
+) {
+    val creditedArtists get() = artists + guestArtists
+}
 
 internal data class LibraryTrack(
     val id: Long,
@@ -344,6 +347,7 @@ internal class SetupApi {
             },
             fields["revision"]?.jsonPrimitive?.long ?: 0,
             fields["artist_photos"]?.jsonObject?.mapValues { it.value.jsonPrimitive.long }.orEmpty(),
+            fields["guest_artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
         )
 
     suspend fun ratings(

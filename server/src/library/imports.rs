@@ -58,7 +58,7 @@ const BAD_GATEWAY: StatusCode = StatusCode::BAD_GATEWAY;
 struct Imports {
     downloader: DownloaderClient<Channel>,
     root: PathBuf,
-    artist_updates: mpsc::Sender<()>,
+    artist_updates: mpsc::Sender<i64>,
     searches: Semaphore,
     connections: Semaphore,
     downloads: DownloadSlots,
@@ -109,7 +109,7 @@ pub(crate) async fn routes(
     let stage = root.join(STAGING_DIR);
     reset_staging(&stage).await?;
     fs::create_dir_all(stage.join("prepared")).await?;
-    let (artist_updates, updates) = mpsc::channel(1);
+    let (artist_updates, updates) = mpsc::channel(64);
     let imports = Arc::new(Imports {
         artist_updates,
         downloader: DownloaderClient::new(channel).max_decoding_message_size(128 * 1024),
@@ -636,15 +636,19 @@ async fn add(
             Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
             Err(error) => Err(busy(error)),
         };
-        let line = match result {
+        match result {
             Ok((track, album)) => {
-                // One pending signal covers all committed imports while the worker is busy.
-                let _ = imports.artist_updates.try_send(());
-                event([("album", album), ("track_id", track.into())])
+                let line = event([("album", album), ("track_id", track.into())]);
+                let _ = tx.send(Ok(line)).await;
+                drop(tx);
+                let _ = imports.artist_updates.send(track).await;
             }
-            Err(status) => event([("error", status.as_u16().into())]),
-        };
-        let _ = tx.send(Ok(line)).await;
+            Err(status) => {
+                let _ = tx
+                    .send(Ok(event([("error", status.as_u16().into())])))
+                    .await;
+            }
+        }
     });
     Response::builder()
         .header(header::CONTENT_TYPE, "application/x-ndjson")

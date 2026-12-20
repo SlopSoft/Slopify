@@ -20,7 +20,7 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
-internal actual fun createPlayback(audioCacheLimit: Long): Playback = GstreamerPlayback(audioCacheLimit)
+internal actual fun createPlayback(cacheLimit: Long): Playback = GstreamerPlayback(cacheLimit)
 
 internal fun gstreamerProgress(
     positionNanos: Long,
@@ -47,7 +47,7 @@ private object GstreamerRuntime {
 }
 
 private class GstreamerPlayback(
-    private val audioCacheLimit: Long,
+    private val cacheLimit: Long,
 ) : Playback {
     override val status = MutableStateFlow(PlaybackStatus.Loading)
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -148,7 +148,7 @@ private class GstreamerPlayback(
         ElementFactory.find("souphttpsrc").dispose()
         pipeline.flags = pipeline.flags + PlayFlags.BUFFERING
         // Download to a temporary file so the active decoder can seek without the server.
-        if (audio.size <= audioCacheLimit) pipeline.flags = pipeline.flags + PlayFlags.DOWNLOAD
+        if (audio.size <= cacheLimit) pipeline.flags = pipeline.flags + PlayFlags.DOWNLOAD
         // Resume at 10% without waiting for the entire track.
         pipeline.set("buffer-size", 256 * 1024)
         pipeline.set("buffer-duration", TimeUnit.SECONDS.toNanos(5))

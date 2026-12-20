@@ -78,7 +78,7 @@ internal interface Playback {
     fun close()
 }
 
-internal expect fun createPlayback(audioCacheLimit: Long): Playback
+internal expect fun createPlayback(cacheLimit: Long): Playback
 
 internal class PlayerTrack(
     val title: String,
@@ -464,7 +464,7 @@ private fun rememberSlot(
     standby: Boolean,
     onSessionExpired: () -> Unit,
 ): PlaybackSlot {
-    val slot = remember { PlaybackSlot(createPlayback(storage.audioCacheLimit)) }
+    val slot = remember { PlaybackSlot(createPlayback(storage.cacheLimit)) }
     val playback = slot.playback
     val track = request.track
     val file = remember { track.previewId?.let { storage.previewFile() } }

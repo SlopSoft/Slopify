@@ -830,10 +830,10 @@ private fun CacheSettings(storage: AppStorage) {
             }
             Box {
                 TextButton(onClick = { selecting = true }, enabled = !clearing && !saving) {
-                    Text("Лимит аудиокеша · ${cacheSizeLabel(storage.audioCacheLimit)}")
+                    Text("Общий лимит кеша · ${cacheSizeLabel(storage.cacheLimit)}")
                 }
                 DropdownMenu(expanded = selecting, onDismissRequest = { selecting = false }) {
-                    audioCacheLimits.forEach { limit ->
+                    cacheLimits.forEach { limit ->
                         DropdownMenuItem(
                             text = { Text(cacheSizeLabel(limit)) },
                             onClick = {
@@ -842,7 +842,7 @@ private fun CacheSettings(storage: AppStorage) {
                                 limitFailed = false
                                 scope.launch {
                                     try {
-                                        storage.saveAudioCacheLimit(limit)
+                                        storage.saveCacheLimit(limit)
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (_: Exception) {
@@ -858,7 +858,7 @@ private fun CacheSettings(storage: AppStorage) {
             }
             if (limitFailed) Text("Не удалось применить лимит кеша.", color = colors.error)
             Text(
-                "Если места не хватит, плеер удалит из кеша треки, которые давно не использовались. Скачанные треки останутся на устройстве.",
+                "Треки и обложки делят один лимит. Скачанные треки хранятся отдельно.",
                 style = MaterialTheme.typography.bodySmall,
             )
             TextButton(

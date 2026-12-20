@@ -29,9 +29,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 private const val DEFAULT_CACHE_LIMIT = 1024L * 1024 * 1024
-internal val audioCacheLimits = listOf(128, 256, 512, 1024, 2048, 4096, 8192).map { it * 1024L * 1024 }
-
-private const val COVER_CACHE_LIMIT = 64L * 1024 * 1024
+internal val cacheLimits = listOf(128, 256, 512, 1024, 2048, 4096, 8192).map { it * 1024L * 1024 }
 
 internal data class CacheSize(
     val audio: Long,
@@ -56,13 +54,14 @@ internal class AppStorage(
     private val audioDir = cacheDir.resolve("audio")
     private val coverDir = cacheDir.resolve("covers")
     private val mutex = Mutex()
-    private val coverMutex = Mutex()
-    private var coverBytes: Long? = null
+    private val cacheMutex = Mutex()
+    private var cacheBytes: Long? = null
+    private var pendingAudio: Pair<String, Long>? = null
     var coverGeneration by mutableLongStateOf(0L)
         private set
     private val cacheChanges = MutableStateFlow(0L)
     private val cacheSettings = dataDir.resolve("cache-settings.json")
-    var audioCacheLimit by mutableLongStateOf(DEFAULT_CACHE_LIMIT)
+    var cacheLimit by mutableLongStateOf(DEFAULT_CACHE_LIMIT)
         private set
 
     private fun audioFiles() = audioDir.children().filter { it.name.endsWith(".mp3") && !it.name.startsWith("preview-") }
@@ -79,9 +78,9 @@ internal class AppStorage(
     suspend fun clearCache() =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                coverMutex.withLock {
+                cacheMutex.withLock {
                     coverGeneration++
-                    coverBytes = null
+                    cacheBytes = null
                     try {
                         var failed = false
                         for (file in audioFiles() + coverFiles()) {
@@ -106,7 +105,7 @@ internal class AppStorage(
             val key = coverDir.hash("$endpoint\n$username\n$albumId" + if (revision == 0L) "" else "\n$revision")
             val file = coverDir.resolve("$key.cover")
             val generation =
-                coverMutex.withLock {
+                cacheMutex.withLock {
                     if (file.size in 1..MAX_COVER_BYTES.toLong() &&
                         Clock.System.now().toEpochMilliseconds() - file.modified < 7.days.inWholeMilliseconds
                     ) {
@@ -116,22 +115,18 @@ internal class AppStorage(
                 }
             val bytes = load() ?: return@withContext null
             if (bytes.size !in 1..MAX_COVER_BYTES) return@withContext bytes
-            coverMutex.withLock {
+            cacheMutex.withLock {
                 // A request started before a manual clear must not repopulate the cache.
                 if (generation != coverGeneration) return@withLock
                 try {
-                    val used = makeRoomForCover(file, bytes.size)
-                    if (used + bytes.size <= COVER_CACHE_LIMIT) {
-                        file.write { write -> write(bytes, bytes.size) }
-                        coverBytes = used + bytes.size
-                    } else {
-                        coverBytes = null
-                    }
+                    val used = makeRoom(bytes.size.toLong(), file) ?: return@withLock
+                    file.write { write -> write(bytes, bytes.size) }
+                    cacheBytes = used + bytes.size
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // A failed cache write must not hide a downloaded cover.
-                    coverBytes = null
+                    cacheBytes = null
                 } finally {
                     cacheChanges.update { it + 1 }
                 }
@@ -139,24 +134,31 @@ internal class AppStorage(
             bytes
         }
 
-    private fun makeRoomForCover(
-        file: AppFile,
-        size: Int,
-    ): Long {
-        val estimate = coverBytes?.minus(file.size)
-        if (estimate != null && estimate + size <= COVER_CACHE_LIMIT) return estimate
-
-        // Recount before eviction because the OS can remove cached files independently.
-        val others = coverFiles().filterNot { it.name == file.name }
-        var used = others.sumOf(AppFile::size)
-        if (used + size > COVER_CACHE_LIMIT) {
-            for (old in others.sortedBy(AppFile::modified)) {
-                val removed = old.size
-                if (old.delete()) used -= removed
-                if (used + size <= COVER_CACHE_LIMIT * 9 / 10) break
-            }
+    // Called under cacheMutex. Only rescan on pressure, when changing the limit, or
+    // after an audio transfer. The OS may have removed files since the last count.
+    private fun makeRoom(
+        incoming: Long,
+        replacing: AppFile? = null,
+    ): Long? {
+        val pending = pendingAudio
+        val available = cacheLimit - (pending?.second ?: 0L) - incoming
+        if (available < 0) return null
+        if (replacing != null) {
+            val estimate = cacheBytes?.minus(replacing.size)
+            if (estimate != null && estimate <= available) return estimate
         }
-        return used
+        val files = (audioFiles() + coverFiles()).filterNot { it.name == replacing?.name || it.name == pending?.first }
+        var used = files.sumOf(AppFile::size)
+        if (used > available) {
+            for (file in files.sortedBy(AppFile::modified)) {
+                val size = file.size
+                if (file.delete()) used -= size
+                if (used <= available) break
+            }
+            cacheChanges.update { it + 1 }
+        }
+        cacheBytes = used + (replacing?.size ?: 0L)
+        return used.takeIf { it <= available }
     }
 
     fun trackId(
@@ -190,29 +192,17 @@ internal class AppStorage(
             file?.let { TrackAudio.Local(it.absolutePath) }
         }
 
-    suspend fun saveAudioCacheLimit(bytes: Long) {
-        require(bytes in audioCacheLimits)
+    suspend fun saveCacheLimit(bytes: Long) {
+        require(bytes in cacheLimits)
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                cacheSettings.writeText(buildJsonObject { put("audioBytes", bytes) }.toString())
-                audioCacheLimit = bytes
-                check(trimAudioCache(bytes)) { "Could not reduce audio cache" }
+                cacheMutex.withLock {
+                    cacheSettings.writeText(buildJsonObject { put("totalBytes", bytes) }.toString())
+                    cacheLimit = bytes
+                    checkNotNull(makeRoom(0)) { "Could not reduce cache" }
+                }
             }
         }
-    }
-
-    private fun trimAudioCache(limit: Long): Boolean {
-        val files = audioFiles()
-        val initialSize = files.sumOf(AppFile::size)
-        if (initialSize <= limit) return true
-        var used = initialSize
-        for (file in files.sortedBy(AppFile::modified)) {
-            val size = file.size
-            if (file.delete()) used -= size
-            if (used <= limit) break
-        }
-        if (used != initialSize) cacheChanges.update { it + 1 }
-        return used <= limit
     }
 
     suspend fun cache(
@@ -223,17 +213,29 @@ internal class AppStorage(
         if (audio.revision == null) return
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (audio.size > audioCacheLimit) return@withLock
+                if (audio.size > cacheLimit) return@withLock
                 val existing = findCache(id, audio) ?: findSavedAudio(id, audio)
                 if (existing != null) {
                     audio.cachedFile = existing
                     return@withLock
                 }
-                if (trimAudioCache(audioCacheLimit - audio.size)) {
-                    val target = cacheFile(id, audio)
+                val target = cacheFile(id, audio)
+                // Reserve the space without blocking cover requests on a network download.
+                cacheMutex.withLock {
+                    cacheBytes = makeRoom(audio.size, target) ?: return@withContext
+                    pendingAudio = target.name to audio.size
+                }
+                try {
                     target.write { write -> api.download(audio, write) }
                     audio.cachedFile = target
-                    cacheChanges.update { it + 1 }
+                } finally {
+                    withContext(NonCancellable) {
+                        cacheMutex.withLock {
+                            pendingAudio = null
+                            cacheBytes = null
+                            cacheChanges.update { it + 1 }
+                        }
+                    }
                 }
             }
         }
@@ -252,9 +254,11 @@ internal class AppStorage(
             val copied =
                 mutex.withLock {
                     if (readDownload(id) != null) return@withContext
-                    val existing = findCache(id, audio) ?: return@withLock false
-                    target.copyFrom(existing)
-                    true
+                    cacheMutex.withLock copy@{
+                        val existing = findCache(id, audio) ?: return@copy false
+                        target.copyFrom(existing)
+                        true
+                    }
                 }
             // Each track has its own atomic temporary file. Only cache access needs the shared lock.
             if (!copied) target.write { write -> api.download(audio, write, progress) }
@@ -338,9 +342,12 @@ internal class AppStorage(
     suspend fun loadPlaybackSettings() {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val saved = readJson(cacheSettings).string("audioBytes")?.toLongOrNull()
-                audioCacheLimit = saved?.takeIf { it in audioCacheLimits } ?: DEFAULT_CACHE_LIMIT
-                trimAudioCache(audioCacheLimit)
+                cacheMutex.withLock {
+                    val values = readJson(cacheSettings)
+                    val saved = (values.string("totalBytes") ?: values.string("audioBytes"))?.toLongOrNull()
+                    cacheLimit = saved?.takeIf { it in cacheLimits } ?: DEFAULT_CACHE_LIMIT
+                    makeRoom(0)
+                }
             }
         }
         lyricsPreferences =

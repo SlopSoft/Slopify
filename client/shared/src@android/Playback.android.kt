@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.FileInputStream
 import java.io.IOException
 
-internal actual fun createPlayback(audioCacheLimit: Long): Playback = AndroidPlayback()
+internal actual fun createPlayback(cacheLimit: Long): Playback = AndroidPlayback()
 
 private class AndroidPlayback : Playback {
     override val status = MutableStateFlow(PlaybackStatus.Loading)

@@ -36,11 +36,11 @@ class CacheTest {
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
-    fun audioLimitPersistsAndShrinkingItEvictsOldestTracksOnly() =
+    fun sharedLimitPersistsAndShrinkingItEvictsOldestFiles() =
         withStorage { settings, root ->
             val mib = 1024L * 1024
             settings.loadPlaybackSettings()
-            assertEquals(1024 * mib, settings.audioCacheLimit)
+            assertEquals(1024 * mib, settings.cacheLimit)
             val dir = root.resolve("cache/audio").apply { mkdirs() }
             val oldest = dir.resolve("old.mp3")
             val recent = dir.resolve("recent.mp3")
@@ -48,19 +48,22 @@ class CacheTest {
             assertTrue(oldest.setLastModified(1000L))
             val preview = dir.resolve("preview-current.mp3").apply { writeText("playing") }
             settings.albumCover(endpoint, "user", 1) { cover }
-            settings.saveAudioCacheLimit(128 * mib)
+            settings.saveCacheLimit(128 * mib)
             assertEquals(CacheSize(80 * mib, cover.size.toLong()), settings.cacheSize.first())
             assertTrue(recent.exists() && !oldest.exists())
             assertEquals("playing", preview.readText())
             val restored = storage(root)
             restored.loadPlaybackSettings()
-            assertEquals(128 * mib, restored.audioCacheLimit)
-            restored.saveAudioCacheLimit(8 * 1024 * mib)
+            assertEquals(128 * mib, restored.cacheLimit)
+            restored.saveCacheLimit(8 * 1024 * mib)
             settings.loadPlaybackSettings()
-            assertEquals(8 * 1024 * mib, settings.audioCacheLimit)
-            root.resolve("data/cache-settings.json").writeText("""{"audioBytes":-1}""")
+            assertEquals(8 * 1024 * mib, settings.cacheLimit)
+            root.resolve("data/cache-settings.json").writeText("""{"audioBytes":268435456}""")
             settings.loadPlaybackSettings()
-            assertEquals(1024 * mib, settings.audioCacheLimit)
+            assertEquals(256 * mib, settings.cacheLimit)
+            root.resolve("data/cache-settings.json").writeText("""{"totalBytes":-1}""")
+            settings.loadPlaybackSettings()
+            assertEquals(1024 * mib, settings.cacheLimit)
         }
 
     @Test
@@ -221,21 +224,63 @@ class CacheTest {
         }
 
     @Test
-    fun fullCoverCacheEvictsOldestFilesFirst() =
+    fun coversCanExceedFormerLimitAndEvictAnOlderTrack() =
         withStorage { cache, root ->
+            val mib = 1024L * 1024
             val dir = root.resolve("cache/covers").apply { mkdirs() }
-            val files =
-                List(16) { index ->
-                    dir.resolve("$index.cover").apply {
-                        RandomAccessFile(this, "rw").use { it.setLength(4L * 1024 * 1024) }
-                        assertTrue(setLastModified((index + 1) * 1000L))
-                    }
-                }
+            repeat(17) { index ->
+                RandomAccessFile(dir.resolve("$index.cover"), "rw").use { it.setLength(4 * mib) }
+            }
+            val track = root.resolve("cache/audio").apply { mkdirs() }.resolve("old.mp3")
+            RandomAccessFile(track, "rw").use { it.setLength(60 * mib) }
+            assertTrue(track.setLastModified(1000L))
+            cache.saveCacheLimit(128 * mib)
+            assertEquals(128 * mib, cache.cacheSize.first().total)
             cache.albumCover(endpoint, "user", 1) { cover }
-            assertTrue(!files.first().exists())
-            assertTrue(files.last().exists())
-            assertTrue(cache.cacheSize.first().covers <= 64L * 1024 * 1024)
+            assertTrue(!track.exists())
+            assertEquals(CacheSize(0, 68 * mib + cover.size), cache.cacheSize.first())
             assertContentEquals(cover, cache.albumCover(endpoint, "user", 1) { error("Unexpected request") })
+        }
+
+    @Test
+    fun audioAndConcurrentCoverWritesShareSpace() =
+        withStorage { cache, root ->
+            val limit = 128L * 1024 * 1024
+            val dir = root.resolve("cache/covers").apply { mkdirs() }
+            val oldest = dir.resolve("old.cover").apply { writeBytes(cover) }
+            assertTrue(oldest.setLastModified(1000L))
+            val track = root.resolve("cache/audio").apply { mkdirs() }.resolve("track.mp3")
+            RandomAccessFile(track, "rw").use { it.setLength(limit - cover.size) }
+            cache.saveCacheLimit(limit)
+            val api = SetupApi()
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val started = CompletableDeferred<Unit>()
+            val finish = CountDownLatch(1)
+            server.createContext("/") { exchange ->
+                started.complete(Unit)
+                exchange.responseHeaders.add("ETag", "revision")
+                exchange.sendResponseHeaders(if (finish.await(5, TimeUnit.SECONDS)) 200 else 503, 3)
+                exchange.responseBody.use { it.write(cover) }
+            }
+            server.start()
+            try {
+                val url = Url("http://127.0.0.1:${server.address.port}/")
+                val audio = TrackAudio.Remote(url, "token", 3, "revision") { _, _ -> error("Unexpected range request") }
+                kotlinx.coroutines.coroutineScope {
+                    val download = async { cache.cache("new", audio, api) }
+                    started.await()
+                    assertTrue(!oldest.exists())
+                    assertTrue(track.exists())
+                    cache.albumCover(endpoint, "user", 1) { cover }
+                    finish.countDown()
+                    download.await()
+                }
+                assertEquals(CacheSize(3, 3), cache.cacheSize.first())
+            } finally {
+                finish.countDown()
+                server.stop(0)
+                api.close()
+            }
         }
 
     @Test

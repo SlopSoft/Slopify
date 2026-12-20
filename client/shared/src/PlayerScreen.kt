@@ -63,6 +63,7 @@ import androidx.compose.ui.util.lerp
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_collapse
+import slopsoft.slopify.resources.ic_devices
 import slopsoft.slopify.resources.ic_lyrics
 import slopsoft.slopify.resources.ic_next
 import slopsoft.slopify.resources.ic_note
@@ -205,8 +206,15 @@ internal fun PlayerScreen(
                             }
                         }
                         if (devices != null) {
-                            TextButton(onClick = { devices.dialog = true }) {
-                                Text(controls.deviceName ?: "Устройства", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val openDevices = { devices.dialog = true }
+                            if (controls.deviceName == null) {
+                                IconButton(onClick = openDevices) {
+                                    Icon(painterResource(Res.drawable.ic_devices), contentDescription = "Устройства")
+                                }
+                            } else {
+                                TextButton(onClick = openDevices) {
+                                    Text(controls.deviceName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }

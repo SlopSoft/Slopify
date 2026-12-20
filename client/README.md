@@ -45,7 +45,7 @@ The player starts preparing the next track five seconds before the crossfade. Wi
 
 ### Remote playback controls
 
-Sign in to the same account on both devices. Start playback on the laptop, then open the app on the phone. The mini-player shows the active device, track and position. Expand the player and tap the device name or **Устройства** to switch control. You can also use **Настройки → Управление плеером → Устройства** to select a player or rename this device.
+Sign in to the same account on both devices. Start playback on the laptop, then open the app on the phone. The mini-player shows the active device, track and position. Expand the player and tap the monitor and phone icon or the active device name to switch control. You can also use **Настройки → Управление плеером → Устройства** to select a player or rename this device.
 
 To move playback, open **Устройства → Перенести воспроизведение** and select the destination. Select **На это устройство** to bring a remote track here. The destination prepares the track before the original player stops. It keeps the position, pause state, queue order, shuffle and repeat. Update both apps and the server first.
 

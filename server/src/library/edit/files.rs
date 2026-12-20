@@ -22,7 +22,7 @@ fn io_error(error: io::Error) -> StatusCode {
     ) {
         return CONFLICT;
     }
-    eprintln!("Library file edit: {error}");
+    crate::logging::log!("Library file edit: {error}");
     INTERNAL
 }
 
@@ -246,6 +246,6 @@ pub(super) async fn cleanup(root: &Path, stage: &str) {
     if let Err(e) = tokio::fs::remove_dir_all(root.join(STAGING_DIR).join(stage)).await
         && e.kind() != ErrorKind::NotFound
     {
-        eprintln!("Cannot clear library edit staging: {e}");
+        crate::logging::log!("Cannot clear library edit staging: {e}");
     }
 }

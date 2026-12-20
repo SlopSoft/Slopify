@@ -26,7 +26,7 @@ fn db(error: sqlx::Error) -> StatusCode {
     {
         return CONFLICT;
     }
-    eprintln!("Library edit: {error}");
+    crate::logging::log!("Library edit: {error}");
     INTERNAL
 }
 
@@ -54,7 +54,7 @@ pub(super) async fn save(
         .map_err(|e| e.status())?;
     // Complete publication even when the editor closes or its HTTP connection drops.
     tokio::spawn(crate::logging::action(
-        "edit_album",
+        format!("edit_album album_id={id}"),
         apply(pool, root, id, body),
     ))
     .await

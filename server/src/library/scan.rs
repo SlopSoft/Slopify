@@ -201,7 +201,7 @@ pub(crate) async fn import_at_startup(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    println!("Library scan finished: {indexed} tracks indexed ({added} added, {removed} removed)");
+    crate::logging::log!("action=scan_summary indexed={indexed} added={added} removed={removed}");
     Ok(())
 }
 
@@ -490,5 +490,5 @@ pub(super) fn check_cover(path: &Path, mime: &str) -> io::Result<()> {
 }
 
 fn warn(path: &Path, reason: impl std::fmt::Display) {
-    eprintln!("WARN library scan: {path:?}: {reason}");
+    crate::logging::log!("WARN library scan: {path:?}: {reason}");
 }

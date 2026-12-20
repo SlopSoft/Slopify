@@ -331,7 +331,10 @@ async fn connection(
     provider: &'static str,
 ) -> Result<proto::LoginStatus, StatusCode> {
     tokio::spawn(crate::logging::action(
-        "update_connection",
+        format!(
+            "update_connection account_id={account_id} provider={provider} operation={}",
+            action.split(':').next().unwrap_or_default()
+        ),
         update_connection(pool, imports, account_id, session, action, provider),
     ))
     .await
@@ -633,13 +636,18 @@ async fn add(
     let (tx, rx) = mpsc::channel(8);
     // Finish publishing even if the HTTP client cancels or disconnects.
     tokio::spawn(async move {
-        let result = crate::logging::action("import_track", async {
+        let result = crate::logging::action_with(async {
             match imports.downloads.for_track(&id).try_acquire() {
                 Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
                 Err(error) => Err(busy(error)),
             }
-        })
-        .await;
+        }, |result| {
+            let detail = match result {
+                Ok((track, _)) => format!("track_id={track}"),
+                Err(status) => format!("code={}", status.as_u16()),
+            };
+            format!("import_track account_id={account_id} provider={provider} import_key={id} {detail}")
+        }).await;
         match result {
             Ok((track, album)) => {
                 let line = event([("album", album), ("track_id", track.into())]);
@@ -706,7 +714,7 @@ fn upstream(error: tonic::Status) -> StatusCode {
 }
 
 fn internal(error: impl std::fmt::Display) -> StatusCode {
-    eprintln!("YouTube Music import: {error}");
+    crate::logging::log!("YouTube Music import: {error}");
     INTERNAL
 }
 
@@ -1165,7 +1173,7 @@ async fn download_to_stage(
     .await
     .map_err(internal)?
     .map_err(|error| {
-        eprintln!("Invalid media from YouTube Music downloader: {error}");
+        crate::logging::log!("Invalid media from YouTube Music downloader: {error}");
         BAD_GATEWAY
     })?;
     Ok(single)

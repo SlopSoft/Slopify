@@ -37,6 +37,7 @@ async fn fetch(
     artist: Artist,
 ) -> Result<Option<Vec<u8>>, StatusCode> {
     let photo = proto::ArtistPhotoRequest {
+        artist_id: artist.id,
         artist: artist.name,
         title: artist.title,
         album: artist.album,
@@ -79,21 +80,21 @@ pub(super) async fn run(
             Ok(artists) => {
                 for artist in artists {
                     let id = artist.id;
-                    let jpeg = match crate::logging::action(
-                        "fetch_artist_photo",
-                        fetch(&mut client, artist),
-                    )
-                    .await
-                    {
-                        Ok(Some(jpeg)) => jpeg,
-                        Ok(None) => continue,
-                        Err(status) => {
-                            eprintln!("Cannot fetch photo for artist {id}: {status}");
-                            continue;
-                        }
+                    let Ok(Some(jpeg)) =
+                        crate::logging::action_with(fetch(&mut client, artist), |result| {
+                            let detail = match result {
+                                Ok(Some(jpeg)) => format!("found=true bytes={}", jpeg.len()),
+                                Ok(None) => "found=false".into(),
+                                Err(status) => format!("code={}", status.as_u16()),
+                            };
+                            format!("fetch_artist_photo artist_id={id} {detail}")
+                        })
+                        .await
+                    else {
+                        continue;
                     };
                     if let Err(error) = crate::logging::action(
-                        "store_artist_photo",
+                        format!("store_artist_photo artist_id={id}"),
                         sqlx::query(
                             "INSERT INTO artist_photos(artist_id,jpeg) VALUES ($1,$2)
                          ON CONFLICT (artist_id) DO UPDATE SET jpeg=$2,checked_at=now()
@@ -105,11 +106,11 @@ pub(super) async fn run(
                     )
                     .await
                     {
-                        eprintln!("Cannot store artist photo: {error}");
+                        crate::logging::log!("Cannot store artist photo artist_id={id}: {error}");
                     }
                 }
             }
-            Err(error) => eprintln!("Cannot select artist for photo lookup: {error}"),
+            Err(error) => crate::logging::log!("Cannot select artist for photo lookup: {error}"),
         }
         track = updates.recv().await;
         if track.is_none() {

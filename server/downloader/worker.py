@@ -60,7 +60,7 @@ def yandex_audio(track, root, context, deadline, limit):
                 if audio and audio.stat().st_size <= limit:
                     return audio.rename(root / "yandex.mp3")
             except Exception as error:
-                print(f"Yandex Music variant unavailable ({type(error).__name__})")
+                log.warning("service=downloader Yandex Music variant unavailable error=%s", type(error).__name__)
     return None
 
 
@@ -248,6 +248,20 @@ def music_release(video_id, proxy, root, deadline):
     return metadata, image
 
 
+class LogFormatter(logging.Formatter):
+    def format(self, record):
+        return f"timestamp_ms={int(record.created * 1000)} {super().format(record)}"
+
+
+def download_fields(request):
+    if request.yandex_id:
+        if all(re.fullmatch(r"[0-9]{1,32}", value) for value in (request.yandex_id, request.album_id)):
+            return f" import_key=yandex:{request.yandex_id}-{request.album_id}"
+    elif VIDEO_ID.fullmatch(request.video_id):
+        return f" import_key={request.video_id}"
+    return ""
+
+
 @contextmanager
 def rpc_log(method, request, context):
     start = time.monotonic()
@@ -259,6 +273,9 @@ def rpc_log(method, request, context):
         fields.append(f" action={action}")
     elif isinstance(request, messages.DownloadRequest):
         fields.append(" source=yandex_music" if request.yandex_id else " source=youtube_music")
+        fields.append(download_fields(request))
+    elif isinstance(request, messages.ArtistPhotoRequest) and request.artist_id:
+        fields.append(f" artist_id={request.artist_id}")
     status = grpc.StatusCode.UNKNOWN
     try:
         yield fields
@@ -267,6 +284,8 @@ def rpc_log(method, request, context):
         if not context.is_active():
             status = grpc.StatusCode.CANCELLED
         status = context.code() or status
+        if getattr(request, "account_id", 0):
+            fields.append(f" account_id={request.account_id}")
         log.info("service=downloader rpc=%s%s status=%s duration_ms=%d",
                  method, "".join(fields), status.name, (time.monotonic() - start) * 1000)
 
@@ -442,7 +461,7 @@ class Downloader(service.DownloaderServicer):
         try:
             image = catalog.artist_photo(request, MAX_PHOTO_BYTES)
         except Exception as error:
-            print(f"Yandex Music artist photo unavailable ({type(error).__name__})")
+            log.warning("service=downloader Yandex Music artist photo unavailable error=%s", type(error).__name__)
             image = None
         if not image and self.proxy and context.is_active():
             payload = dict(video_id=request.video_id, artist=request.artist, title=request.title,
@@ -532,14 +551,14 @@ class Downloader(service.DownloaderServicer):
                     )
                     image = catalog.cover_bytes(album, MAX_COVER_BYTES)
             except Exception as error:
-                print(f"Yandex Music metadata unavailable ({type(error).__name__})")
+                log.warning("service=downloader Yandex Music metadata unavailable error=%s", type(error).__name__)
             if not direct and not metadata.yandex_id and context.is_active():
                 try:
                     release, image = music_release(request.video_id, self.proxy, root, deadline)
                     if release:
                         metadata = release
                 except (OSError, ValueError, TypeError, KeyError) as error:
-                    print(f"YouTube Music metadata unavailable ({type(error).__name__})")
+                    log.warning("service=downloader YouTube Music metadata unavailable error=%s", type(error).__name__)
             source = None
             if metadata.yandex_id:
                 try:
@@ -549,7 +568,7 @@ class Downloader(service.DownloaderServicer):
                     with self.yandex_downloads:
                         source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
                 except Exception as error:
-                    print(f"Yandex Music audio unavailable ({type(error).__name__})")
+                    log.warning("service=downloader Yandex Music audio unavailable error=%s", type(error).__name__)
             if source:
                 metadata.yandex_audio = True
                 encoding = ("-c:a", "copy")
@@ -595,8 +614,8 @@ class Downloader(service.DownloaderServicer):
             if not 0 < audio_size <= MAX_AUDIO_BYTES:
                 context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Audio exceeds the size limit")
             provider = "yandex_music" if metadata.yandex_audio else "youtube_music"
-            log.info("service=downloader action=prepare_audio provider=%s status=ok bytes=%d",
-                     provider, audio_size)
+            log.info("service=downloader action=prepare_audio provider=%s%s account_id=%d status=ok bytes=%d",
+                     provider, download_fields(request), request.account_id, audio_size)
             yield messages.DownloadPart(metadata=metadata)
             if image:
                 for offset in range(0, len(image), CHUNK_BYTES):
@@ -605,12 +624,14 @@ class Downloader(service.DownloaderServicer):
 
 
 if __name__ == "__main__":
-    log.addHandler(logging.StreamHandler())
+    handler = logging.StreamHandler()
+    handler.setFormatter(LogFormatter())
+    log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.propagate = False
     proxy = proxy_config(os.environ.pop("SLOPIFY_YOUTUBE_PROXY", ""))
     if proxy is None:
-        print("YouTube Music search and download require a valid SLOPIFY_YOUTUBE_PROXY")
+        log.warning("service=downloader YouTube Music search and download require a valid SLOPIFY_YOUTUBE_PROXY")
     server = grpc.server(ThreadPoolExecutor(max_workers=8), maximum_concurrent_rpcs=8, interceptors=(AccessLog(),))
     service.add_DownloaderServicer_to_server(Downloader(proxy, Vault.load()), server)
     server.add_insecure_port("0.0.0.0:50051")

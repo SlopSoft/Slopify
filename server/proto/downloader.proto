@@ -45,6 +45,7 @@ message DownloadRequest {
 }
 
 message ArtistPhotoRequest {
+  int64 artist_id = 6; // Slopify catalog ID for logging.
   string artist = 1;
   string title = 2;
   string album = 3;

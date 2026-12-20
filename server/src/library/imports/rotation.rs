@@ -13,7 +13,7 @@ pub(super) async fn run(pool: PgPool, mut client: DownloaderClient<Channel>) {
             .await
             .is_err()
         {
-            eprintln!("Music token rotation incomplete, retrying in one minute");
+            crate::logging::log!("Music token rotation incomplete, retrying in one minute");
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
@@ -73,7 +73,7 @@ async fn rotate_provider(
             let saved = match timeout(SEARCH_TIMEOUT, client.rekey_yandex_token(request)).await {
                 Ok(Ok(response)) => response.into_inner(),
                 Ok(Err(error)) if error.code() == Code::FailedPrecondition => {
-                    eprintln!("Cannot decrypt music token for account {account_id}");
+                    crate::logging::log!("Cannot decrypt music token for account {account_id}");
                     continue;
                 }
                 _ => return Err(BAD_GATEWAY),

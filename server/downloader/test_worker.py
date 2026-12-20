@@ -29,6 +29,22 @@ from worker import Downloader, messages, proxy_config, run
 
 
 class AccessLogTests(unittest.TestCase):
+    def test_photo_log(self):
+        request = messages.ArtistPhotoRequest(artist_id=42, artist="private")
+        context = Mock()
+        context.code.return_value = None
+        with self.assertLogs(worker.log) as logs, worker.rpc_log("ArtistPhoto", request, context):
+            pass
+        line = worker.LogFormatter().format(logs.records[0])
+        self.assertRegex(line, r"^timestamp_ms=\d{13} service=downloader rpc=ArtistPhoto artist_id=42 status=OK ")
+        self.assertNotIn("private", line)
+
+    def test_download_fields(self):
+        request = messages.DownloadRequest(yandex_id="123", album_id="456")
+        self.assertEqual(worker.download_fields(request), " import_key=yandex:123-456")
+        request.album_id = "456\nsecret"
+        self.assertEqual(worker.download_fields(request), "")
+
     def test_rpc_status_and_redaction(self):
         downloader = Downloader(None, Mock())
         downloader.google.handle = Mock(return_value=messages.LoginStatus(state="denied"))

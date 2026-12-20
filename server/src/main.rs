@@ -71,7 +71,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .await?;
     setup::log_pending_code(&pool).await?;
-    println!("Listening on {}", listener.local_addr()?);
+    println!(
+        "timestamp_ms={} service=api Listening on {}",
+        logging::timestamp_ms(),
+        listener.local_addr()?
+    );
     let app = Router::new()
         .route("/health", get(health))
         .merge(setup::routes())

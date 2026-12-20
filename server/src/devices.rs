@@ -46,13 +46,13 @@ pub fn routes() -> Router<PgPool> {
         loop {
             tokio::time::sleep(ONLINE).await;
             if let Ok(mut accounts) = cleanup.lock() {
-                accounts.retain(|_, room| {
+                accounts.retain(|account, room| {
                     let peers = &mut room.peers;
                     let before = peers.len();
                     peers.retain(|_, device| device.seen.elapsed() < ONLINE);
                     if before != peers.len() {
-                        eprintln!(
-                            "service=api action=expire_devices count={}",
+                        crate::logging::log!(
+                            "action=expire_devices account_id={account} count={}",
                             before - peers.len()
                         );
                     }
@@ -242,7 +242,9 @@ async fn command(
     );
     peer.commands.push((Instant::now(), cmd));
     drop(accounts);
-    eprintln!("service=api action={action} status=queued");
+    crate::logging::log!(
+        "action={action} account_id={account} target_device_id={target} status=queued"
+    );
     Ok(StatusCode::ACCEPTED)
 }
 

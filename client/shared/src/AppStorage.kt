@@ -27,7 +27,7 @@ import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
-private const val CACHE_LIMIT = 256L * 1024 * 1024
+internal const val CACHE_LIMIT = 256L * 1024 * 1024
 
 private const val COVER_CACHE_LIMIT = 64L * 1024 * 1024
 
@@ -193,7 +193,11 @@ internal class AppStorage(
         if (audio.revision == null || audio.size > CACHE_LIMIT) return
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (findCache(id, audio) != null || findSavedAudio(id, audio) != null) return@withLock
+                val existing = findCache(id, audio) ?: findSavedAudio(id, audio)
+                if (existing != null) {
+                    audio.cachedFile = existing
+                    return@withLock
+                }
                 val files = audioFiles()
                 val initialSize = files.sumOf(AppFile::size)
                 var used = initialSize
@@ -204,7 +208,9 @@ internal class AppStorage(
                 }
                 if (used != initialSize) cacheChanges.update { it + 1 }
                 if (used + audio.size <= CACHE_LIMIT) {
-                    cacheFile(id, audio).write { write -> api.download(audio, write) }
+                    val target = cacheFile(id, audio)
+                    target.write { write -> api.download(audio, write) }
+                    audio.cachedFile = target
                     cacheChanges.update { it + 1 }
                 }
             }
@@ -426,6 +432,11 @@ internal expect class AppFile {
     fun readText(): String
 
     fun readBytes(): ByteArray
+
+    fun readRange(
+        start: Long,
+        count: Int,
+    ): ByteArray?
 
     suspend fun writeText(value: String)
 

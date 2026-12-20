@@ -36,6 +36,60 @@ class CacheTest {
     private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
+    fun fullQueueBufferSurvivesServerDisconnectAndFallsBackAfterEviction() =
+        withStorage { storage, _ ->
+            val api = SetupApi()
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val payload = ByteArray(150_000) { it.toByte() }
+            val requests = mutableListOf<String>()
+            server.createContext("/") { exchange ->
+                requests.add(exchange.requestURI.path)
+                exchange.responseHeaders.add("ETag", "revision")
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            server.start()
+            try {
+                val player = PlayerState()
+                var loads = 0
+                val songs =
+                    (1..5).map { id ->
+                        val url = Url("http://127.0.0.1:${server.address.port}/$id")
+                        PlayerTrack(
+                            "$id",
+                            "",
+                            "",
+                            cacheId = "$id",
+                            load = { _, _ ->
+                                loads++
+                                TrackAudio.Remote(url, "token", payload.size.toLong(), "revision") { _, _ -> byteArrayOf(42) }
+                            },
+                            cache = { storage.cache("$id", it, api) },
+                        )
+                    }
+                player.start(songs, 2)
+                val entries = player.bufferTracks.map { BufferedTrack(it, storage) }
+                val active = entries.first().audio() as TrackAudio.Remote
+                for (entry in entries) entry.prefetch()
+                server.stop(0)
+                assertEquals(listOf("/3", "/4", "/2"), requests)
+                assertEquals(3L * payload.size, storage.cacheSize.first().audio)
+                for (entry in entries) {
+                    val local = entry.audio() as TrackAudio.Local
+                    assertContentEquals(payload, File(local.path).readBytes())
+                }
+                assertEquals(3, loads)
+                assertContentEquals(payload.copyOfRange(120_000, 120_010), active.readBuffered(120_000, 10))
+                storage.clearCache()
+                assertEquals(active, entries.first().audio())
+                assertContentEquals(byteArrayOf(42), active.readBuffered(0, 1))
+            } finally {
+                server.stop(0)
+                api.close()
+            }
+        }
+
+    @Test
     fun keepsLyricsOnlyWithDownloads() =
         withStorage { settings, root ->
             val text = """{"duration":120,"synced":false,"text":"Verse"}"""

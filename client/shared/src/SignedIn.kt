@@ -130,10 +130,8 @@ internal fun SignedIn(
             collection = release.title,
             album = release,
             libraryId = track.id,
-            load = { _, _ ->
-                val remote = api.audio(endpoint, token, track.id)
-                storage.cached(id, remote) ?: remote
-            },
+            cacheId = id,
+            load = { _, _ -> api.audio(endpoint, token, track.id) },
             cover = { albumCover(release) },
             cache = { storage.cache(id, it, api) },
         )

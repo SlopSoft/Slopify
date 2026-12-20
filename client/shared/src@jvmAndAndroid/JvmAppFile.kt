@@ -2,6 +2,7 @@ package slopsoft.slopify
 
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 
 internal class JvmAppFile(
@@ -28,6 +29,20 @@ internal class JvmAppFile(
     fun readText(): String = file.readText()
 
     fun readBytes(): ByteArray = file.readBytes()
+
+    fun readRange(
+        start: Long,
+        count: Int,
+    ): ByteArray? =
+        try {
+            RandomAccessFile(file, "r").use { input ->
+                input.seek(start)
+                ByteArray(count).also { input.readFully(it) }
+            }
+        } catch (_: IOException) {
+            // The cache can be cleared or evicted while the stream is playing.
+            null
+        }
 
     suspend fun writeText(value: String) = writeAtomically { it.writeText(value) }
 

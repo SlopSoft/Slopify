@@ -89,7 +89,7 @@ private class AndroidPlayback : Playback {
 private class RangeAudioSource(
     private val audio: TrackAudio.Remote,
 ) : MediaDataSource() {
-    private val reader = AudioRangeReader(audio.size, audio.read)
+    private val reader = AudioRangeReader(audio.size, audio::readBuffered)
 
     @Volatile
     var expired = false

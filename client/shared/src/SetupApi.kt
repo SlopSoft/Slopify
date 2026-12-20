@@ -36,6 +36,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import kotlin.concurrent.Volatile
 
 internal const val MAX_COVER_BYTES = 5 * 1024 * 1024
 private const val MAX_PREVIEW_BYTES = 32 * 1024 * 1024
@@ -150,7 +151,15 @@ internal sealed interface TrackAudio {
         val size: Long,
         val revision: String?,
         val read: suspend (start: Long, count: Int) -> ByteArray,
-    ) : TrackAudio
+    ) : TrackAudio {
+        @Volatile
+        var cachedFile: AppFile? = null
+
+        suspend fun readBuffered(
+            start: Long,
+            count: Int,
+        ): ByteArray = cachedFile?.readRange(start, count) ?: read(start, count)
+    }
 }
 
 internal fun setupEndpoint(address: String): Url {

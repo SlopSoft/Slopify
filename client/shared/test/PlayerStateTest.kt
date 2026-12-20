@@ -1,6 +1,7 @@
 package slopsoft.slopify
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -11,6 +12,34 @@ class PlayerStateTest {
         listOf("a", "b", "c").map {
             PlayerTrack(it, "Artist", "Album", load = { _, _ -> error("Unexpected audio request") }, downloadId = it)
         }
+
+    @Test
+    fun buffersOnlyDistinctLibraryNeighborsInPlaybackOrder() {
+        val songs =
+            (1..5).map { id ->
+                PlayerTrack("$id", "", "", load = { _, _ -> error("Unexpected load") }, cacheId = "$id")
+            }
+
+        fun ids() = player.bufferTracks.map { it.cacheId }
+        player.start(songs)
+        assertEquals(listOf("1", "2"), ids())
+        player.move(1)
+        assertEquals(listOf("2", "3", "1"), ids())
+        player.move(-1)
+        player.cycleRepeat()
+        assertEquals(listOf("1", "2", "5"), ids())
+        player.move(-1)
+        assertEquals(listOf("5", "1", "4"), ids())
+        player.cycleRepeat()
+        assertEquals(listOf("5", "4"), ids())
+        player.shuffle()
+        assertEquals("5", ids().first())
+        assertEquals(2, ids().size)
+        player.start(listOf(songs[0], songs[1], songs[0]), 1)
+        assertEquals(listOf("2", "1"), ids())
+        player.start(tracks)
+        assertEquals(emptyList(), ids())
+    }
 
     @Test
     fun advancesOnceAndStopsAtEnd() {

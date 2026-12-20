@@ -145,7 +145,9 @@ private class GstreamerPlayback : Playback {
     ) {
         ElementFactory.find("souphttpsrc").dispose()
         pipeline.flags = pipeline.flags + PlayFlags.BUFFERING
-        // Resume at 10% after a seek, then keep reading ahead to absorb network stalls.
+        // Download to a temporary file so the active decoder can seek without the server.
+        if (audio.size <= CACHE_LIMIT) pipeline.flags = pipeline.flags + PlayFlags.DOWNLOAD
+        // Resume at 10% without waiting for the entire track.
         pipeline.set("buffer-size", 256 * 1024)
         pipeline.set("buffer-duration", TimeUnit.SECONDS.toNanos(5))
         pipeline.connect(

@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -84,6 +86,7 @@ internal class PlayerTrack(
     val collection: String,
     val load: suspend (AppFile?, DownloadProgress) -> TrackAudio,
     val cover: suspend () -> ByteArray? = { null },
+    val cacheId: String? = null,
     val cache: suspend (TrackAudio.Remote) -> Unit = {},
     val libraryId: Long? = null,
     val previewId: String? = null,
@@ -220,6 +223,16 @@ internal class PlayerState(
         if (target in queue.indices || repeatMode == RepeatMode.All) select(target.mod(queue.size))
     }
 
+    val bufferTracks: List<PlayerTrack>
+        get() {
+            val current = request?.track ?: return emptyList()
+            return listOfNotNull(
+                current,
+                if (canNext) queue[(index + 1).mod(queue.size)] else null,
+                if (canPrevious) queue[(index - 1).mod(queue.size)] else null,
+            ).filter { it.cacheId != null }.distinctBy { it.cacheId }
+        }
+
     val upcoming: PlayerTrack?
         get() =
             when {
@@ -310,10 +323,12 @@ internal fun rememberPlayerControls(
     val upcoming = if (progress.shouldPreload(seconds)) player.upcoming else null
     val next = remember(request, upcoming, seconds, seekVersion) { upcoming?.let { PlaybackRequest(it) } }
 
+    val buffer = rememberQueueBuffer(player, storage)
+
     // Keep the prepared decoder alive when its request moves to the front.
     val slots =
         listOfNotNull(request, next).map { item ->
-            key(item) { rememberSlot(item, storage, item !== request, onSessionExpired) }
+            key(item) { rememberSlot(item, storage, buffer[item.track.cacheId], item !== request, onSessionExpired) }
         }
     val current = slots.first()
     val playback = current.playback
@@ -386,6 +401,54 @@ internal fun rememberPlayerControls(
     )
 }
 
+// Keep the validated revision while a track stays in the queue window. Recheck the
+// file on every play because the user can clear the disk cache at any time.
+internal class BufferedTrack(
+    private val track: PlayerTrack,
+    private val storage: AppStorage,
+) {
+    private val lock = Mutex()
+    private var loaded: TrackAudio? = null
+
+    suspend fun audio(): TrackAudio {
+        val source =
+            lock.withLock {
+                loaded ?: track.load(null, DownloadProgress()).also { loaded = it }
+            }
+        if (source is TrackAudio.Local) return source
+        check(source is TrackAudio.Remote)
+        return storage.cached(checkNotNull(track.cacheId), source) ?: source
+    }
+
+    suspend fun prefetch() {
+        try {
+            val source = audio()
+            if (source is TrackAudio.Remote) track.cache(source)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Foreground playback can retry the metadata request or stream without the cache.
+        }
+    }
+}
+
+@Composable
+private fun rememberQueueBuffer(
+    player: PlayerState,
+    storage: AppStorage,
+): Map<String, BufferedTrack> {
+    val downloads = remember { Mutex() }
+    return player.bufferTracks.associate { track ->
+        val id = checkNotNull(track.cacheId)
+        key(id) {
+            val entry = remember { BufferedTrack(track, storage) }
+            // Serialize full downloads, but let playback start without waiting for them.
+            LaunchedEffect(entry) { downloads.withLock { entry.prefetch() } }
+            id to entry
+        }
+    }
+}
+
 private class PlaybackSlot {
     val playback = createPlayback()
     val download = DownloadProgress()
@@ -396,6 +459,7 @@ private class PlaybackSlot {
 private fun rememberSlot(
     request: PlaybackRequest,
     storage: AppStorage,
+    buffered: BufferedTrack?,
     standby: Boolean,
     onSessionExpired: () -> Unit,
 ): PlaybackSlot {
@@ -413,17 +477,8 @@ private fun rememberSlot(
 
     LaunchedEffect(playback) {
         try {
-            val audio = track.load(file, slot.download)
+            val audio = buffered?.audio() ?: track.load(file, slot.download)
             playback.play(audio, standby || request.startPaused)
-            if (audio is TrackAudio.Remote) {
-                try {
-                    track.cache(audio)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Streaming stays available when writing the optional cache fails.
-                }
-            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SessionExpired) {

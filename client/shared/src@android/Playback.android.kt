@@ -3,9 +3,7 @@ package slopsoft.slopify
 import android.media.AudioAttributes
 import android.media.MediaDataSource
 import android.media.MediaPlayer
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 import java.io.FileInputStream
 import java.io.IOException
 
@@ -91,8 +89,7 @@ private class AndroidPlayback : Playback {
 private class RangeAudioSource(
     private val audio: TrackAudio.Remote,
 ) : MediaDataSource() {
-    private val requests = Job()
-    private val reader = AudioRangeReader(audio.size) { start, count -> runBlocking(requests) { audio.read(start, count) } }
+    private val reader = AudioRangeReader(audio.size, audio.read)
 
     @Volatile
     var expired = false
@@ -118,6 +115,6 @@ private class RangeAudioSource(
     }
 
     override fun close() {
-        requests.cancel()
+        reader.close()
     }
 }

@@ -102,8 +102,9 @@ private class GstreamerPlayback : Playback {
                 bus.connect(
                     Bus.BUFFERING { _, percent ->
                         scope.launch {
-                            if (player == pipeline && buffering != (percent < 100)) {
-                                buffering = percent < 100
+                            val shouldBuffer = if (buffering) percent < 10 else percent == 0
+                            if (player == pipeline && buffering != shouldBuffer) {
+                                buffering = shouldBuffer
                                 if (wantsPlay) {
                                     if (buffering) {
                                         status.value = PlaybackStatus.Loading
@@ -144,8 +145,9 @@ private class GstreamerPlayback : Playback {
     ) {
         ElementFactory.find("souphttpsrc").dispose()
         pipeline.flags = pipeline.flags + PlayFlags.BUFFERING
-        // A flushing seek waits for this network buffer to refill before playback resumes.
-        pipeline.set("buffer-size", 16 * 1024)
+        // Resume at 10% after a seek, then keep reading ahead to absorb network stalls.
+        pipeline.set("buffer-size", 256 * 1024)
+        pipeline.set("buffer-duration", TimeUnit.SECONDS.toNanos(5))
         pipeline.connect(
             PlayBin.SOURCE_SETUP { _, source ->
                 try {

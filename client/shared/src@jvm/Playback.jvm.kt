@@ -144,6 +144,8 @@ private class GstreamerPlayback : Playback {
     ) {
         ElementFactory.find("souphttpsrc").dispose()
         pipeline.flags = pipeline.flags + PlayFlags.BUFFERING
+        // A flushing seek waits for this network buffer to refill before playback resumes.
+        pipeline.set("buffer-size", 16 * 1024)
         pipeline.connect(
             PlayBin.SOURCE_SETUP { _, source ->
                 try {

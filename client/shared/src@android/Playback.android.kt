@@ -92,8 +92,7 @@ private class RangeAudioSource(
     private val audio: TrackAudio.Remote,
 ) : MediaDataSource() {
     private val requests = Job()
-    private var blockStart = -1L
-    private var block = ByteArray(0)
+    private val reader = AudioRangeReader(audio.size) { start, count -> runBlocking(requests) { audio.read(start, count) } }
 
     @Volatile
     var expired = false
@@ -108,33 +107,17 @@ private class RangeAudioSource(
         offset: Int,
         size: Int,
     ): Int {
-        if (size == 0) return 0
-        if (position >= audio.size) return -1
-        val start = (position / BLOCK_SIZE) * BLOCK_SIZE
-        if (start != blockStart) {
-            val count = minOf(audio.size - start, BLOCK_SIZE.toLong()).toInt()
-            block =
-                try {
-                    runBlocking(requests) { audio.read(start, count) }
-                } catch (_: SessionExpired) {
-                    expired = true
-                    throw IOException("Audio session expired")
-                } catch (failure: Exception) {
-                    throw IOException("Audio range unavailable", failure)
-                }
-            blockStart = start
+        try {
+            return reader.readAt(position, buffer, offset, size)
+        } catch (_: SessionExpired) {
+            expired = true
+            throw IOException("Audio session expired")
+        } catch (failure: Exception) {
+            throw IOException("Audio range unavailable", failure)
         }
-        val index = (position - blockStart).toInt()
-        val count = minOf(size, block.size - index)
-        block.copyInto(buffer, offset, index, index + count)
-        return count
     }
 
     override fun close() {
         requests.cancel()
-    }
-
-    private companion object {
-        const val BLOCK_SIZE = 256 * 1024
     }
 }

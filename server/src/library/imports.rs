@@ -330,8 +330,9 @@ async fn connection(
     action: String,
     provider: &'static str,
 ) -> Result<proto::LoginStatus, StatusCode> {
-    tokio::spawn(update_connection(
-        pool, imports, account_id, session, action, provider,
+    tokio::spawn(crate::logging::action(
+        "update_connection",
+        update_connection(pool, imports, account_id, session, action, provider),
     ))
     .await
     .map_err(internal)?
@@ -632,10 +633,13 @@ async fn add(
     let (tx, rx) = mpsc::channel(8);
     // Finish publishing even if the HTTP client cancels or disconnects.
     tokio::spawn(async move {
-        let result = match imports.downloads.for_track(&id).try_acquire() {
-            Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
-            Err(error) => Err(busy(error)),
-        };
+        let result = crate::logging::action("import_track", async {
+            match imports.downloads.for_track(&id).try_acquire() {
+                Ok(_permit) => import_track(&pool, &imports, &id, account_id, &tx).await,
+                Err(error) => Err(busy(error)),
+            }
+        })
+        .await;
         match result {
             Ok((track, album)) => {
                 let line = event([("album", album), ("track_id", track.into())]);

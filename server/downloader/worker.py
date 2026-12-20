@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import shlex
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from urllib.parse import urlsplit
@@ -25,6 +26,8 @@ import lyrics
 import playlists
 from login import MusicLogin
 from vault import Vault
+
+log = logging.getLogger("slopify.downloader")
 
 MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
@@ -243,6 +246,55 @@ def music_release(video_id, proxy, root, deadline):
     with suppress(OSError, subprocess.SubprocessError):
         image = catalog.checked_cover((root / "release.jpg").read_bytes(), MAX_COVER_BYTES)
     return metadata, image
+
+
+@contextmanager
+def rpc_log(method, request, context):
+    start = time.monotonic()
+    fields = []
+    if isinstance(request, messages.LoginRequest):
+        action = request.action.partition(":")[0]
+        if action not in {"status", "start", "poll", "cancel", "disconnect", "confirm"}:
+            action = "invalid"
+        fields.append(f" action={action}")
+    elif isinstance(request, messages.DownloadRequest):
+        fields.append(" source=yandex_music" if request.yandex_id else " source=youtube_music")
+    status = grpc.StatusCode.UNKNOWN
+    try:
+        yield fields
+        status = grpc.StatusCode.OK
+    finally:
+        if not context.is_active():
+            status = grpc.StatusCode.CANCELLED
+        status = context.code() or status
+        log.info("service=downloader rpc=%s%s status=%s duration_ms=%d",
+                 method, "".join(fields), status.name, (time.monotonic() - start) * 1000)
+
+
+class AccessLog(grpc.ServerInterceptor):
+    def intercept_service(self, continuation, details):
+        handler = continuation(details)
+        if handler is None:
+            log.info("service=downloader rpc=unmatched status=UNIMPLEMENTED duration_ms=0")
+            return None
+
+        def unary(request, context):
+            with rpc_log(handler.unary_unary.__name__, request, context) as fields:
+                response = handler.unary_unary(request, context)
+                if isinstance(response, messages.LoginStatus):
+                    states = {"invalid", "busy", "idle", "locked", "connected", "expired",
+                              "unavailable", "denied", "pending", "disabled"}
+                    state = response.state if response.state in states else "unknown"
+                    fields.append(f" state={state}")
+                return response
+
+        def stream(request, context):
+            with rpc_log(handler.unary_stream.__name__, request, context):
+                yield from handler.unary_stream(request, context)
+
+        if handler.response_streaming:
+            return handler._replace(unary_stream=stream)
+        return handler._replace(unary_unary=unary)
 
 
 class Downloader(service.DownloaderServicer):
@@ -539,8 +591,12 @@ class Downloader(service.DownloaderServicer):
                 "-metadata", f"album_artist={metadata.artist}",
                 "-metadata", f"date={metadata.year}", "-metadata", f"track={metadata.number}", str(audio),
             )
-            if not 0 < audio.stat().st_size <= MAX_AUDIO_BYTES:
+            audio_size = audio.stat().st_size
+            if not 0 < audio_size <= MAX_AUDIO_BYTES:
                 context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Audio exceeds the size limit")
+            provider = "yandex_music" if metadata.yandex_audio else "youtube_music"
+            log.info("service=downloader action=prepare_audio provider=%s status=ok bytes=%d",
+                     provider, audio_size)
             yield messages.DownloadPart(metadata=metadata)
             if image:
                 for offset in range(0, len(image), CHUNK_BYTES):
@@ -549,11 +605,15 @@ class Downloader(service.DownloaderServicer):
 
 
 if __name__ == "__main__":
+    log.addHandler(logging.StreamHandler())
+    log.setLevel(logging.INFO)
+    log.propagate = False
     proxy = proxy_config(os.environ.pop("SLOPIFY_YOUTUBE_PROXY", ""))
     if proxy is None:
         print("YouTube Music search and download require a valid SLOPIFY_YOUTUBE_PROXY")
-    server = grpc.server(ThreadPoolExecutor(max_workers=8), maximum_concurrent_rpcs=8)
+    server = grpc.server(ThreadPoolExecutor(max_workers=8), maximum_concurrent_rpcs=8, interceptors=(AccessLog(),))
     service.add_DownloaderServicer_to_server(Downloader(proxy, Vault.load()), server)
     server.add_insecure_port("0.0.0.0:50051")
     server.start()
+    log.info("service=downloader action=listen port=50051")
     server.wait_for_termination()

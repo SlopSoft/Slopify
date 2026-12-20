@@ -53,9 +53,12 @@ pub(super) async fn save(
         .await
         .map_err(|e| e.status())?;
     // Complete publication even when the editor closes or its HTTP connection drops.
-    tokio::spawn(apply(pool, root, id, body))
-        .await
-        .map_err(|_| INTERNAL)??;
+    tokio::spawn(crate::logging::action(
+        "edit_album",
+        apply(pool, root, id, body),
+    ))
+    .await
+    .map_err(|_| INTERNAL)??;
     Ok(StatusCode::NO_CONTENT)
 }
 

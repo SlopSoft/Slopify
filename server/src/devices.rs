@@ -48,7 +48,14 @@ pub fn routes() -> Router<PgPool> {
             if let Ok(mut accounts) = cleanup.lock() {
                 accounts.retain(|_, room| {
                     let peers = &mut room.peers;
+                    let before = peers.len();
                     peers.retain(|_, device| device.seen.elapsed() < ONLINE);
+                    if before != peers.len() {
+                        eprintln!(
+                            "service=api action=expire_devices count={}",
+                            before - peers.len()
+                        );
+                    }
                     !peers.is_empty()
                 });
             }
@@ -234,6 +241,8 @@ async fn command(
         .collect(),
     );
     peer.commands.push((Instant::now(), cmd));
+    drop(accounts);
+    eprintln!("service=api action={action} status=queued");
     Ok(StatusCode::ACCEPTED)
 }
 

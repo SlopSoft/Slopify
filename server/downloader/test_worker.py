@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -25,6 +26,29 @@ import playlists
 import worker
 from vault import Vault
 from worker import Downloader, messages, proxy_config, run
+
+
+class AccessLogTests(unittest.TestCase):
+    def test_rpc_status_and_redaction(self):
+        downloader = Downloader(None, Mock())
+        downloader.google.handle = Mock(return_value=messages.LoginStatus(state="denied"))
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            server = grpc.server(executor, interceptors=(worker.AccessLog(),))
+            worker.service.add_DownloaderServicer_to_server(downloader, server)
+            port = server.add_insecure_port("127.0.0.1:0")
+            server.start()
+            try:
+                with grpc.insecure_channel(f"127.0.0.1:{port}") as channel, self.assertLogs(worker.log) as logs:
+                    client = worker.service.DownloaderStub(channel)
+                    client.GoogleLogin(messages.LoginRequest(action="confirm:secret", session="secret"), timeout=3)
+                    with self.assertRaises(grpc.RpcError):
+                        list(client.Download(messages.DownloadRequest(video_id="secret"), timeout=3))
+            finally:
+                server.stop(0).wait()
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("rpc=GoogleLogin action=confirm state=denied status=OK duration_ms=", logs.output[0])
+        self.assertIn("rpc=Download source=youtube_music status=INVALID_ARGUMENT", logs.output[1])
+        self.assertNotIn("secret", str(logs.output))
 
 
 class LyricsTests(unittest.TestCase):

@@ -79,7 +79,12 @@ pub(super) async fn run(
             Ok(artists) => {
                 for artist in artists {
                     let id = artist.id;
-                    let jpeg = match fetch(&mut client, artist).await {
+                    let jpeg = match crate::logging::action(
+                        "fetch_artist_photo",
+                        fetch(&mut client, artist),
+                    )
+                    .await
+                    {
                         Ok(Some(jpeg)) => jpeg,
                         Ok(None) => continue,
                         Err(status) => {
@@ -87,14 +92,17 @@ pub(super) async fn run(
                             continue;
                         }
                     };
-                    if let Err(error) = sqlx::query(
-                        "INSERT INTO artist_photos(artist_id,jpeg) VALUES ($1,$2)
+                    if let Err(error) = crate::logging::action(
+                        "store_artist_photo",
+                        sqlx::query(
+                            "INSERT INTO artist_photos(artist_id,jpeg) VALUES ($1,$2)
                          ON CONFLICT (artist_id) DO UPDATE SET jpeg=$2,checked_at=now()
                          WHERE artist_photos.jpeg IS NULL",
+                        )
+                        .bind(id)
+                        .bind(jpeg)
+                        .execute(&pool),
                     )
-                    .bind(id)
-                    .bind(jpeg)
-                    .execute(&pool)
                     .await
                     {
                         eprintln!("Cannot store artist photo: {error}");

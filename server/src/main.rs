@@ -16,6 +16,7 @@ mod swagger;
 mod devices;
 mod invitations;
 mod library;
+mod logging;
 mod playlists;
 mod session;
 mod setup;
@@ -44,7 +45,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .max_connections(5)
         .connect_with(options)
         .await?;
-    sqlx::migrate!().run(&pool).await?;
+    logging::action("migrate", sqlx::migrate!().run(&pool)).await?;
 
     let address = env::var("SLOPIFY_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8067".into());
     let listener = TcpListener::bind(address).await?;
@@ -53,12 +54,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         archive: env::var_os("SLOPIFY_DOWNLOAD_ARCHIVE").map(PathBuf::from),
     };
     if let Some(root) = &roots.local {
-        library::recover(&pool, root)
+        logging::action("recover_edits", library::recover(&pool, root))
             .await
             .map_err(|_| io::Error::other("Cannot recover library edit"))?;
     }
     // The photo worker starts with the committed catalog, including local tracks.
-    library::import_at_startup(&pool, roots.clone()).await?;
+    logging::action(
+        "scan_library",
+        library::import_at_startup(&pool, roots.clone()),
+    )
+    .await?;
     let imports = library::imports::routes(
         pool.clone(),
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),
@@ -79,6 +84,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .with_state(pool);
     #[cfg(all(feature = "swagger", debug_assertions))]
     let app = app.merge(swagger::routes());
+    let app = app.layer(axum::middleware::from_fn(logging::http));
     axum::serve(listener, app).await?;
     Ok(())
 }

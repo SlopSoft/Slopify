@@ -9,7 +9,10 @@ struct StoredToken {
 
 pub(super) async fn run(pool: PgPool, mut client: DownloaderClient<Channel>) {
     loop {
-        if rotate(&pool, &mut client).await.is_err() {
+        if crate::logging::action("rotate_tokens", rotate(&pool, &mut client))
+            .await
+            .is_err()
+        {
             eprintln!("Music token rotation incomplete, retrying in one minute");
         }
         tokio::time::sleep(Duration::from_secs(60)).await;

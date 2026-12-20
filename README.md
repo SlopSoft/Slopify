@@ -11,6 +11,7 @@ No ads. No subscriptions. Just slop.
 - [x] Запускать `cargo clippy` для Rust.
 - [x] Проверять общий код Kotlin, Android и Linux Desktop через Ktlint CLI.
 - [x] Запускать независимые проверки сервера и клиента в GitHub Actions для pull request и при пуше в `main`.
+- [x] Записывать [HTTP-запросы, gRPC-вызовы и фоновые действия](server/README.md#журналы-запросов-и-действий) API и загрузчика.
 
 ### 1. Библиотека и воспроизведение
 

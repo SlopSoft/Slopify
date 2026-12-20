@@ -255,10 +255,12 @@ internal fun LyricsLines(
                 }
             }
         }
-        Text(
-            if (timed) "LRCLIB" else "Без синхронизации · LRCLIB",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-        )
+        if (!timed) {
+            Text(
+                "Без синхронизации",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
     }
 }

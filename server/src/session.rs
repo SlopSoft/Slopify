@@ -79,6 +79,7 @@ async fn login(
     tx.commit().await.map_err(|_| internal)?;
     Ok((
         StatusCode::CREATED,
+        axum::Extension(crate::logging::LoginUser(id)),
         [(header::CACHE_CONTROL, "no-store")],
         Json(HashMap::from([
             ("token", JsonValue::String(token)),

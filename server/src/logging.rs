@@ -1,11 +1,12 @@
 use std::{
     fmt::Display,
+    net::SocketAddr,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
-    extract::{MatchedPath, Request},
-    http::{Method, StatusCode},
+    extract::{ConnectInfo, MatchedPath, Request},
+    http::{Method, StatusCode, header},
     middleware::Next,
     response::Response,
 };
@@ -42,11 +43,32 @@ fn resource(route: &str, path: &str) -> String {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy)]
+pub struct LoginUser(pub i64);
+
+fn login_fields(request: &Request) -> String {
+    let ip = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0.ip().to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let agent = request
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown");
+    // HeaderValue::to_str only accepts visible ASCII and tabs.
+    let agent = &agent[..agent.len().min(512)];
+    format!(" action=login ip_address={ip} user_agent={agent:?}")
+}
+
 struct Access {
     start: Instant,
     method: &'static str,
     route: Option<MatchedPath>,
-    resource: String,
+    fields: String,
+    login: bool,
+    user: Option<LoginUser>,
     status: Option<StatusCode>,
 }
 
@@ -55,17 +77,27 @@ impl Drop for Access {
     fn drop(&mut self) {
         let route = self.route.as_ref().map_or("unmatched", MatchedPath::as_str);
         let status = self.status.as_ref().map_or("aborted", StatusCode::as_str);
+        if self.login {
+            let id = self
+                .user
+                .map(|user| user.0.to_string())
+                .unwrap_or_else(|| "unknown".into());
+            self.fields.push_str(" user_id=");
+            self.fields.push_str(&id);
+        }
         log!(
             "method={} route={route} status={status} duration_ms={}{}",
             self.method,
             self.start.elapsed().as_millis(),
-            self.resource
+            self.fields
         );
     }
 }
 
 pub async fn http(request: Request, next: Next) -> Response {
     let route = request.extensions().get::<MatchedPath>();
+    let login =
+        request.method() == Method::POST && route.map(MatchedPath::as_str) == Some("/session");
     let mut access = Access {
         start: Instant::now(),
         // Extension methods and unmatched paths can contain arbitrary input.
@@ -82,13 +114,22 @@ pub async fn http(request: Request, next: Next) -> Response {
             _ => "OTHER",
         },
         route: route.cloned(),
-        resource: route
-            .map(|r| resource(r.as_str(), request.uri().path()))
-            .unwrap_or_default(),
+        login,
+        user: None,
+        fields: if login {
+            login_fields(&request)
+        } else {
+            route
+                .map(|r| resource(r.as_str(), request.uri().path()))
+                .unwrap_or_default()
+        },
         status: None,
     };
     let response = next.run(request).await;
     access.status = Some(response.status());
+    if login {
+        access.user = response.extensions().get::<LoginUser>().copied();
+    }
     response
 }
 
@@ -117,6 +158,20 @@ pub async fn action_with<T, E, D: Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_uses_peer_and_quotes_the_agent() {
+        let request = Request::builder()
+            .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+            .header("X-Forwarded-For", "192.0.2.1")
+            .header(header::USER_AGENT, "Client \"test\"")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            login_fields(&request),
+            r#" action=login ip_address=127.0.0.1 user_agent="Client \"test\"""#
+        );
+    }
 
     #[test]
     fn only_known_numeric_resources_are_logged() {

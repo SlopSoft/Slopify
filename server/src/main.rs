@@ -89,7 +89,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(all(feature = "swagger", debug_assertions))]
     let app = app.merge(swagger::routes());
     let app = app.layer(axum::middleware::from_fn(logging::http));
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 

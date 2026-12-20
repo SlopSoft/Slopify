@@ -1,7 +1,7 @@
 use std::{
     fmt::Display,
     net::SocketAddr,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -11,16 +11,64 @@ use axum::{
     response::Response,
 };
 
-pub fn timestamp_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
+pub fn timestamp() -> String {
+    format_timestamp(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
+}
+
+fn format_timestamp(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    let days = seconds / 86_400;
+    // The Gregorian leap-year pattern repeats every 400 years.
+    let mut year = 1970 + 400 * (days / 146_097);
+    let mut day = days % 146_097;
+    let leap = loop {
+        let leap =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let length = 365 + u64::from(leap);
+        if day < length {
+            break leap;
+        }
+        day -= length;
+        year += 1;
+    };
+    let mut month = 1;
+    for length in [
+        31,
+        28 + u64::from(leap),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ] {
+        if day < length {
+            break;
+        }
+        day -= length;
+        month += 1;
+    }
+    format!(
+        "{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        day + 1,
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60,
+        elapsed.subsec_millis()
+    )
 }
 
 macro_rules! log {
     ($($arg:tt)*) => {
-        eprintln!("timestamp_ms={} service=api {}", $crate::logging::timestamp_ms(), format_args!($($arg)*))
+        eprintln!("timestamp={} service=api {}", $crate::logging::timestamp(), format_args!($($arg)*))
     };
 }
 pub(crate) use log;
@@ -158,6 +206,18 @@ pub async fn action_with<T, E, D: Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamps_are_utc_with_milliseconds() {
+        for (ms, expected) in [
+            (0, "1970-01-01T00:00:00.000Z"),
+            (951_868_799_999, "2000-02-29T23:59:59.999Z"),
+            (1_797_746_400_123, "2026-12-20T06:00:00.123Z"),
+            (4_107_542_400_001, "2100-03-01T00:00:00.001Z"),
+        ] {
+            assert_eq!(format_timestamp(Duration::from_millis(ms)), expected);
+        }
+    }
 
     #[test]
     fn login_uses_peer_and_quotes_the_agent() {

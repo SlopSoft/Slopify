@@ -25,8 +25,8 @@ pub(crate) async fn log_pending_code(pool: &PgPool) -> Result<(), sqlx::Error> {
         .await?;
     if let Some(code) = code {
         println!(
-            "timestamp_ms={} service=api First administrator setup code: {code}",
-            crate::logging::timestamp_ms()
+            "timestamp={} service=api First administrator setup code: {code}",
+            crate::logging::timestamp()
         );
     }
     Ok(())

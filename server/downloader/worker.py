@@ -249,8 +249,10 @@ def music_release(video_id, proxy, root, deadline):
 
 
 class LogFormatter(logging.Formatter):
-    def format(self, record):
-        return f"timestamp_ms={int(record.created * 1000)} {super().format(record)}"
+    converter = time.gmtime
+
+    def __init__(self):
+        super().__init__("timestamp=%(asctime)s.%(msecs)03dZ %(message)s", "%Y-%m-%dT%H:%M:%S")
 
 
 def download_fields(request):

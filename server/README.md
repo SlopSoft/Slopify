@@ -86,10 +86,10 @@ Compose Watch синхронизирует исходники API, миграц�
 docker compose --env-file config/postgres.env -f server/compose.dev.yaml logs -f api downloader
 ```
 
-API и загрузчик записывают время события в `timestamp_ms` (миллисекунды с начала эпохи Unix). Например, так выглядит успешный поиск фотографии исполнителя:
+API и загрузчик записывают время события в `timestamp` в формате RFC 3339 с точностью до миллисекунд. Суффикс `Z` обозначает UTC. Например, так выглядит успешный поиск фотографии исполнителя:
 
 ```text
-timestamp_ms=1797746400123 service=api action=fetch_artist_photo artist_id=42 found=true bytes=32768 status=ok duration_ms=184
+timestamp=2026-12-20T06:00:00.123Z service=api action=fetch_artist_photo artist_id=42 found=true bytes=32768 status=ok duration_ms=184
 ```
 
 По `artist_id` можно связать поиск (`fetch_artist_photo`), вызов загрузчика (`rpc=ArtistPhoto`) и сохранение (`store_artist_photo`). При `found=false` поиск завершился без подходящего фото. При `status=error` поле `code` указывает код ошибки поиска.

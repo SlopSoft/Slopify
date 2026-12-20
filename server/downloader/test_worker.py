@@ -35,8 +35,10 @@ class AccessLogTests(unittest.TestCase):
         context.code.return_value = None
         with self.assertLogs(worker.log) as logs, worker.rpc_log("ArtistPhoto", request, context):
             pass
+        logs.records[0].created = 1797746400.123
+        logs.records[0].msecs = 123
         line = worker.LogFormatter().format(logs.records[0])
-        self.assertRegex(line, r"^timestamp_ms=\d{13} service=downloader rpc=ArtistPhoto artist_id=42 status=OK ")
+        self.assertTrue(line.startswith("timestamp=2026-12-20T06:00:00.123Z service=downloader rpc=ArtistPhoto artist_id=42 status=OK "))
         self.assertNotIn("private", line)
 
     def test_download_fields(self):

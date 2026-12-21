@@ -390,6 +390,8 @@ class DownloadTests(unittest.TestCase):
     @patch("worker.music_release", return_value=(None, None))
     def test_failed_stream_is_resolved_again_without_resuming_partial_audio(self, release, match):
         def download(_context, _deadline, *args):
+            self.assertEqual(args.count("--retries"), 1)
+            self.assertEqual(args[args.index("--retries") + 1], "4")
             if "--simulate" in args:
                 return {"title": "Track", "artist": "Artist"}
             template = args[args.index("-o") + 1]

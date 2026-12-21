@@ -582,7 +582,7 @@ class Downloader(service.DownloaderServicer):
             root = Path(directory)
             options = (
                 "--no-playlist", "--dump-single-json", "--no-progress",
-                "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
+                "--socket-timeout", "10", "--retries", "4", "--extractor-retries", "1",
                 "--max-filesize", "64M",
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
@@ -650,7 +650,7 @@ class Downloader(service.DownloaderServicer):
                             continue
                         details.write_text(json.dumps(candidate))
                         try:
-                            self.youtube_music(context, deadline, *args, "--retries", "0", "--load-info-json", str(details))
+                            self.youtube_music(context, deadline, *args, "--load-info-json", str(details))
                             return
                         except StreamDownloadFailed:
                             # Never resume a partial file across nodes or formats.

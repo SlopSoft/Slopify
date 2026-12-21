@@ -178,6 +178,11 @@ class OnlineSearchTest {
     fun youtubeCollectionsUseTypedBrowseIds() {
         val body = response.replace("artist/1", "artist/UCQB9NNm7dgfuGWzBHI86mVw").replace("album/2", "album/MPREb_nIXBtlD5Ypv")
         assertEquals(listOf(SearchKind.Artist, SearchKind.Album, SearchKind.Track), onlineResults(body).items.map { it.kind })
+        val playlist = body.replace("Яндекс Музыка", "YouTube Music").replace("MPREb_nIXBtlD5Ypv", "VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3")
+        val item = onlineResults(playlist).items[1]
+        assertEquals(SearchKind.Album, item.kind)
+        assertEquals("Artist · Плейлист артиста · YouTube Music", SearchHit.Online(item).subtitle)
+        assertFailsWith<IllegalArgumentException> { onlineResults(playlist.replace("VLPL", "VLPLx")) }
         assertFailsWith<IllegalArgumentException> { onlineResults(body.replace("album/MPRE", "artist/MPRE")) }
         assertFailsWith<IllegalArgumentException> { onlineResults(body.replace("album/MPRE", "album/MPRE../")) }
     }

@@ -5,7 +5,10 @@ use super::*;
 pub(super) fn youtube_collection(kind: &str, id: &str) -> bool {
     let valid = match kind {
         "artist" => id.starts_with("UC") && id.len() == 24,
-        "album" => id.starts_with("MPRE") && (5..=64).contains(&id.len()),
+        "album" => {
+            (id.starts_with("MPRE") && (5..=64).contains(&id.len()))
+                || (id.starts_with("VLPL") && id.len() == 36)
+        }
         _ => false,
     };
     valid && youtube_id_chars(id)
@@ -81,7 +84,8 @@ pub(super) async fn search(
     let youtube = videos.unwrap_or_default();
     let mut results = merge(music.unwrap_or_default(), youtube.results);
     if kind == "all" {
-        append_collections(&mut results, youtube.collections);
+        let playlists = fields.get("artist_playlists").is_some_and(|v| v == "true");
+        append_collections(&mut results, youtube.collections, playlists);
     }
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
@@ -92,10 +96,18 @@ pub(super) async fn search(
     ))
 }
 
-fn append_collections(results: &mut Vec<JsonValue>, collections: Vec<proto::MusicCollection>) {
+fn append_collections(
+    results: &mut Vec<JsonValue>,
+    collections: Vec<proto::MusicCollection>,
+    playlists: bool,
+) {
     let mut seen = HashSet::new();
     for item in collections {
         let key = item.browse_id;
+        // Older clients reject the entire response on an unknown ID.
+        if !playlists && key.starts_with("VLPL") {
+            continue;
+        }
         let kind = if key.starts_with("UC") {
             "artist"
         } else {
@@ -277,10 +289,25 @@ mod tests {
         assert!(!youtube_collection("album", &artist.browse_id));
         assert!(!youtube_collection("album", "MPRE../a"));
         let mut results = Vec::new();
-        append_collections(&mut results, vec![album.clone(), artist, album]);
+        let playlist = proto::MusicCollection {
+            browse_id: "VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3".into(),
+            ..album.clone()
+        };
+        assert!(!youtube_collection("artist", &playlist.browse_id));
+        assert!(!youtube_collection("album", "VLPL123"));
+        append_collections(
+            &mut results,
+            vec![album.clone(), artist, album, playlist.clone()],
+            false,
+        );
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["id"], "album/MPREb_nIXBtlD5Ypv");
         assert_eq!(results[1]["id"], "artist/UCQB9NNm7dgfuGWzBHI86mVw");
+        append_collections(&mut results, vec![playlist], true);
+        assert_eq!(
+            results[2]["id"],
+            "album/VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3"
+        );
     }
 
     #[test]

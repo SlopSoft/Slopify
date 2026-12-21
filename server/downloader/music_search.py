@@ -43,7 +43,7 @@ def songs(query, proxy):
         return list(islice(result["entries"], 15))
 
 
-BROWSE_ID = re.compile(r"UC[A-Za-z0-9_-]{22}|MPRE[A-Za-z0-9_-]{1,60}")
+BROWSE_ID = re.compile(r"UC[A-Za-z0-9_-]{22}|MPRE[A-Za-z0-9_-]{1,60}|VLPL[A-Za-z0-9_-]{32}")
 
 
 def columns(item):
@@ -55,20 +55,61 @@ def credit(runs):
     return ", ".join(run["text"] for run in runs if browse_id(run).startswith("UC"))
 
 
+def search_rows(ie, fetch, query, section):
+    response = fetch("search", query=query, params=ie._SECTIONS[section])
+    return traverse_obj(response, (
+        "contents", "tabbedSearchResultsRenderer", "tabs", ..., "tabRenderer", "content",
+        "sectionListRenderer", "contents", ..., "musicShelfRenderer", "contents", ...,
+        "musicResponsiveListItemRenderer",
+    ))
+
+
+def artist_playlist(query, proxy):
+    # A regional catalog can omit a release but still list its title video.
+    with music_client(proxy) as ydl:
+        ydl.params["socket_timeout"] = 2.5
+        ie = SongSearch(ydl)
+        fetch = music_api(ie, query)
+        for row in search_rows(ie, fetch, query, "videos")[:5]:
+            fields = columns(row)
+            if len(fields) < 2 or not fields[0] or not fields[1]:
+                continue
+            title = fields[0][0]["text"].strip()
+            artist = fields[1][0]["text"].strip()
+            channel = browse_id(fields[1][0])
+            if not channel.startswith("UC") or not BROWSE_ID.fullmatch(channel) or not artist or not title:
+                continue
+            if query.casefold() not in (title.casefold(), f"{artist} {title}".casefold(), f"{title} {artist}".casefold()):
+                continue
+            page = fetch("browse", browseId=channel)
+            playlists = traverse_obj(page, (
+                "contents", "singleColumnBrowseResultsRenderer", "tabs", ..., "tabRenderer", "content",
+                "sectionListRenderer", "contents", ..., "musicCarouselShelfRenderer", "contents", ...,
+                "musicTwoRowItemRenderer",
+            ))
+            for item in playlists:
+                key = browse_id(item)
+                if not key.startswith("VLPL") or not BROWSE_ID.fullmatch(key):
+                    continue
+                owner = credit(item.get("subtitle", {}).get("runs", []))
+                name = ie._get_text(item, "title") or ""
+                if owner.casefold() != artist.casefold():
+                    continue
+                pattern = rf"{re.escape(artist)}\s+[-–—]\s+{re.escape(title)}(?:\s+\(\d{{4}}\))?"
+                if re.fullmatch(pattern, name, re.IGNORECASE):
+                    return dict(id=key, title=title, artist=artist)
+            break  # Only inspect one channel per query.
+
+
 def collections(query, proxy, section):
     with music_client(proxy) as ydl:
         ie = SongSearch(ydl)
-        response = music_api(ie, query)("search", query=query, params=ie._SECTIONS[section])
-        rows = traverse_obj(response, (
-            "contents", "tabbedSearchResultsRenderer", "tabs", ..., "tabRenderer", "content",
-            "sectionListRenderer", "contents", ..., "musicShelfRenderer", "contents", ...,
-            "musicResponsiveListItemRenderer",
-        ))
+        rows = search_rows(ie, music_api(ie, query), query, section)
         results = []
         for row in rows:
             key = browse_id(row)
             fields = columns(row)
-            if not BROWSE_ID.fullmatch(key) or not fields or not fields[0]:
+            if key.startswith("VLPL") or not BROWSE_ID.fullmatch(key) or not fields or not fields[0]:
                 continue
             name = fields[0][0]["text"]
             artist = credit(fields[1]) if key.startswith("MPRE") and len(fields) > 1 else ""
@@ -82,7 +123,15 @@ def collection_cover(ie, key):
     page = music_api(ie, key)("browse", browseId=key)
     if key.startswith("UC"):
         return artist_cover(ie, page)
-    return cover_url(album_header(page["contents"]["twoColumnBrowseResultsRenderer"]))
+    album = page["contents"]["twoColumnBrowseResultsRenderer"]
+    if key.startswith("VLPL"):
+        video = traverse_obj(album, ("secondaryContents", "sectionListRenderer", "contents", ...,
+                                     "musicPlaylistShelfRenderer", "contents", 0, "musicResponsiveListItemRenderer",
+                                     "playlistItemData", "videoId"), get_all=False)
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", video or ""):
+            return f"https://i.ytimg.com/vi/{video}/mqdefault.jpg"
+        return None
+    return cover_url(album_header(album))
 
 
 def artist_songs(fetch, page):
@@ -114,8 +163,9 @@ def tracks(ie, key):
         album = page["contents"]["twoColumnBrowseResultsRenderer"]
         header = album_header(album)
         fallback = credit(header.get("straplineTextOne", {}).get("runs", []))
+        shelf = "musicPlaylistShelfRenderer" if key.startswith("VLPL") else "musicShelfRenderer"
         rows = traverse_obj(album, ("secondaryContents", "sectionListRenderer", "contents", ...,
-                                    "musicShelfRenderer", "contents", ...))
+                                    shelf, "contents", ...))
     entries = []
     for row in rows:
         item = row.get("musicResponsiveListItemRenderer", {})
@@ -142,10 +192,11 @@ def search(query, proxy, kind=""):
     if kind != "all":
         return {"entries": songs(query, proxy)}
     result = {"entries": [], "collections": []}
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [pool.submit(songs, query, proxy),
                 pool.submit(collections, query, proxy, "albums"),
                 pool.submit(collections, query, proxy, "artists")]
+        fallback = pool.submit(artist_playlist, query, proxy)
         failed = 0
         for index, job in enumerate(jobs):
             try:
@@ -154,6 +205,18 @@ def search(query, proxy, kind=""):
                 failed += 1
                 if failed == len(jobs):
                     raise
+        try:
+            playlist = fallback.result()
+        except (ExtractorError, KeyError, IndexError):
+            playlist = None
+        albums = [item for item in result["collections"] if item["id"].startswith("MPRE")]
+        if playlist and not any(
+            item["title"].casefold() == playlist["title"].casefold()
+            and item["artist"].casefold() == playlist["artist"].casefold() for item in albums
+        ):
+            if len(albums) == 10:
+                result["collections"].remove(albums[-1])
+            result["collections"].insert(0, playlist)
     return result
 
 

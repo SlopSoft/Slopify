@@ -104,6 +104,8 @@ internal data class SearchTrack(
     val coverUrl: String = "",
     val fallback: String? = null,
 ) {
+    val artistPlaylist = id.startsWith("album/VLPL")
+
     val providers =
         buildSet {
             if (id.startsWith("yandex/")) add("yandex_music")
@@ -143,7 +145,7 @@ internal fun onlineResults(body: String): OnlineResults {
 internal val onlineId =
     Regex(
         "youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}|" +
-            "artist/UC[A-Za-z0-9_-]{22}|album/MPRE[A-Za-z0-9_-]{1,60}",
+            "artist/UC[A-Za-z0-9_-]{22}|album/MPRE[A-Za-z0-9_-]{1,60}|album/VLPL[A-Za-z0-9_-]{32}",
     )
 private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
@@ -481,6 +483,7 @@ internal class SetupApi {
             buildJsonObject {
                 put("query", query)
                 if (kind != null) put("kind", kind)
+                if (kind == "all") put("artist_playlists", "true")
             }
         val response =
             client.post(apiEndpoint(endpoint, path)) {
@@ -671,6 +674,7 @@ internal class SetupApi {
     ): ByteArray? {
         if (track.id.startsWith("youtube_music/") ||
             track.id.startsWith("album/MPRE") ||
+            track.artistPlaylist ||
             (track.kind == SearchKind.Artist && track.coverUrl.isEmpty())
         ) {
             return cover(endpoint, token, "/search/${track.id}/cover")

@@ -407,7 +407,7 @@ class Downloader(service.DownloaderServicer):
         if request.kind:
             if request.kind != "all" and not (
                 music_search.BROWSE_ID.fullmatch(query)
-                and ((request.kind == "album" and query.startswith("MPRE"))
+                and ((request.kind == "album" and query.startswith(("MPRE", "VLPL")))
                      or (request.kind == "artist" and query.startswith("UC")))
             ):
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music collection")

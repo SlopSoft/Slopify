@@ -285,6 +285,7 @@ internal fun Search(
         val collection = state.collection
         if (collection != null) {
             Text(collection.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (collection.artistPlaylist) Text("Плейлист артиста · ${collection.artist} · ${collection.source}")
             val tracks = state.tracks.orEmpty()
             if (collection.kind == SearchKind.Album && tracks.isNotEmpty()) {
                 val count = tracks.count { it.id in state.added }
@@ -295,9 +296,10 @@ internal fun Search(
                 ) {
                     Text(
                         when {
-                            count == tracks.size -> "Альбом в библиотеке"
+                            count == tracks.size -> if (collection.artistPlaylist) "Все треки в библиотеке" else "Альбом в библиотеке"
                             downloading -> "В библиотеке $count из ${tracks.size}"
                             count > 0 -> "Скачать оставшиеся (${tracks.size - count})"
+                            collection.artistPlaylist -> "Скачать треки"
                             else -> "Скачать альбом"
                         },
                     )

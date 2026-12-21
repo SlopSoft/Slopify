@@ -95,8 +95,11 @@ internal sealed class SearchHit(
             item.id,
             item.kind,
             item.title,
-            listOf(item.artist, if (item.kind == SearchKind.Track) item.album else item.source)
-                .filter { it.isNotBlank() }
+            listOf(
+                item.artist,
+                if (item.artistPlaylist) "Плейлист артиста" else "",
+                if (item.kind == SearchKind.Track) item.album else item.source,
+            ).filter { it.isNotBlank() }
                 .joinToString(" · "),
         )
 }

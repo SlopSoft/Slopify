@@ -173,9 +173,57 @@ class MusicSearchTests(unittest.TestCase):
         fetch.side_effect = music_search.ExtractorError("Unavailable")
         self.assertEqual(music_search.artist_songs(fetch, artist), ["preview"])
 
+    def test_artist_playlist_only_fills_a_missing_release(self):
+        title, artist = "Плохие манеры", "Сметана band"
+        key = "VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3"
+        channel = "UCQB9NNm7dgfuGWzBHI86mVw"
+
+        def link(value):
+            return {"navigationEndpoint": {"browseEndpoint": {"browseId": value}}}
+
+        item = {**link(key), "title": {"runs": [{"text": f"{artist} - {title} (2020)"}]},
+                "subtitle": {"runs": [{"text": artist, **link(channel)}]}}
+        shelf = {"musicCarouselShelfRenderer": {"contents": [{"musicTwoRowItemRenderer": item}]}}
+        page = {"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+            "content": {"sectionListRenderer": {"contents": [shelf]}},
+        }}]}}}
+        other = dict(id="MPRE1", title=title, artist="Другой")
+        album = dict(id="MPRE2", title=title, artist=artist)
+        with (
+            patch("music_search.songs", return_value=[]),
+            patch("music_search.collections", side_effect=lambda q, p, section: albums if section == "albums" else []),
+            patch("music_search.search_rows", return_value=[{}]),
+            patch("music_search.columns", return_value=[[{"text": title}], [{"text": artist, **link(channel)}]]),
+            patch("music_search.music_api") as api,
+        ):
+            api.return_value.return_value = page
+            albums = [other]
+            hits = music_search.search(title, "proxy", "all")["collections"]
+            self.assertEqual(hits, [dict(id=key, title=title, artist=artist), other])
+            albums.append(album)
+            self.assertEqual(music_search.search(title, "proxy", "all")["collections"], albums)
+            item["subtitle"]["runs"][0]["text"] = "Другой"
+            self.assertIsNone(music_search.artist_playlist(title, "proxy"))
+
+    def test_artist_playlist_tracks_and_cover(self):
+        key = "VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3"
+        row = {"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": "qBXD2QrXmfI"},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}]}}}],
+        }}
+        shelf = {"musicPlaylistShelfRenderer": {"contents": [row]}}
+        album = {"secondaryContents": {"sectionListRenderer": {"contents": [shelf]}}}
+        with patch("music_search.music_api") as api, patch("music_search.album_header", return_value={}):
+            api.return_value.return_value = {"contents": {"twoColumnBrowseResultsRenderer": album}}
+            ie = Mock()
+            ie._get_text.return_value = "3:28"
+            self.assertEqual(music_search.tracks(ie, key)[0]["duration"], 208)
+            self.assertEqual(music_search.collection_cover(ie, key), "https://i.ytimg.com/vi/qBXD2QrXmfI/mqdefault.jpg")
+
     def test_partial_search_keeps_other_sections(self):
         with (
             patch("music_search.songs", return_value=[{"id": "abcdefghijk"}]),
+            patch("music_search.artist_playlist", side_effect=music_search.ExtractorError("Unavailable")),
             patch("music_search.collections", side_effect=music_search.ExtractorError("Unavailable")),
         ):
             self.assertEqual(music_search.search("Artist", "proxy", "all")["entries"], [{"id": "abcdefghijk"}])

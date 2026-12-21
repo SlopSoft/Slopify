@@ -378,7 +378,8 @@ class DownloadTests(unittest.TestCase):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
                 self.assertEqual(args[-1], "https://music.youtube.com/watch?v=TestVideo_1")
-                self.assertIn("youtube:player_client=web_music", args)
+                self.assertNotIn("--extractor-args", args)
+                self.assertEqual(args[args.index("-f") + 1], "bestaudio[protocol=https]/best[protocol=https]")
                 return {"title": "Track", "artist": "Artist", "release_year": 2026}
             template = args[args.index("-o") + 1]
             Path(template.replace("%(ext)s", "m4a")).write_bytes(b"source")

@@ -557,7 +557,6 @@ class Downloader(service.DownloaderServicer):
                 "--no-playlist", "--dump-single-json", "--no-progress",
                 "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                 "--max-filesize", "64M",
-                "--extractor-args", "youtube:player_client=web_music",
                 "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
                 "-f", "bestaudio[protocol=https]/best[protocol=https]",
             )

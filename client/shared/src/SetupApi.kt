@@ -39,7 +39,7 @@ import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
 
 internal const val MAX_COVER_BYTES = 5 * 1024 * 1024
-private const val MAX_PREVIEW_BYTES = 32 * 1024 * 1024
+private const val MAX_PREVIEW_BYTES = 52 * 1024 * 1024
 
 internal open class SetupError(
     message: String,

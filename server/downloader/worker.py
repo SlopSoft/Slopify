@@ -35,7 +35,9 @@ MAX_DURATION = 20 * 60
 CHUNK_BYTES = 64 * 1024
 MAX_PHOTO_BYTES = 512 * 1024
 MAX_COVER_BYTES = 5 * 1024 * 1024
-MAX_AUDIO_BYTES = 32 * 1024 * 1024
+MAX_YANDEX_BYTES = 32 * 1024 * 1024
+# 20 minutes at 320 kbps plus a 5 MiB cover and ID3 tags.
+MAX_AUDIO_BYTES = 52 * 1024 * 1024
 MAX_THUMBNAIL_BYTES = 96 * 1024
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 YTDLP = (
@@ -43,7 +45,7 @@ YTDLP = (
     "--no-plugin-dirs", "--no-js-runtimes", "--js-runtimes", "node",
 )
 FFMPEG = ("ffmpeg", "-nostdin", "-v", "error")
-MP3 = ("-c:a", "libmp3lame", "-b:a", "192k")
+MP3_VBR = ("-c:a", "libmp3lame", "-q:a", "0")
 
 
 def yandex_audio(track, root, context, deadline, limit):
@@ -51,11 +53,11 @@ def yandex_audio(track, root, context, deadline, limit):
     for variant in catalog.audio_variants(track):
         if not context.is_active() or time.monotonic() >= deadline:
             break
-        # Release partial files before trying another variant or falling back to YouTube Music.
+        # Release partial files before trying another variant.
         with tempfile.TemporaryDirectory(dir=root) as directory:
             source = Path(directory) / "source"
             try:
-                if not (yield from catalog.download_audio(variant, source, MAX_AUDIO_BYTES, deadline, context.is_active)):
+                if not (yield from catalog.download_audio(variant, source, MAX_YANDEX_BYTES, deadline, context.is_active)):
                     continue
                 yield None
                 audio = verified_audio(source, variant.codec, track.duration_ms, deadline, limit)
@@ -602,7 +604,7 @@ class Downloader(service.DownloaderServicer):
                     log.warning("service=downloader Yandex Music metadata unavailable error=%s", type(error).__name__)
                 if metadata:
                     try:
-                        limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
+                        limit = MAX_YANDEX_BYTES - len(image or b"") - CHUNK_BYTES
                         with self.yandex_downloads:
                             source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
                     except Exception as error:
@@ -661,7 +663,7 @@ class Downloader(service.DownloaderServicer):
                 if len(sources) != 1:
                     context.abort(grpc.StatusCode.NOT_FOUND, "YouTube Music did not return audio")
                 source = sources[0]
-                encoding = MP3
+                encoding = MP3_VBR
             cover_input = ()
             cover_map = ()
             if image:

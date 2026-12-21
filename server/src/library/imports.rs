@@ -49,7 +49,7 @@ use proto::{
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(12);
 const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(150);
-const MAX_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_AUDIO_BYTES: u64 = 52 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 96 * 1024;
 const PREPARED_TRACK_LIMIT: usize = 8;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;

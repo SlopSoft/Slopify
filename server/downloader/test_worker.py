@@ -431,6 +431,9 @@ class DownloadTests(unittest.TestCase):
             parts = list(downloader.Download(request, Mock()))
 
         run.assert_called_once()
+        args = run.call_args.args
+        self.assertNotIn("-b:a", args)
+        self.assertEqual(args[args.index("-q:a") + 1], "0")
         release.assert_called_once()
         self.assertEqual(parts, [
             messages.DownloadPart(progress=messages.DownloadProgress()),

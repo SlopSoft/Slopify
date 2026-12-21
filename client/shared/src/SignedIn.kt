@@ -69,6 +69,7 @@ internal fun SignedIn(
     busy: Boolean,
     error: String?,
     themeFields: @Composable () -> Unit,
+    onQuickLogin: () -> Unit,
     onInvite: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -547,6 +548,7 @@ internal fun SignedIn(
                                     MusicLogin({ api.musicLogin(endpoint, token, it, google = true) }, onSessionExpired, google = true)
                                 }
                             },
+                            onQuickLogin = onQuickLogin,
                             onInvite = onInvite.takeIf { account.isAdmin },
                             onLogout = onLogout,
                         )
@@ -647,6 +649,7 @@ private fun Settings(
     error: String?,
     themeFields: @Composable () -> Unit,
     musicLogin: @Composable () -> Unit,
+    onQuickLogin: () -> Unit,
     onInvite: (() -> Unit)?,
     onLogout: () -> Unit,
 ) {
@@ -664,6 +667,7 @@ private fun Settings(
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
+            TextButton(onClick = onQuickLogin, enabled = !busy) { Text("Быстрый вход") }
             onInvite?.let { TextButton(onClick = it, enabled = !busy) { Text("Пригласить пользователя") } }
         }
         Column(Modifier.fillMaxWidth().musicPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

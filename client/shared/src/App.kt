@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
+import kotlin.time.TimeSource
 
 private enum class SetupStep { Restore, Connect, Register, Invited, Created, Configured, SignedIn }
 
@@ -73,6 +74,7 @@ fun App(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var registrationMessage by remember { mutableStateOf<String?>(null) }
+    var quickLogin by remember { mutableStateOf<QuickLogin?>(null) }
     var outgoing by remember { mutableStateOf<Invitation?>(null) }
     var incoming by remember { mutableStateOf<Invitation?>(null) }
     var offline by remember { mutableStateOf(false) }
@@ -134,6 +136,7 @@ fun App(
         session = null
         signedInAs = ""
         outgoing = null
+        quickLogin = null
         step = SetupStep.Configured
         if (expired) error = "Сессия истекла. Войдите снова."
         rememberConnection()
@@ -197,8 +200,25 @@ fun App(
 
     LaunchedEffect(storage) { restore() }
 
-    fun acceptInvite(text: String) {
+    fun acceptInvite(
+        text: String,
+        fromImage: Boolean = false,
+    ) {
         if (busy || offline || session != null || step == SetupStep.Restore) return
+        val login = if (fromImage) parseQuickLogin(text) else null
+        if (login != null) {
+            request {
+                val target = setupEndpoint(login.server)
+                val (username, account) = api.redeemQuickLogin(target, login.code)
+                address = login.server
+                endpoint = target
+                rememberConnection(account)
+                session = account
+                signedInAs = username
+                step = SetupStep.SignedIn
+            }
+            return
+        }
         val invite = parseInvitation(text)
         if (invite == null) {
             error = INVALID_INVITE
@@ -249,6 +269,22 @@ fun App(
                         } else {
                             val account = checkNotNull(session)
                             val target = checkNotNull(endpoint)
+                            quickLogin?.let { login ->
+                                QuickLoginDialog(address, signedInAs, login) {
+                                    quickLogin = null
+                                    scope.launch {
+                                        try {
+                                            api.revokeQuickLogin(target, account.token, login.code)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            if (session === account && quickLogin == null) {
+                                                error = "Не удалось отозвать QR. Срок действия — до одной минуты с момента создания."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             key(target, account.token) {
                                 SignedIn(
                                     desktop = desktop,
@@ -267,6 +303,12 @@ fun App(
                                     busy = busy,
                                     error = error,
                                     themeFields = themeFields,
+                                    onQuickLogin = {
+                                        request {
+                                            val started = TimeSource.Monotonic.markNow()
+                                            quickLogin = QuickLogin(api.issueQuickLogin(target, account.token), started)
+                                        }
+                                    },
                                     onInvite = { request { outgoing = Invitation(address, api.invite(target, account.token)) } },
                                     onLogout = {
                                         request {
@@ -385,7 +427,7 @@ fun App(
                         SetupStep.SignedIn -> {}
                     }
                     if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created) {
-                        InviteInput(!busy, ::acceptInvite)
+                        InviteInput(!busy) { text, image -> acceptInvite(text, image) }
                     }
                     if (downloads.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }

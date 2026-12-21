@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -29,11 +30,15 @@ import androidx.compose.ui.window.DialogProperties
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 
 internal const val INVITE_PREFIX = "slopify://invite?"
-internal const val INVALID_INVITE = "Не удалось прочитать приглашение Slopify."
+private const val QUICK_PREFIX = "slopify://login?"
+internal const val INVALID_INVITE = "Не удалось прочитать QR или ссылку Slopify."
 
 internal class Invitation(
     val server: String,
@@ -42,9 +47,26 @@ internal class Invitation(
     val link get() = "${INVITE_PREFIX}server=${server.encodeURLParameter()}&code=$code"
 }
 
-internal fun parseInvitation(text: String): Invitation? {
-    if (text.length > 4096 || !text.startsWith(INVITE_PREFIX)) return null
-    val parts = text.removePrefix(INVITE_PREFIX).split('&')
+internal class QuickLogin(
+    val code: String,
+    val started: TimeMark,
+)
+
+internal fun quickLoginLink(
+    server: String,
+    code: String,
+) = "${QUICK_PREFIX}server=${server.encodeURLParameter()}&code=$code"
+
+internal fun parseInvitation(text: String): Invitation? = parseCode(text, INVITE_PREFIX)
+
+internal fun parseQuickLogin(text: String): Invitation? = parseCode(text, QUICK_PREFIX)
+
+private fun parseCode(
+    text: String,
+    prefix: String,
+): Invitation? {
+    if (text.length > 4096 || !text.startsWith(prefix)) return null
+    val parts = text.removePrefix(prefix).split('&')
     if (parts.size != 2 || parts.any { '=' !in it }) return null
     val fields = parts.associate { it.substringBefore('=') to it.substringAfter('=') }
     val code = fields["code"] ?: return null
@@ -76,7 +98,7 @@ internal expect fun InviteActions(
 @Composable
 internal expect fun InviteInput(
     enabled: Boolean,
-    receive: (String) -> Unit,
+    receive: (text: String, fromImage: Boolean) -> Unit,
 )
 
 @Composable
@@ -84,14 +106,56 @@ internal fun InviteDialog(
     invite: Invitation,
     close: () -> Unit,
 ) {
-    val qr by produceState<InviteQr?>(null, invite) {
-        value = withContext(Dispatchers.Default) { runCatching { encodeInvite(invite.link) }.getOrNull() }
+    QrDialog("Пригласить пользователя", invite.link, close) { qr ->
+        SelectionContainer { Text(invite.server, style = MaterialTheme.typography.titleMedium) }
+        SelectionContainer { Text(invite.code) }
+        Text("Для одной регистрации в течение 24 часов.", style = MaterialTheme.typography.bodySmall)
+        InviteActions(invite, qr)
+    }
+}
+
+@Composable
+internal fun QuickLoginDialog(
+    server: String,
+    username: String,
+    login: QuickLogin,
+    close: () -> Unit,
+) {
+    val remaining by produceState(60, login) {
+        while (true) {
+            val left = 60.seconds - login.started.elapsedNow()
+            value = ((left.inWholeMilliseconds + 999) / 1000).toInt().coerceAtLeast(0)
+            if (value == 0) break
+            delay(500)
+        }
+    }
+    if (remaining == 0) {
+        LaunchedEffect(login) { close() }
+        return
+    }
+    QrDialog("Быстрый вход", quickLoginLink(server, login.code), close) {
+        Text(username, style = MaterialTheme.typography.titleMedium)
+        Text(server)
+        Text("Осталось $remaining с", color = MaterialTheme.colorScheme.primary)
+        Text("Отсканируйте QR на экране входа Slopify. Любой, кто его отсканирует, получит доступ к вашему аккаунту.")
+    }
+}
+
+@Composable
+private fun QrDialog(
+    title: String,
+    link: String,
+    close: () -> Unit,
+    content: @Composable (InviteQr?) -> Unit,
+) {
+    val qr by produceState<InviteQr?>(null, link) {
+        value = withContext(Dispatchers.Default) { runCatching { encodeInvite(link) }.getOrNull() }
     }
     AlertDialog(
         onDismissRequest = close,
         modifier = Modifier.padding(horizontal = 16.dp).width(480.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        title = { Text("Пригласить пользователя") },
+        title = { Text(title) },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -113,10 +177,7 @@ internal fun InviteDialog(
                         }
                     }
                 }
-                SelectionContainer { Text(invite.server, style = MaterialTheme.typography.titleMedium) }
-                SelectionContainer { Text(invite.code) }
-                Text("Для одной регистрации в течение 24 часов.", style = MaterialTheme.typography.bodySmall)
-                InviteActions(invite, qr)
+                content(qr)
             }
         },
         confirmButton = { TextButton(onClick = close) { Text("Закрыть") } },

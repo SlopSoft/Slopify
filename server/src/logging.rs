@@ -144,8 +144,11 @@ impl Drop for Access {
 
 pub async fn http(request: Request, next: Next) -> Response {
     let route = request.extensions().get::<MatchedPath>();
-    let login =
-        request.method() == Method::POST && route.map(MatchedPath::as_str) == Some("/session");
+    let login = request.method() == Method::POST
+        && matches!(
+            route.map(MatchedPath::as_str),
+            Some("/session" | "/session/qr/redeem")
+        );
     let mut access = Access {
         start: Instant::now(),
         // Extension methods and unmatched paths can contain arbitrary input.

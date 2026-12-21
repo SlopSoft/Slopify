@@ -852,9 +852,7 @@ internal class SetupApi {
             }
         return when (response.status) {
             HttpStatusCode.Created -> {
-                val session = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-                val token = session.getValue("token").jsonPrimitive.content
-                AccountSession(token, session["is_admin"]?.jsonPrimitive?.boolean == true)
+                Json.parseToJsonElement(response.bodyAsText()).jsonObject.accountSession()
             }
 
             HttpStatusCode.Unauthorized -> {
@@ -867,6 +865,84 @@ internal class SetupApi {
 
             else -> {
                 throw SetupError("Сервер вернул HTTP ${response.status.value} при входе.")
+            }
+        }
+    }
+
+    private fun JsonObject.accountSession() =
+        AccountSession(
+            getValue("token").jsonPrimitive.content,
+            this["is_admin"]?.jsonPrimitive?.boolean == true,
+        )
+
+    suspend fun issueQuickLogin(
+        endpoint: Url,
+        token: String,
+    ): String {
+        val response = client.post(apiEndpoint(endpoint, "/session/qr")) { bearerAuth(token) }
+        return when (response.status) {
+            HttpStatusCode.Created -> {
+                val code =
+                    Json
+                        .parseToJsonElement(response.bodyAsText())
+                        .jsonObject
+                        .getValue("code")
+                        .jsonPrimitive.content
+                if (codeError(code) != null) throw SetupError("Сервер вернул некорректный код входа.")
+                code
+            }
+
+            HttpStatusCode.Unauthorized -> {
+                throw SessionExpired()
+            }
+
+            HttpStatusCode.NotFound -> {
+                throw SetupError("Обновите сервер Slopify для быстрого входа.")
+            }
+
+            else -> {
+                throw SetupError("Не удалось создать QR для входа. HTTP ${response.status.value}.")
+            }
+        }
+    }
+
+    suspend fun revokeQuickLogin(
+        endpoint: Url,
+        token: String,
+        code: String,
+    ) {
+        val response =
+            client.post(apiEndpoint(endpoint, "/session/qr/revoke")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("code", code) }.toString())
+            }
+        if (response.status != HttpStatusCode.NoContent) throw SetupError("Не удалось отозвать QR.")
+    }
+
+    suspend fun redeemQuickLogin(
+        endpoint: Url,
+        code: String,
+    ): Pair<String, AccountSession> {
+        val response =
+            client.post(apiEndpoint(endpoint, "/session/qr/redeem")) {
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("code", code) }.toString())
+            }
+        return when (response.status) {
+            HttpStatusCode.Created -> {
+                val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                val name = result.getValue("username").jsonPrimitive.content
+                check(name.isNotBlank())
+                name to result.accountSession()
+            }
+
+            HttpStatusCode.Unauthorized -> {
+                throw SetupError("QR для входа недействителен или уже использован. Создайте новый.")
+            }
+
+            else -> {
+                throw SetupError("Не удалось войти по QR. HTTP ${response.status.value}.")
             }
         }
     }

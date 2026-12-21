@@ -121,7 +121,7 @@ private fun Context.readQr(uri: Uri): String? {
 @Composable
 internal actual fun InviteInput(
     enabled: Boolean,
-    receive: (String) -> Unit,
+    receive: (text: String, fromImage: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -132,8 +132,12 @@ internal actual fun InviteInput(
 
     fun finish(link: String?) {
         scanning = false
-        if (link != null && parseInvitation(link) != null) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        receive(link.orEmpty())
+        if (link != null &&
+            (parseInvitation(link) != null || parseQuickLogin(link) != null)
+        ) {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+        receive(link.orEmpty(), true)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permitted = it }
     val gallery =
@@ -161,6 +165,7 @@ internal actual fun InviteInput(
                     ?.toString()
                     ?.trim()
                     .orEmpty(),
+                false,
             )
         }) { Text("Вставить ссылку") }
     }

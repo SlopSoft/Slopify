@@ -11,6 +11,22 @@ class InvitationsTest {
     private val code = "01234567-89ab-cdef-0123-456789abcdef"
 
     @Test
+    fun quickLoginQrIsDistinctFromRegistration() {
+        val server = "https://music.example:8443/path"
+        val link = quickLoginLink(server, code)
+        val qr = encodeInvite(link)
+        val text = checkNotNull(decodeQr(qr.width, qr.width, qr.pixels()))
+        val parsed = checkNotNull(parseQuickLogin(text))
+        assertEquals(server, parsed.server)
+        assertEquals(code, parsed.code)
+        assertNull(parseInvitation(text))
+        assertNull(parseQuickLogin(Invitation(server, code).link))
+        assertNull(parseQuickLogin(quickLoginLink("http://remote", code)))
+        assertNull(parseQuickLogin(link + "&code=$code"))
+        assertNull(parseQuickLogin(link.dropLast(1)))
+    }
+
+    @Test
     fun qrRoundTripsToRegistration() {
         for (server in listOf("https://music.example:8443/path", "http://127.0.0.1:8067", "https://example.org/музыка")) {
             val invite = Invitation(server, code)

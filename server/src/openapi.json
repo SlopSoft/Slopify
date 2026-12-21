@@ -18,6 +18,18 @@
       }
     },
     "schemas": {
+      "QuickLoginCode": {
+        "type": "object", "required": ["code"], "additionalProperties": false,
+        "properties": { "code": { "type": "string", "format": "uuid" } }
+      },
+      "Session": {
+        "type": "object", "required": ["token", "username", "is_admin"],
+        "properties": {
+          "token": { "type": "string" },
+          "username": { "type": "string" },
+          "is_admin": { "type": "boolean" }
+        }
+      },
       "QueueOffer": {
         "type": "object", "required": ["id"],
         "oneOf": [{ "required": ["tracks", "order", "index"] }, { "required": ["preview"] }],
@@ -1355,6 +1367,54 @@
         }
       }
     },
+    "/session/qr": {
+      "post": {
+        "operationId": "issueQuickLogin",
+        "summary": "Replace this session’s one-time login code, valid for 60 seconds",
+        "security": [{ "sessionToken": [] }],
+        "responses": {
+          "201": {
+            "description": "Scan on a trusted device.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuickLoginCode" } } }
+          },
+          "401": { "description": "Invalid session." }
+        }
+      }
+    },
+    "/session/qr/revoke": {
+      "post": {
+        "operationId": "revokeQuickLogin",
+        "summary": "Invalidate the matching code from this session",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuickLoginCode" } } }
+        },
+        "responses": {
+          "204": { "description": "Code revoked or already inactive." },
+          "401": { "description": "Missing or malformed bearer token." },
+          "422": { "description": "Invalid fields." }
+        }
+      }
+    },
+    "/session/qr/redeem": {
+      "post": {
+        "operationId": "redeemQuickLogin",
+        "summary": "Consume one QR code and start a separate seven-day session",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuickLoginCode" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Signed in on the scanning device.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } }
+          },
+          "401": { "description": "Invalid, used, revoked or expired code." },
+          "422": { "description": "Invalid fields." }
+        }
+      }
+    },
     "/session": {
       "post": {
         "operationId": "login",
@@ -1387,21 +1447,7 @@
             "description": "Session created.",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "token",
-                    "is_admin"
-                  ],
-                  "properties": {
-                    "token": {
-                      "type": "string"
-                    },
-                    "is_admin": {
-                      "type": "boolean"
-                    }
-                  }
-                }
+                "schema": { "$ref": "#/components/schemas/Session" }
               }
             }
           },

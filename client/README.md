@@ -63,6 +63,12 @@ To move playback, open **Устройства → Перенести воспр�
 
 Under **Управлять без переноса**, pause, resume, seek, skip, shuffle and repeat affect the selected device. Audio and the queue stay there. Select **Это устройство** to return to local controls. Starting a new track from the library or search plays it locally. Keep both apps connected to the same API instance.
 
+### Quick sign-in
+
+On a signed-in device, open **Настройки → Быстрый вход**. On the other device, choose **Сканировать QR** in Slopify on Android or paste the QR image on Linux. This opens a separate session for the same account immediately. The address on the first device must also work on the second device. Update the server and both clients first.
+
+Keep the QR private and scan only your own code. It works once for up to 60 seconds. Closing the dialog requests revocation. A new code from the same session replaces the previous one. Quick sign-in accepts images only and cannot be triggered by an external link. Use **Пригласить пользователя** to create a different account.
+
 ### Invitations and offline listening
 
 As an administrator, select **Настройки → Пригласить пользователя**. The QR contains the current server address and a single-use code valid for 24 hours. Connect using an address reachable from the recipient’s device before creating the invitation. A loopback address points to the recipient’s own device. Use **Поделиться** on Android to share a PNG, **Копировать QR** on Linux to copy the image, or **Копировать ссылку** on either platform. Share privately. Other apps can register the same custom URI scheme.

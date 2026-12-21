@@ -91,7 +91,7 @@ val LocalInvitationPaste = staticCompositionLocalOf { InvitationPasteHandler() }
 @Composable
 internal actual fun InviteInput(
     enabled: Boolean,
-    receive: (String) -> Unit,
+    receive: (text: String, fromImage: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(receive)
@@ -104,7 +104,7 @@ internal actual fun InviteInput(
             if (content.isDataFlavorSupported(DataFlavor.stringFlavor)) {
                 val text = (content.getTransferData(DataFlavor.stringFlavor) as String).trim()
                 if (text.startsWith("slopify://")) {
-                    current(text)
+                    current(text, false)
                     return true
                 }
             }
@@ -116,7 +116,7 @@ internal actual fun InviteInput(
                         runCatching { readImage(content.getTransferData(DataFlavor.imageFlavor) as Image) }.getOrNull()
                     }
                 reading = false
-                current(result.orEmpty())
+                current(result.orEmpty(), true)
             }
             return true
         } catch (_: Exception) {
@@ -128,7 +128,7 @@ internal actual fun InviteInput(
         handler.action = ::tryPaste
         onDispose { handler.action = null }
     }
-    OutlinedButton(enabled = enabled && !reading, onClick = { if (!tryPaste()) current("") }) {
+    OutlinedButton(enabled = enabled && !reading, onClick = { if (!tryPaste()) current("", false) }) {
         Text(if (reading) "Распознавание…" else "Вставить QR или ссылку")
     }
 }

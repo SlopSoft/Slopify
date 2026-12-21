@@ -93,8 +93,8 @@ pub(crate) fn credentials(
     if !fields.is_empty()
         || username.trim() != username
         || username.chars().any(char::is_control)
-        || !(1..=64).contains(&username.chars().count())
-        || !(15..=128).contains(&password.chars().count())
+        || !(3..=32).contains(&username.chars().count())
+        || !(16..=128).contains(&password.chars().count())
     {
         return Err(invalid);
     }
@@ -116,4 +116,26 @@ pub(crate) async fn hash_password(password: String) -> Result<String, StatusCode
     .await
     .map_err(|_| internal)?
     .map_err(|_| internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_counts_unicode_characters_at_both_limits() {
+        let valid = |name_len, password_len| {
+            credentials(HashMap::from([
+                ("username".into(), "я".repeat(name_len)),
+                ("password".into(), "🎧".repeat(password_len)),
+            ]))
+            .is_ok()
+        };
+        assert!(!valid(2, 16));
+        assert!(valid(3, 16));
+        assert!(valid(32, 128));
+        assert!(!valid(33, 16));
+        assert!(!valid(3, 15));
+        assert!(!valid(3, 129));
+    }
 }

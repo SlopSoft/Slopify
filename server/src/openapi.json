@@ -1512,14 +1512,14 @@
                 "properties": {
                   "username": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
+                    "minLength": 3,
+                    "maxLength": 32,
                     "description": "No control characters or surrounding whitespace."
                   },
                   "password": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 15,
+                    "minLength": 16,
                     "maxLength": 128,
                     "writeOnly": true
                   },
@@ -1598,8 +1598,8 @@
                 "additionalProperties": false,
                 "required": ["username", "password", "code"],
                 "properties": {
-                  "username": { "type": "string", "minLength": 1, "maxLength": 64 },
-                  "password": { "type": "string", "format": "password", "minLength": 15, "maxLength": 128 },
+                  "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+                  "password": { "type": "string", "format": "password", "minLength": 16, "maxLength": 128 },
                   "code": { "type": "string", "format": "uuid" }
                 }
               }

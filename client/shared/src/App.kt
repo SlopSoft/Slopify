@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
 
@@ -284,10 +286,10 @@ fun App(
                         }
 
                         SetupStep.Connect -> {
-                            val canConnect = !busy && address.isNotBlank()
+                            val server = rememberValidation(address) { addressError(address) }
 
                             fun connect() {
-                                if (!canConnect) return
+                                if (busy || !server.check()) return
                                 request {
                                     val target = setupEndpoint(address)
                                     val required = api.registrationRequired(target)
@@ -303,6 +305,8 @@ fun App(
                             OutlinedTextField(
                                 shape = RoundedCornerShape(14.dp),
                                 value = address,
+                                isError = server.error != null,
+                                supportingText = server.supportingText(),
                                 onValueChange = {
                                     address = it
                                     error = null
@@ -313,16 +317,16 @@ fun App(
                                 keyboardActions = KeyboardActions(onGo = { connect() }),
                                 singleLine = true,
                                 enabled = !busy,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = server.modifier().fillMaxWidth(),
                             )
-                            Button(enabled = canConnect, onClick = ::connect, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                            Button(enabled = !busy, onClick = ::connect, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
                                 Text(if (busy) "Подключение…" else "Подключиться")
                             }
                         }
 
                         SetupStep.Register, SetupStep.Invited -> {
                             val invited = step == SetupStep.Invited
-                            CredentialsForm(busy, step) { username, password, code ->
+                            CredentialsForm(busy, step, onEdit = { error = null }) { username, password, code ->
                                 val target = checkNotNull(endpoint)
                                 request {
                                     val created = api.register(target, username, password, code, invited)
@@ -342,7 +346,7 @@ fun App(
 
                         SetupStep.Configured, SetupStep.Created -> {
                             if (step == SetupStep.Created) registrationMessage?.let { Text(it) }
-                            CredentialsForm(busy, step) { username, password, _ ->
+                            CredentialsForm(busy, step, onEdit = { error = null }) { username, password, _ ->
                                 request {
                                     val account = api.login(checkNotNull(endpoint), username, password)
                                     rememberConnection(account)
@@ -382,19 +386,30 @@ fun App(
 private fun CredentialsForm(
     busy: Boolean,
     step: SetupStep,
+    onEdit: () -> Unit,
     submit: (String, String, String) -> Unit,
 ) {
     val register = step == SetupStep.Register || step == SetupStep.Invited
     var username by remember { mutableStateOf("") }
     val password = remember { TextFieldState() }
     val code = remember { TextFieldState() }
-    val canSubmit = !busy && username.isNotBlank() && password.text.isNotEmpty() && (!register || code.text.isNotBlank())
+    val nameField = rememberValidation(username) { usernameError(username, register) }
+    val passwordField = rememberValidation(password.text) { passwordError(password.text, register) }
+    val codeField = if (register) rememberValidation(code.text) { codeError(code.text) } else null
+    LaunchedEffect(password, code) {
+        snapshotFlow { password.text to code.text }.drop(1).collect { onEdit() }
+    }
+    val complete = username.isNotBlank() && password.text.isNotEmpty() && (!register || code.text.isNotBlank())
 
     fun send() {
-        if (canSubmit) submit(username.trim(), password.text.toString(), code.text.trim().toString())
+        if (busy) return
+        val nameValid = nameField.check()
+        val passwordValid = passwordField.check()
+        val codeValid = codeField?.check() ?: true
+        if (nameValid && passwordValid && codeValid) submit(username.trim(), password.text.toString(), code.text.trim().toString())
     }
 
-    val passwordAction = if (register && !canSubmit) ImeAction.Next else ImeAction.Done
+    val passwordAction = if (register && !complete) ImeAction.Next else ImeAction.Done
     val title =
         when (step) {
             SetupStep.Register -> "Первый администратор"
@@ -405,24 +420,25 @@ private fun CredentialsForm(
     OutlinedTextField(
         shape = RoundedCornerShape(14.dp),
         value = username,
-        onValueChange = { username = it },
+        onValueChange = {
+            username = it
+            onEdit()
+        },
+        isError = nameField.error != null,
+        supportingText = nameField.supportingText(if (register) "От 3 до 32 символов" else null),
         label = { Text("Имя пользователя") },
-        keyboardOptions = KeyboardOptions(imeAction = if (canSubmit) ImeAction.Done else ImeAction.Next),
+        keyboardOptions = KeyboardOptions(imeAction = if (complete) ImeAction.Done else ImeAction.Next),
         keyboardActions = KeyboardActions(onDone = { send() }),
         singleLine = true,
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = nameField.modifier().fillMaxWidth(),
     )
     OutlinedSecureTextField(
         shape = RoundedCornerShape(14.dp),
         state = password,
         label = { Text("Пароль") },
-        supportingText =
-            if (register) {
-                { Text("От 15 до 128 символов") }
-            } else {
-                null
-            },
+        isError = passwordField.error != null,
+        supportingText = passwordField.supportingText(if (register) "От 16 до 128 символов" else null),
         textObfuscationMode = TextObfuscationMode.Hidden,
         keyboardOptions =
             KeyboardOptions(
@@ -431,21 +447,23 @@ private fun CredentialsForm(
             ),
         onKeyboardAction = { if (passwordAction == ImeAction.Next) it() else send() },
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = passwordField.modifier().fillMaxWidth(),
     )
-    if (register) {
+    if (codeField != null) {
         OutlinedSecureTextField(
             shape = RoundedCornerShape(14.dp),
             state = code,
+            isError = codeField.error != null,
+            supportingText = codeField.supportingText(),
             label = { Text(if (step == SetupStep.Invited) "Код приглашения" else "Одноразовый код сервера") },
             textObfuscationMode = TextObfuscationMode.Hidden,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             onKeyboardAction = { send() },
             enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = codeField.modifier().fillMaxWidth(),
         )
     }
-    Button(enabled = canSubmit, onClick = ::send, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+    Button(enabled = !busy, onClick = ::send, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(
             when {
                 busy -> "Подождите…"

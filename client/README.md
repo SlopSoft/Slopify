@@ -19,6 +19,8 @@ Enter the HTTPS address of your Slopify server. Local Compose uses `http://127.0
 
 On a fresh server the app asks for a username, password and one-time setup code. Retrieve the code using the command in the [server setup instructions](../server/README.md#регистрация-первого-администратора).
 
+The app checks fields when you leave them, 600 ms after you finish editing a previously checked field, and when you submit. Registration requires a username of 3–32 characters, a password of 16–128 characters and the full 36-character code including hyphens. Only submission contacts the server to verify credentials or a code.
+
 The client remembers the server address and checks the saved session with `GET /session` on startup. If the server is temporarily unreachable, choose **Повторить** to retry or **Скачанные треки** to listen offline. Signing out or receiving HTTP 401 clears the saved session and keeps the address. Passwords and registration codes are never saved.
 
 On Android, the client encrypts the session with an Android Keystore key and keeps it outside backups. Linux requires `libsecret-1.so.0` and an unlocked Secret Service provider such as GNOME Keyring or KWallet for automatic sign-in. Slopify uses libsecret directly through JNA. If secure storage is unavailable, you can still sign in manually.

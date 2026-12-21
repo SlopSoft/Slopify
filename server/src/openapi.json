@@ -1381,6 +1381,23 @@
         }
       }
     },
+    "/session/qr/status": {
+      "post": {
+        "operationId": "quickLoginStatus",
+        "summary": "Check whether this session’s code is still active",
+        "security": [{ "sessionToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuickLoginCode" } } }
+        },
+        "responses": {
+          "204": { "description": "Code still active." },
+          "410": { "description": "Code inactive or not issued by this session." },
+          "401": { "description": "Missing or malformed bearer token." },
+          "422": { "description": "Invalid fields." }
+        }
+      }
+    },
     "/session/qr/revoke": {
       "post": {
         "operationId": "revokeQuickLogin",

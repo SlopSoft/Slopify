@@ -41,8 +41,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
@@ -258,6 +260,29 @@ fun App(
                             val account = checkNotNull(session)
                             val target = checkNotNull(endpoint)
                             quickLogin?.let { login ->
+                                LaunchedEffect(login) {
+                                    while (quickLogin === login) {
+                                        delay(1000)
+                                        val status =
+                                            try {
+                                                api.quickLoginStatus(target, account.token, login.code)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                continue
+                                            }
+                                        when (status) {
+                                            HttpStatusCode.Gone -> {
+                                                if (quickLogin === login) quickLogin = null
+                                                break
+                                            }
+
+                                            HttpStatusCode.NotFound -> {
+                                                break // Older server, keep the countdown.
+                                            }
+                                        }
+                                    }
+                                }
                                 QuickLoginDialog(address, signedInAs, login) {
                                     quickLogin = null
                                     scope.launch {

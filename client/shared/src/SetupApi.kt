@@ -906,6 +906,18 @@ internal class SetupApi {
         }
     }
 
+    suspend fun quickLoginStatus(
+        endpoint: Url,
+        token: String,
+        code: String,
+    ): HttpStatusCode =
+        client
+            .post(apiEndpoint(endpoint, "/session/qr/status")) {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("code", code) }.toString())
+            }.status
+
     suspend fun revokeQuickLogin(
         endpoint: Url,
         token: String,

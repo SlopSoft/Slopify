@@ -67,7 +67,7 @@ Under **Управлять без переноса**, pause, resume, seek, skip,
 
 On a signed-in device, open **Настройки → Быстрый вход**. On the other device, choose **Сканировать QR** in Slopify on Android or paste the QR image on Linux. This opens a separate session for the same account immediately. The address on the first device must also work on the second device. Update the server and both clients first.
 
-Keep the QR private and scan only your own code. It works once for up to 60 seconds. Closing the dialog requests revocation. A new code from the same session replaces the previous one. Quick sign-in accepts images only and cannot be triggered by an external link. Use **Пригласить пользователя** to create a different account.
+Keep the QR private and scan only your own code. It works once for up to 60 seconds. The dialog closes automatically when the server confirms the code is no longer active, usually within a second of sign-in. Closing it manually requests revocation. A new code from the same session replaces the previous one. Quick sign-in accepts images only and cannot be triggered by an external link. Use **Пригласить пользователя** to create a different account.
 
 ### Invitations and offline listening
 

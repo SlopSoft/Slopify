@@ -19,6 +19,7 @@ pub fn routes() -> Router<PgPool> {
     Router::new()
         .route("/session", post(login).get(current).delete(logout))
         .route("/session/qr", post(issue_qr))
+        .route("/session/qr/status", post(qr_status))
         .route("/session/qr/revoke", post(revoke_qr))
         .route("/session/qr/redeem", post(redeem_qr))
         .layer(DefaultBodyLimit::max(4096))
@@ -92,6 +93,29 @@ fn qr_code(mut fields: HashMap<String, String>) -> Result<String, StatusCode> {
         .remove("code")
         .filter(|code| fields.is_empty() && code.len() == 36)
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)
+}
+
+async fn qr_status(
+    State(pool): State<PgPool>,
+    headers: HeaderMap,
+    Json(fields): Json<HashMap<String, String>>,
+) -> Result<StatusCode, StatusCode> {
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions
+         WHERE token_hash = sha256(convert_to($1,'UTF8'))
+         AND quick_login_hash = sha256(convert_to($2,'UTF8'))
+         AND quick_login_until > now() AND expires_at > now())",
+    )
+    .bind(bearer(&headers)?)
+    .bind(qr_code(fields)?)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(if active {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::GONE
+    })
 }
 
 async fn revoke_qr(
@@ -266,8 +290,17 @@ mod tests {
             issue_qr(state.clone(), auth(&"b".repeat(64))).await,
             Err(StatusCode::UNAUTHORIZED)
         ));
+        let status = |code| qr_status(state.clone(), headers.clone(), code);
         let old = issue().await;
         let fresh = issue().await;
+        assert_eq!(status(old.clone()).await.unwrap(), StatusCode::GONE);
+        assert_eq!(status(fresh.clone()).await.unwrap(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            qr_status(state.clone(), auth(&"b".repeat(64)), fresh.clone())
+                .await
+                .unwrap(),
+            StatusCode::GONE
+        );
         assert!(matches!(
             redeem(old.clone()).await,
             Err(StatusCode::UNAUTHORIZED)
@@ -275,7 +308,8 @@ mod tests {
         revoke_qr(state.clone(), headers.clone(), old)
             .await
             .unwrap();
-        let (one, two) = tokio::join!(redeem(fresh.clone()), redeem(fresh));
+        let (one, two) = tokio::join!(redeem(fresh.clone()), redeem(fresh.clone()));
+        assert_eq!(status(fresh).await.unwrap(), StatusCode::GONE);
         let success = match (one, two) {
             (Ok(response), Err(StatusCode::UNAUTHORIZED))
             | (Err(StatusCode::UNAUTHORIZED), Ok(response)) => response,
@@ -301,6 +335,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        assert_eq!(status(expired.clone()).await.unwrap(), StatusCode::GONE);
         assert!(matches!(
             redeem(expired).await,
             Err(StatusCode::UNAUTHORIZED)

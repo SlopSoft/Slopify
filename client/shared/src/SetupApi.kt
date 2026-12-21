@@ -140,7 +140,11 @@ internal fun onlineResults(body: String): OnlineResults {
     return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)
 }
 
-internal val onlineId = Regex("youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}")
+internal val onlineId =
+    Regex(
+        "youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}|" +
+            "artist/UC[A-Za-z0-9_-]{22}|album/MPRE[A-Za-z0-9_-]{1,60}",
+    )
 private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
 internal sealed interface TrackAudio {
@@ -665,7 +669,10 @@ internal class SetupApi {
         token: String,
         track: SearchTrack,
     ): ByteArray? {
-        if (track.id.startsWith("youtube_music/") || (track.kind == SearchKind.Artist && track.coverUrl.isEmpty())) {
+        if (track.id.startsWith("youtube_music/") ||
+            track.id.startsWith("album/MPRE") ||
+            (track.kind == SearchKind.Artist && track.coverUrl.isEmpty())
+        ) {
             return cover(endpoint, token, "/search/${track.id}/cover")
         }
         if (!yandexCover.matches(track.coverUrl)) return null

@@ -585,6 +585,10 @@ async fn thumbnail(
             thumbnail.video_id = id;
             MAX_THUMBNAIL_BYTES
         }
+        "album" | "artist" if online::youtube_collection(&provider, &id) => {
+            thumbnail.browse_id = id;
+            artists::LIMIT
+        }
         "artist" if catalog_id(&id) => {
             thumbnail.yandex_artist = id;
             artists::LIMIT
@@ -693,10 +697,12 @@ fn yandex_ids(key: &str) -> Option<(&str, &str)> {
 }
 
 fn video_id(id: &str) -> bool {
-    id.len() == 11
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    id.len() == 11 && youtube_id_chars(id)
+}
+
+fn youtube_id_chars(id: &str) -> bool {
+    id.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn busy(_: tokio::sync::TryAcquireError) -> StatusCode {

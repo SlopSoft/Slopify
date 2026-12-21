@@ -618,14 +618,14 @@
     "/search/online": {
       "post": {
         "operationId": "searchOnline",
-        "summary": "Search YouTube Music and Yandex Music or list tracks for a Yandex album or artist",
+        "summary": "Search YouTube Music and Yandex Music or list tracks for an album or artist from either service",
         "security": [{ "sessionToken": [] }],
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": {
             "type": "object", "required": ["query"],
             "properties": {
-              "query": { "type": "string", "minLength": 1, "maxLength": 150, "description": "Search text or numeric album or artist ID." },
+              "query": { "type": "string", "minLength": 1, "maxLength": 150, "description": "Search text, numeric Yandex Music ID or YouTube Music browse ID (MPRE for albums, UC for artists)." },
               "kind": { "type": "string", "enum": ["all", "album", "artist"], "default": "all" }
             }
           } } }
@@ -640,7 +640,7 @@
                 "results": { "type": "array", "items": {
                   "type": "object", "required": ["id", "title", "artist", "source"],
                   "properties": {
-                    "id": { "type": "string", "pattern": "^(youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(album|artist)/[0-9]{1,32})$" },
+                    "id": { "type": "string", "pattern": "^(youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(album|artist)/[0-9]{1,32}|artist/UC[A-Za-z0-9_-]{22}|album/MPRE[A-Za-z0-9_-]{1,60})$" },
                     "title": { "type": "string" },
                     "artist": { "type": "string" },
                     "album": { "type": "string" },
@@ -907,14 +907,30 @@
         }
       }
     },
+    "/search/album/{id}/cover": {
+      "get": {
+        "operationId": "getYoutubeMusicAlbumCover",
+        "summary": "Get a YouTube Music album cover",
+        "security": [{ "sessionToken": [] }],
+        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string", "pattern": "^MPRE[A-Za-z0-9_-]{1,60}$" } }],
+        "responses": {
+          "200": { "description": "Release artwork.", "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
+          "401": { "description": "Missing or expired session." },
+          "404": { "description": "No artwork available." },
+          "422": { "description": "Invalid provider ID." },
+          "503": { "description": "Downloader unavailable." },
+          "504": { "description": "Request timed out." }
+        }
+      }
+    },
     "/search/artist/{id}/cover": {
       "get": {
         "operationId": "getLatestArtistCover",
-        "summary": "Get the newest available release cover for a Yandex Music artist without a photo",
+        "summary": "Get a YouTube Music artist photo or the latest Yandex Music release cover",
         "security": [{ "sessionToken": [] }],
-        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,32}$" } }],
+        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string", "pattern": "^([0-9]{1,32}|UC[A-Za-z0-9_-]{22})$" } }],
         "responses": {
-          "200": { "description": "Release artwork.", "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
+          "200": { "description": "Artist artwork.", "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
           "401": { "description": "Missing or expired session." },
           "404": { "description": "No artwork available." },
           "422": { "description": "Invalid provider ID." },

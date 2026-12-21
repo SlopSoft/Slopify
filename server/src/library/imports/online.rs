@@ -2,6 +2,15 @@ use std::collections::HashSet;
 
 use super::*;
 
+pub(super) fn youtube_collection(kind: &str, id: &str) -> bool {
+    let valid = match kind {
+        "artist" => id.starts_with("UC") && id.len() == 24,
+        "album" => id.starts_with("MPRE") && (5..=64).contains(&id.len()),
+        _ => false,
+    };
+    valid && youtube_id_chars(id)
+}
+
 pub(super) async fn search(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
@@ -11,14 +20,18 @@ pub(super) async fn search(
     let (account, _) = music_session(&pool, &headers).await?;
     let mut request = search_request(&fields, account)?;
     let kind = fields.get("kind").map_or("all", String::as_str);
-    match kind {
-        "all" => (),
-        "artist" | "album" if catalog_id(&request.get_ref().query) => (),
-        _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+    let query = &request.get_ref().query;
+    let youtube_only = youtube_collection(kind, query);
+    let yandex_only = matches!(kind, "artist" | "album") && catalog_id(query);
+    if kind != "all" && !youtube_only && !yandex_only {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     request.get_mut().kind = kind.to_owned();
     let _permit = imports.searches.try_acquire().map_err(busy)?;
     let yandex = async {
+        if youtube_only {
+            return Ok(vec![]);
+        }
         request.get_mut().credential = credential(&pool, &imports, account).await?;
         imports
             .downloader
@@ -29,15 +42,17 @@ pub(super) async fn search(
             .map_err(upstream)
     };
     let youtube_music = async {
-        if kind != "all" {
-            return Ok(vec![]);
+        if yandex_only {
+            return Ok(proto::SearchResponse::default());
         }
+        let mut youtube = search_request(&fields, account)?;
+        youtube.get_mut().kind = kind.to_owned();
         imports
             .downloader
             .clone()
-            .search(search_request(&fields, account)?)
+            .search(youtube)
             .await
-            .map(|r| r.into_inner().results)
+            .map(tonic::Response::into_inner)
             .map_err(upstream)
     };
     let (music, videos) = tokio::join!(
@@ -51,6 +66,11 @@ pub(super) async fn search(
     {
         return Err(*status);
     }
+    if let Err(status) = &videos
+        && youtube_only
+    {
+        return Err(*status);
+    }
     let missing = if music.is_err() {
         "Яндекс Музыка"
     } else if videos.is_err() {
@@ -58,7 +78,11 @@ pub(super) async fn search(
     } else {
         ""
     };
-    let results = merge(music.unwrap_or_default(), videos.unwrap_or_default());
+    let youtube = videos.unwrap_or_default();
+    let mut results = merge(music.unwrap_or_default(), youtube.results);
+    if kind == "all" {
+        append_collections(&mut results, youtube.collections);
+    }
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(HashMap::from([
@@ -66,6 +90,31 @@ pub(super) async fn search(
             ("unavailable", missing.into()),
         ])),
     ))
+}
+
+fn append_collections(results: &mut Vec<JsonValue>, collections: Vec<proto::MusicCollection>) {
+    let mut seen = HashSet::new();
+    for item in collections {
+        let key = item.browse_id;
+        let kind = if key.starts_with("UC") {
+            "artist"
+        } else {
+            "album"
+        };
+        if !youtube_collection(kind, &key) || item.title.is_empty() || !seen.insert(key.clone()) {
+            continue;
+        }
+        results.push(JsonValue::Object(
+            [
+                ("id".into(), format!("{kind}/{key}").into()),
+                ("title".into(), item.title.into()),
+                ("artist".into(), item.artist.into()),
+                ("source".into(), "YouTube Music".into()),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+    }
 }
 
 fn normalized(value: &str) -> String {
@@ -210,6 +259,28 @@ mod tests {
             ..song.clone()
         };
         assert_eq!(merge(vec![song, other], vec![video]).len(), 3);
+    }
+
+    #[test]
+    fn keeps_distinct_youtube_collections_and_validates_their_routes() {
+        let album = proto::MusicCollection {
+            browse_id: "MPREb_nIXBtlD5Ypv".into(),
+            title: "Плохие манеры".into(),
+            artist: "Сметана band".into(),
+        };
+        let artist = proto::MusicCollection {
+            browse_id: "UCQB9NNm7dgfuGWzBHI86mVw".into(),
+            title: album.artist.clone(),
+            ..Default::default()
+        };
+        assert!(!youtube_collection("artist", &album.browse_id));
+        assert!(!youtube_collection("album", &artist.browse_id));
+        assert!(!youtube_collection("album", "MPRE../a"));
+        let mut results = Vec::new();
+        append_collections(&mut results, vec![album.clone(), artist, album]);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["id"], "album/MPREb_nIXBtlD5Ypv");
+        assert_eq!(results[1]["id"], "artist/UCQB9NNm7dgfuGWzBHI86mVw");
     }
 
     #[test]

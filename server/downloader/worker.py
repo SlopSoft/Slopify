@@ -20,9 +20,11 @@ import grpc
 from cryptography.exceptions import InvalidTag
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import HTTPError, RequestError
+from yt_dlp.utils import ExtractorError
 
 import catalog
 import lyrics
+import music_search
 import playlists
 from login import MusicLogin
 from vault import Vault
@@ -323,6 +325,8 @@ class Downloader(service.DownloaderServicer):
         self.vault = vault
         self.proxy = proxy
         self.google = playlists.GoogleLogin(vault)
+        self.artwork = {}
+        self.artwork_lock = Lock()
         self.logins = {}
         self.logins_lock = Lock()
         self.yandex_downloads = BoundedSemaphore(2)
@@ -399,11 +403,20 @@ class Downloader(service.DownloaderServicer):
         query = request.query.strip()
         if not 1 <= len(query) <= 150 or not query.isprintable():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid search query")
+        payload = {"query": query, "proxy": self.proxy}
+        if request.kind:
+            if request.kind != "all" and not (
+                music_search.BROWSE_ID.fullmatch(query)
+                and ((request.kind == "album" and query.startswith("MPRE"))
+                     or (request.kind == "artist" and query.startswith("UC")))
+            ):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music collection")
+            payload["kind"] = request.kind
         deadline = time.monotonic() + 10
         self.require_proxy(context)
         data = json.loads(run(
             context, deadline, sys.executable, str(Path(__file__).with_name("music_search.py")),
-            input_data=json.dumps({"query": query, "proxy": self.proxy}).encode(), capture=True,
+            input_data=json.dumps(payload).encode(), capture=True,
         ))
         results = []
         seen = set()
@@ -416,14 +429,27 @@ class Downloader(service.DownloaderServicer):
                 isinstance(video_id, str)
                 and VIDEO_ID.fullmatch(video_id)
                 and video_id not in seen
-                and isinstance(duration, (int, float))
-                and 0 < duration <= MAX_DURATION
+                # Artist previews can omit durations. Download still checks the actual duration.
+                and ((request.kind == "artist" and duration is None)
+                     or (isinstance(duration, (int, float)) and 0 < duration <= MAX_DURATION))
             ):
                 seen.add(video_id)
                 results.append(messages.SearchResult(
-                    video_id=video_id, title=title(entry), artist=artist(entry), duration_ms=round(duration * 1000),
+                    video_id=video_id, title=title(entry), artist=artist(entry), duration_ms=round((duration or 0) * 1000),
                 ))
-        return messages.SearchResponse(results=results)
+        response = messages.SearchResponse(results=results)
+        for item in data.get("collections", []):
+            key = item["id"]
+            if not music_search.BROWSE_ID.fullmatch(key) or not item["title"]:
+                continue
+            response.collections.add(browse_id=key, title=label(item["title"], ""), artist=label(item["artist"], ""))
+            # Only retain URLs validated by music_release.cover_url, never arbitrary client URLs.
+            if item.get("cover"):
+                with self.artwork_lock:
+                    self.artwork[key] = item["cover"]
+                    if len(self.artwork) > 1024:
+                        self.artwork.pop(next(iter(self.artwork)))
+        return response
 
     def SearchYandex(self, request, context):
         query = request.query.strip()
@@ -486,22 +512,33 @@ class Downloader(service.DownloaderServicer):
             if not image:
                 context.abort(grpc.StatusCode.NOT_FOUND, "No release cover")
             return messages.ThumbnailResponse(jpeg=image)
-        if not VIDEO_ID.fullmatch(request.video_id):
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music video ID")
+        if music_search.BROWSE_ID.fullmatch(request.browse_id):
+            with self.artwork_lock:
+                url = self.artwork.get(request.browse_id)
+            limit = MAX_PHOTO_BYTES
+        elif VIDEO_ID.fullmatch(request.video_id):
+            url = f"https://i.ytimg.com/vi/{request.video_id}/mqdefault.jpg"
+            limit = MAX_THUMBNAIL_BYTES
+        else:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid YouTube Music ID")
         self.require_proxy(context)
-        url = f"https://i.ytimg.com/vi/{request.video_id}/mqdefault.jpg"
         try:
-            with YoutubeDL({"proxy": self.proxy, "socket_timeout": 4, "quiet": True}, auto_init=False) as ydl:
+            with YoutubeDL({"proxy": self.proxy, "socket_timeout": 4, "quiet": True,
+                            "extractor_retries": 0, "cachedir": False}, auto_init=False) as ydl:
+                if not url:
+                    url = music_search.collection_cover(music_search.SongSearch(ydl), request.browse_id)
+                if not url:
+                    context.abort(grpc.StatusCode.NOT_FOUND, "No artwork available")
                 with ydl.urlopen(url) as response:
-                    jpeg = response.read(MAX_THUMBNAIL_BYTES + 1)
+                    jpeg = response.read(limit + 1)
         except HTTPError as error:
             error.close()
             if error.status == 404:
                 context.abort(grpc.StatusCode.NOT_FOUND, "YouTube Music did not return a thumbnail")
             context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music thumbnail request failed")
-        except RequestError:
+        except (RequestError, ExtractorError, KeyError, IndexError):
             context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music thumbnail request failed")
-        if len(jpeg) > MAX_THUMBNAIL_BYTES or not jpeg.startswith(b"\xff\xd8\xff"):
+        if len(jpeg) > limit or not jpeg.startswith(b"\xff\xd8\xff"):
             context.abort(grpc.StatusCode.UNAVAILABLE, "Invalid YouTube Music thumbnail")
         return messages.ThumbnailResponse(jpeg=jpeg)
 

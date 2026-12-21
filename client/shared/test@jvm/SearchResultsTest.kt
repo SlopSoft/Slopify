@@ -26,6 +26,22 @@ class SearchResultsTest {
         }
 
     @Test
+    fun showsMatchesFromBothCatalogsAndRanksArtistWithAlbum() =
+        runBlocking {
+            val albums = (1..5).map { SearchTrack("album/$it", "Плохие манеры", "Другой", "Яндекс Музыка") }
+            val release = SearchTrack("album/MPREb_nIXBtlD5Ypv", "Плохие манеры", "Сметана band", "YouTube Music")
+
+            suspend fun hits(query: String): List<SearchHit> {
+                val results = SearchResults(query)
+                results.load({ emptyList() }, { OnlineResults(albums + release, "") })
+                return results.sections(emptyList()).getValue(SearchKind.Album)
+            }
+            assertEquals(release.id, hits("Плохие манеры")[1].key)
+            assertEquals(release.id, hits("Сметана band Плохие манеры").first().key)
+            assertEquals(release.id, hits("Плохие манеры Сметана band").first().key)
+        }
+
+    @Test
     fun libraryIsUsableWhileOnlineSearchIsPendingOrUnavailable() =
         runBlocking {
             val results = SearchResults("Лето")

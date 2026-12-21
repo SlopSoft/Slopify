@@ -46,15 +46,33 @@ def cover_url(header, crop=False):
             return match[1] + ("=w600-h600-c-l90-rj" if crop else "=w600-h600-l90-rj")
 
 
-def release(ie, video_id, artist=None):
-    config = ie._download_ytcfg("web_music", video_id)
+def music_api(ie, item_id):
+    config = ie._download_ytcfg("web_music", item_id)
 
     def fetch(endpoint, **query):
         return ie._extract_response(
-            item_id=video_id, ep=endpoint, query=query, default_client="web_music", ytcfg=config,
+            item_id=item_id, ep=endpoint, query=query, default_client="web_music", ytcfg=config,
             headers=ie.generate_api_headers(ytcfg=config, default_client="web_music"),
         )
 
+    return fetch
+
+
+def artist_cover(ie, page, artist=None):
+    for field in ("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"):
+        header = page.get("header", {}).get(field, {})
+        if header and (not artist or (ie._get_text(header, "title") or "").casefold() == artist.casefold()):
+            return (cover_url({"thumbnail": header.get("foregroundThumbnail")}, crop=True)
+                    or cover_url(header, crop=True))
+
+
+def album_header(album):
+    sections = album["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]
+    return sections[0]["musicResponsiveHeaderRenderer"]
+
+
+def release(ie, video_id, artist=None):
+    fetch = music_api(ie, video_id)
     queue = fetch("next", videoId=video_id)
     entries = traverse_obj(queue, (
         "contents", "singleColumnMusicWatchNextResultsRenderer", "tabbedRenderer",
@@ -70,21 +88,14 @@ def release(ie, video_id, artist=None):
                     and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", browse_id(run))}
         if len(channels) != 1:
             return None
-        page = fetch("browse", browseId=channels.pop())
-        for field in ("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"):
-            header = page.get("header", {}).get(field, {})
-            if (ie._get_text(header, "title") or "").casefold() == artist.casefold():
-                return (cover_url({"thumbnail": header.get("foregroundThumbnail")}, crop=True)
-                        or cover_url(header, crop=True))
-        return None
+        return artist_cover(ie, fetch("browse", browseId=channels.pop()), artist)
     artists = [run["text"] for run in runs if browse_id(run).startswith("UC")]
     albums = {browse_id(run) for run in runs if browse_id(run).startswith("MPRE")}
     if len(albums) != 1 or not artists:
         return None
     album = fetch("browse", browseId=albums.pop())["contents"]["twoColumnBrowseResultsRenderer"]
     number = track_number(album, video_id)
-    sections = album["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]
-    header = sections[0]["musicResponsiveHeaderRenderer"]
+    header = album_header(album)
     year = next((int(run["text"]) for run in header["subtitle"]["runs"] if re.fullmatch(r"[1-9]\d{3}", run["text"])), None)
     title = ie._get_text(song, "title")
     name = ie._get_text(header, "title")

@@ -112,14 +112,30 @@ internal fun SearchResults.sections(albums: List<LibraryAlbum>): Map<SearchKind,
                     if (artist.contains(query, ignoreCase = true) && artists.add(artist)) add(SearchHit.Artist(artist))
                 }
             }
-            online.forEach { add(SearchHit.Online(it)) }
+            // Keep each service's first album and artist visible in collapsed sections.
+            val collections = online.filter { it.kind != SearchKind.Track }.groupBy { it.kind to it.source }
+            for (index in 0 until (collections.values.maxOfOrNull { it.size } ?: 0)) {
+                for (items in collections.values) {
+                    items.getOrNull(index)?.let { add(SearchHit.Online(it)) }
+                }
+            }
+            online.filter { it.kind == SearchKind.Track }.forEach { add(SearchHit.Online(it)) }
         }
 
     fun rank(hit: SearchHit) =
         when {
             hit.title.equals(query, ignoreCase = true) -> 0
+
+            hit is SearchHit.Online &&
+                (
+                    "${hit.item.artist} ${hit.title}".equals(query, ignoreCase = true) ||
+                        "${hit.title} ${hit.item.artist}".equals(query, ignoreCase = true)
+                ) -> 0
+
             hit.title.startsWith(query, ignoreCase = true) -> 1
+
             hit.title.contains(query, ignoreCase = true) -> 2
+
             else -> 3
         }
 

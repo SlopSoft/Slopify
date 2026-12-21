@@ -26,6 +26,13 @@ message SearchRequest {
 
 message SearchResponse {
   repeated SearchResult results = 1;
+  repeated MusicCollection collections = 2;
+}
+
+message MusicCollection {
+  string browse_id = 1;
+  string title = 2;
+  string artist = 3;
 }
 
 message SearchResult {
@@ -56,6 +63,7 @@ message ArtistPhotoRequest {
 message ThumbnailRequest {
   string video_id = 1;
   string yandex_artist = 2;
+  string browse_id = 3;
 }
 
 message ThumbnailResponse {

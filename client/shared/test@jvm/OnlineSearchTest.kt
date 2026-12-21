@@ -175,6 +175,14 @@ class OnlineSearchTest {
     }
 
     @Test
+    fun youtubeCollectionsUseTypedBrowseIds() {
+        val body = response.replace("artist/1", "artist/UCQB9NNm7dgfuGWzBHI86mVw").replace("album/2", "album/MPREb_nIXBtlD5Ypv")
+        assertEquals(listOf(SearchKind.Artist, SearchKind.Album, SearchKind.Track), onlineResults(body).items.map { it.kind })
+        assertFailsWith<IllegalArgumentException> { onlineResults(body.replace("album/MPRE", "artist/MPRE")) }
+        assertFailsWith<IllegalArgumentException> { onlineResults(body.replace("album/MPRE", "album/MPRE../")) }
+    }
+
+    @Test
     fun mergedTrackKeepsBothPlatformsWhenUsingFallback() {
         val track = onlineResults(response).items.last()
         assertEquals(setOf("yandex_music", "youtube_music"), track.providers)

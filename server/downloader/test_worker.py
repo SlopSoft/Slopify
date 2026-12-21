@@ -123,6 +123,63 @@ class MusicSearchTests(unittest.TestCase):
             video_id="abcdefghijk", title="Song", artist="Artist", duration_ms=137000,
         ))
 
+    def test_collection_search_and_proxied_artwork(self):
+        channel = "UC" + "a" * 22
+
+        def link(key):
+            return {"navigationEndpoint": {"browseEndpoint": {"browseId": key}}}
+
+        def column(name, key):
+            return {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": name, **link(key)}]}}}
+
+        def row(key, title):
+            images = [{"url": "https://lh3.googleusercontent.com/person=w60-h60-p-l90-rj"}]
+            return {"musicResponsiveListItemRenderer": {
+                **link(key), "flexColumns": [column(title, ""), column("Artist", channel)],
+                "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": images}}},
+            }}
+
+        shelf = {"musicShelfRenderer": {"contents": [row(channel, "Artist"), row("MPRE1", "Album"), row("../bad", "Bad")]}}
+        page = {"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {
+            "content": {"sectionListRenderer": {"contents": [shelf]}},
+        }}]}}}
+        proxy = "http://proxy.example:3128"
+        with patch("music_search.music_api") as api:
+            api.return_value.return_value = page
+            items = music_search.collections("Artist", proxy, "artists")
+        self.assertEqual([c["id"] for c in items], [channel, "MPRE1"])
+        self.assertEqual(items[1]["artist"], "Artist")
+        service = Downloader(proxy, test_vault())
+        with patch("worker.run", return_value=json.dumps({"collections": items})):
+            response = service.Search(messages.SearchRequest(query="Artist", kind="all"), Mock())
+        self.assertEqual(response.collections[0].browse_id, channel)
+        with patch("worker.YoutubeDL") as client:
+            ydl = client.return_value.__enter__.return_value
+            ydl.urlopen.return_value.__enter__.return_value.read.return_value = b"\xff\xd8\xffimage"
+            service.Thumbnail(messages.ThumbnailRequest(browse_id=channel), Mock())
+            ydl.urlopen.assert_called_once_with("https://lh3.googleusercontent.com/person=w600-h600-c-l90-rj")
+            self.assertEqual(client.call_args.args[0]["proxy"], proxy)
+
+    def test_artist_expands_top_songs_and_falls_back_to_preview(self):
+        def page(shelf):
+            section = {"sectionListRenderer": {"contents": [shelf]}}
+            return {"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": section}}]}}}
+
+        artist = page({"musicShelfRenderer": {"contents": ["preview"],
+                       "bottomEndpoint": {"browseEndpoint": {"browseId": "VL123", "params": "p"}}}})
+        fetch = Mock(return_value=page({"musicPlaylistShelfRenderer": {"contents": list(range(75))}}))
+        self.assertEqual(music_search.artist_songs(fetch, artist), list(range(50)))
+        fetch.assert_called_once_with("browse", browseId="VL123", params="p")
+        fetch.side_effect = music_search.ExtractorError("Unavailable")
+        self.assertEqual(music_search.artist_songs(fetch, artist), ["preview"])
+
+    def test_partial_search_keeps_other_sections(self):
+        with (
+            patch("music_search.songs", return_value=[{"id": "abcdefghijk"}]),
+            patch("music_search.collections", side_effect=music_search.ExtractorError("Unavailable")),
+        ):
+            self.assertEqual(music_search.search("Artist", "proxy", "all")["entries"], [{"id": "abcdefghijk"}])
+
 
 class ReleaseTests(unittest.TestCase):
     def test_release_uses_song_credits_and_counts_tracks_across_discs(self):
@@ -161,6 +218,14 @@ class ReleaseTests(unittest.TestCase):
                 "title": "Song", "artists": ["First", "Second"], "album_artists": ["First"], "album": "Release",
                 "number": 2, "year": 2024, "cover": None,
             })
+        item.update(playlistItemData={"videoId": "other_video"},
+                    flexColumns=[{"musicResponsiveListItemFlexColumnRenderer": {"text": text("Song")}}],
+                    fixedColumns=[{"musicResponsiveListItemFixedColumnRenderer": {"text": text("3:28")}}])
+        with patch("music_search.music_api") as api:
+            api.return_value.return_value = {"contents": {"twoColumnBrowseResultsRenderer": album}}
+            self.assertEqual(music_search.tracks(ie, "MPRE1"), [
+                {"id": "abcdefghijk", "title": "Song", "artist": "First", "duration": 208},
+            ])
         self.assertIsNone(music_release.track_number(album, "not-found"))
         discs.append(shelf({"playlistItemData": {"videoId": "abcdefghijk"}}))
         self.assertIsNone(music_release.track_number(album, "abcdefghijk"))

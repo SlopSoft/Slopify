@@ -25,3 +25,14 @@ android-release:
 		--v4-signing-enabled false --out "$(RELEASE_APK).tmp" "$(UNSIGNED_APK)"
 	"$(APKSIGNER)" verify --print-certs "$(RELEASE_APK).tmp"
 	mv "$(RELEASE_APK).tmp" "$(RELEASE_APK)"
+
+.PHONY: install-desktop
+XDG_DATA_HOME ?= $(HOME)/.local/share
+install-desktop: desktop-release
+	install -Dm644 "$(RELEASE_JAR)" "$(XDG_DATA_HOME)/slopify/Slopify.jar"
+	mkdir -p "$(XDG_DATA_HOME)/applications"
+	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Slopify' \
+		'Exec=java --enable-native-access=ALL-UNNAMED -jar "$(XDG_DATA_HOME)/slopify/Slopify.jar" %u' \
+		'MimeType=x-scheme-handler/slopify;' 'Categories=AudioVideo;Audio;' \
+		> "$(XDG_DATA_HOME)/applications/slopify.desktop"
+	xdg-mime default slopify.desktop x-scheme-handler/slopify

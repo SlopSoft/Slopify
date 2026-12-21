@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,7 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
 
@@ -56,6 +57,7 @@ private enum class SetupStep { Restore, Connect, Register, Invited, Created, Con
 @DevelopmentEntryPoint
 fun App(
     desktop: Boolean = false,
+    invitations: Flow<String> = emptyFlow(),
     onAccentChanged: (Int) -> Unit = {},
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
 ) {
@@ -71,7 +73,8 @@ fun App(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var registrationMessage by remember { mutableStateOf<String?>(null) }
-    var inviteCode by remember { mutableStateOf<String?>(null) }
+    var outgoing by remember { mutableStateOf<Invitation?>(null) }
+    var incoming by remember { mutableStateOf<Invitation?>(null) }
     var offline by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf(emptyList<DownloadedTrack>()) }
     var colors by remember { mutableStateOf(ThemeColors()) }
@@ -130,7 +133,7 @@ fun App(
     suspend fun finishSession(expired: Boolean = false) {
         session = null
         signedInAs = ""
-        inviteCode = null
+        outgoing = null
         step = SetupStep.Configured
         if (expired) error = "Сессия истекла. Войдите снова."
         rememberConnection()
@@ -194,6 +197,37 @@ fun App(
 
     LaunchedEffect(storage) { restore() }
 
+    fun acceptInvite(text: String) {
+        if (busy || offline || session != null || step == SetupStep.Restore) return
+        val invite = parseInvitation(text)
+        if (invite == null) {
+            error = INVALID_INVITE
+            return
+        }
+        address = invite.server
+        endpoint = setupEndpoint(address)
+        incoming = invite
+        error = null
+        editingTheme = false
+        step = SetupStep.Invited
+    }
+
+    // Defer cold-start links until a saved session has been checked.
+    if (step != SetupStep.Restore) {
+        LaunchedEffect(invitations) { invitations.collect { if (it.isNotEmpty()) acceptInvite(it) } }
+    }
+
+    suspend fun signIn(
+        username: String,
+        password: String,
+    ) {
+        val account = api.login(checkNotNull(endpoint), username, password)
+        rememberConnection(account)
+        session = account
+        signedInAs = username
+        step = SetupStep.SignedIn
+    }
+
     MaterialTheme(colorScheme = colors.scheme()) {
         if (editingTheme) {
             AlertDialog(
@@ -205,19 +239,7 @@ fun App(
                 },
             )
         }
-        inviteCode?.let { code ->
-            AlertDialog(
-                onDismissRequest = { inviteCode = null },
-                title = { Text("Код приглашения") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Передайте код пользователю. Он действует 24 часа и подходит для одной регистрации.")
-                        SelectionContainer { Text(code) }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { inviteCode = null }) { Text("Закрыть") } },
-            )
-        }
+        outgoing?.let { InviteDialog(it) { outgoing = null } }
         Surface(modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().safeContentPadding(), contentAlignment = Alignment.Center) {
                 if (offline || step == SetupStep.SignedIn) {
@@ -245,7 +267,7 @@ fun App(
                                     busy = busy,
                                     error = error,
                                     themeFields = themeFields,
-                                    onInvite = { request { inviteCode = api.invite(target, account.token) } },
+                                    onInvite = { request { outgoing = Invitation(address, api.invite(target, account.token)) } },
                                     onLogout = {
                                         request {
                                             finishSession()
@@ -326,18 +348,23 @@ fun App(
 
                         SetupStep.Register, SetupStep.Invited -> {
                             val invited = step == SetupStep.Invited
-                            CredentialsForm(busy, step, onEdit = { error = null }) { username, password, code ->
-                                val target = checkNotNull(endpoint)
-                                request {
-                                    val created = api.register(target, username, password, code, invited)
-                                    rememberConnection()
-                                    registrationMessage =
-                                        if (invited) "Учётная запись создана." else "Учётная запись администратора создана."
-                                    step = if (created) SetupStep.Created else SetupStep.Configured
+                            key(step, incoming) {
+                                CredentialsForm(busy, step, incoming, onEdit = { error = null }) { username, password, code ->
+                                    val target = checkNotNull(endpoint)
+                                    request {
+                                        val created = api.register(target, username, password, code, invited)
+                                        rememberConnection()
+                                        incoming = null
+                                        registrationMessage =
+                                            if (invited) "Учётная запись создана." else "Учётная запись администратора создана."
+                                        step = if (created) SetupStep.Created else SetupStep.Configured
+                                        if (invited && created) signIn(username, password)
+                                    }
                                 }
                             }
                             if (invited) {
                                 TextButton(enabled = !busy, onClick = {
+                                    incoming = null
                                     step = SetupStep.Configured
                                     error = null
                                 }) { Text("Ко входу") }
@@ -347,13 +374,7 @@ fun App(
                         SetupStep.Configured, SetupStep.Created -> {
                             if (step == SetupStep.Created) registrationMessage?.let { Text(it) }
                             CredentialsForm(busy, step, onEdit = { error = null }) { username, password, _ ->
-                                request {
-                                    val account = api.login(checkNotNull(endpoint), username, password)
-                                    rememberConnection(account)
-                                    session = account
-                                    signedInAs = username
-                                    step = SetupStep.SignedIn
-                                }
+                                request { signIn(username, password) }
                             }
                             TextButton(enabled = !busy, onClick = {
                                 step = SetupStep.Invited
@@ -363,13 +384,19 @@ fun App(
 
                         SetupStep.SignedIn -> {}
                     }
+                    if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created ||
+                        step == SetupStep.Invited
+                    ) {
+                        InviteInput(!busy, ::acceptInvite)
+                    }
                     if (downloads.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (step != SetupStep.Connect && address.isNotBlank()) {
-                        Text(address, style = MaterialTheme.typography.bodySmall)
+                        if (incoming == null) Text(address, style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = !busy, onClick = {
+                            incoming = null
                             step = SetupStep.Connect
                             error = null
                         }) {
@@ -386,13 +413,14 @@ fun App(
 private fun CredentialsForm(
     busy: Boolean,
     step: SetupStep,
+    invite: Invitation? = null,
     onEdit: () -> Unit,
     submit: (String, String, String) -> Unit,
 ) {
     val register = step == SetupStep.Register || step == SetupStep.Invited
     var username by remember { mutableStateOf("") }
     val password = remember { TextFieldState() }
-    val code = remember { TextFieldState() }
+    val code = remember { TextFieldState(invite?.code.orEmpty()) }
     val nameField = rememberValidation(username) { usernameError(username, register) }
     val passwordField = rememberValidation(password.text) { passwordError(password.text, register) }
     val codeField = if (register) rememberValidation(code.text) { codeError(code.text) } else null
@@ -409,7 +437,7 @@ private fun CredentialsForm(
         if (nameValid && passwordValid && codeValid) submit(username.trim(), password.text.toString(), code.text.trim().toString())
     }
 
-    val passwordAction = if (register && !complete) ImeAction.Next else ImeAction.Done
+    val passwordAction = if (register && invite == null && !complete) ImeAction.Next else ImeAction.Done
     val title =
         when (step) {
             SetupStep.Register -> "Первый администратор"
@@ -417,6 +445,7 @@ private fun CredentialsForm(
             else -> "Вход"
         }
     ScreenTitle(title)
+    if (invite != null) Text(invite.server, style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(
         shape = RoundedCornerShape(14.dp),
         value = username,
@@ -449,7 +478,7 @@ private fun CredentialsForm(
         enabled = !busy,
         modifier = passwordField.modifier().fillMaxWidth(),
     )
-    if (codeField != null) {
+    if (codeField != null && invite == null) {
         OutlinedSecureTextField(
             shape = RoundedCornerShape(14.dp),
             state = code,

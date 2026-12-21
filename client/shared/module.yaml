@@ -19,11 +19,17 @@ dependencies:
   - $libs.androidx.lifecycle.runtime.compose
 
 dependencies@jvm:
+  - $libs.zxing.core
   - $libs.ktor.client.java
   - $libs.gstreamer.java
   - $libs.jna
 
 dependencies@android:
+  - $libs.androidx.activity.compose
+  - $libs.camera.camera2
+  - $libs.camera.lifecycle
+  - $libs.camera.view
+  - $libs.zxing.core
   - $libs.ktor.client.android
   - $compose.uiTooling
 

@@ -27,7 +27,7 @@ On a fresh server the app asks for a username, password and one-time setup code.
 
 The app checks fields when you leave them, 600 ms after you finish editing a previously checked field, and when you submit. Registration requires a username of 3–32 characters, a password of 16–128 characters and the full 36-character code including hyphens. Only submission contacts the server to verify credentials or a code.
 
-The client remembers the server address and checks the saved session with `GET /session` on startup. If the server is temporarily unreachable, choose **Повторить** to retry or **Скачанные треки** to listen offline. Signing out or receiving HTTP 401 clears the saved session and keeps the address. Passwords and registration codes are never saved.
+The client remembers the server address and checks the saved session with `GET /session` on startup. If the server is temporarily unreachable, choose **Повторить** to retry or **Скачанные треки** to listen offline. Signing out or receiving HTTP 401 clears the saved session and keeps the address. Passwords and registration codes are excluded from session storage. Sharing a QR on Android creates a temporary PNG in the app cache.
 
 On Android, the client encrypts the session with an Android Keystore key and keeps it outside backups. Linux requires `libsecret-1.so.0` and an unlocked Secret Service provider such as GNOME Keyring or KWallet for automatic sign-in. Slopify uses libsecret directly through JNA. If secure storage is unavailable, you can still sign in manually.
 
@@ -65,7 +65,15 @@ Under **Управлять без переноса**, pause, resume, seek, skip,
 
 ### Invitations and offline listening
 
-As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
+As an administrator, select **Настройки → Пригласить пользователя**. The QR contains the current server address and a single-use code valid for 24 hours. Connect using an address reachable from the recipient’s device before creating the invitation. A loopback address points to the recipient’s own device. Use **Поделиться** on Android to share a PNG, **Копировать QR** on Linux to copy the image, or **Копировать ссылку** on either platform. Share privately. Other apps can register the same custom URI scheme.
+
+Open a `slopify://invite?server=…&code=…` link or use the connection or sign-in screen.
+
+- On Android, choose **Сканировать QR** for the camera or **Из галереи** in the scanner for a saved image. The gallery works without camera access. Use **Вставить ссылку** for copied links.
+- On Linux, use **Вставить QR или ссылку** or Ctrl+V. To register the link handler, run `make install-desktop` from `client` with Java 25 and xdg-utils. This builds and installs the JAR and desktop entry under `$XDG_DATA_HOME` (default `~/.local/share`) and sets the per-user handler. Rerun after upgrades.
+- For manual entry, connect to the server and choose **Регистрация по приглашению**. Enter the code from the administrator.
+
+Check the server displayed on the registration form before choosing a username and password. Registration signs you in automatically. Opening an invitation while signed in does not replace your session.
 
 Select the download arrow beside a track to keep it on the device. On an artist’s page, select **Скачать всё** to save all their tracks from the library. If interrupted, select it again to skip tracks already saved. Open **Скачанные** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. Android and Linux Desktop start playback while buffering the full current library track, then the next and previous tracks in queue order. Shuffle and repeat affect which tracks are buffered. Linux may also keep a temporary playback file while streaming. Tracks and album covers share a 1 GiB cache by default. The previous audio limit carries over on upgrade. Choose between 128 MiB and 8 GiB under **Настройки → Кеш → Общий лимит кеша**. When space runs out, the oldest files are removed across both categories. Covers are refreshed on the next access after seven days. Open **Настройки → Кеш** to see usage by category and clear the cache. Saved tracks are kept.
 

@@ -1,4 +1,6 @@
 [versions]
+camerax = "1.5.3"
+zxing = "3.5.4"
 ktor = "3.6.1"
 kotlinx-serialization = "1.13.0"
 logback = "1.6.2"
@@ -20,3 +22,7 @@ androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycl
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 gstreamer-java = { module = "org.freedesktop.gstreamer:gst1-java-core", version.ref = "gstreamer-java" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }

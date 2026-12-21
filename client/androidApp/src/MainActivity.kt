@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,12 +11,30 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.tooling.preview.Preview
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity() {
+    private val links = Channel<String>(Channel.CONFLATED)
+    private val invitations = links.receiveAsFlow()
+
+    private fun receiveLink(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.dataString?.takeIf { it.startsWith("slopify://") }?.let { links.trySend(it) }
+            intent.data = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveLink(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveLink(intent)
         setContent {
             val picker: CoverPicker = { receive ->
                 val launcher =
@@ -40,7 +59,11 @@ class MainActivity : ComponentActivity() {
                 choose
             }
             CompositionLocalProvider(LocalCoverPicker provides picker) {
-                App(onAccentChanged = ::updateLauncherIcon, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+                App(
+                    invitations = invitations,
+                    onAccentChanged = ::updateLauncherIcon,
+                    backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                )
             }
         }
     }

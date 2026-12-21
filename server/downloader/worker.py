@@ -131,7 +131,11 @@ def media_environment():
     return {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
 
 
-def run(context, deadline, *command, input_data=None, capture=False):
+class StreamDownloadFailed(Exception):
+    pass
+
+
+def run(context, deadline, *command, input_data=None, capture=False, retryable=False):
     remaining = deadline - time.monotonic()
     if (rpc_limit := context.time_remaining()) is not None:
         remaining = min(remaining, rpc_limit)
@@ -158,6 +162,8 @@ def run(context, deadline, *command, input_data=None, capture=False):
             stop_process()
             context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "Operation timed out")
         if process.returncode:
+            if retryable and context.is_active():
+                raise StreamDownloadFailed
             context.abort(grpc.StatusCode.UNAVAILABLE, "YouTube Music or media processing failed")
         return output
 
@@ -393,7 +399,8 @@ class Downloader(service.DownloaderServicer):
     def youtube_music(self, context, deadline, *args):
         self.require_proxy(context)
         config = (shlex.join(("--proxy", self.proxy)) + "\n").encode()
-        data = run(context, deadline, *YTDLP, *args, input_data=config, capture=True)
+        data = run(context, deadline, *YTDLP, *args, input_data=config, capture=True,
+                   retryable="--load-info-json" in args)
         try:
             return json.loads(data)
         except ValueError:
@@ -618,10 +625,15 @@ class Downloader(service.DownloaderServicer):
                 details.write_text(json.dumps(info))
 
                 def fetch():
-                    self.youtube_music(
-                        context, deadline, *options, "--no-simulate",
-                        "-o", str(root / "source.%(ext)s"), "--load-info-json", str(details),
-                    )
+                    args = (*options, "--no-simulate", "-o", str(root / "source.%(ext)s"))
+                    try:
+                        self.youtube_music(context, deadline, *args, "--load-info-json", str(details))
+                    except StreamDownloadFailed:
+                        # A fresh extraction can select another CDN or format. Never resume across formats.
+                        for partial in root.glob("source.*"):
+                            partial.unlink()
+                        self.youtube_music(context, deadline, *args, "--",
+                                           f"https://music.youtube.com/watch?v={request.video_id}")
 
                 size = info.get("filesize")
                 total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0

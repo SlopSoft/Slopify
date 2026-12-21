@@ -374,6 +374,30 @@ class DownloadTests(unittest.TestCase):
 
     @patch("catalog.match_track", return_value=None)
     @patch("worker.music_release", return_value=(None, None))
+    def test_failed_stream_is_resolved_again_without_resuming_partial_audio(self, release, match):
+        def download(_context, _deadline, *args):
+            if "--simulate" in args:
+                return {"title": "Track", "artist": "Artist"}
+            template = args[args.index("-o") + 1]
+            partial = Path(template.replace("%(ext)s", "webm.part"))
+            if "--load-info-json" in args:
+                partial.write_bytes(b"partial")
+                raise worker.StreamDownloadFailed
+            self.assertFalse(partial.exists())
+            self.assertEqual(args[-1], "https://music.youtube.com/watch?v=TestVideo_1")
+            Path(template.replace("%(ext)s", "m4a")).write_bytes(b"source")
+
+        def ffmpeg(_context, _deadline, *args):
+            Path(args[-1]).write_bytes(b"audio")
+
+        downloader = Downloader("unused", test_vault())
+        with patch.object(downloader, "youtube_music", side_effect=download) as fetch, patch("worker.run", side_effect=ffmpeg):
+            parts = list(downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), Mock()))
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(parts[-1].audio, b"audio")
+
+    @patch("catalog.match_track", return_value=None)
+    @patch("worker.music_release", return_value=(None, None))
     def test_download_can_return_audio_when_the_thumbnail_is_missing(self, release, match):
         def download(_context, _deadline, *args):
             if "--simulate" in args:

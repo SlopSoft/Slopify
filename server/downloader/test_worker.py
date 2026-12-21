@@ -386,9 +386,8 @@ class DownloadTests(unittest.TestCase):
         self.assertIsNone(worker.alternate_stream(alternate))
         self.assertIsNone(worker.alternate_stream({}))
 
-    @patch("catalog.match_track", return_value=None)
     @patch("worker.music_release", return_value=(None, None))
-    def test_failed_stream_is_resolved_again_without_resuming_partial_audio(self, release, match):
+    def test_failed_stream_is_resolved_again_without_resuming_partial_audio(self, release):
         def download(_context, _deadline, *args):
             self.assertEqual(args.count("--retries"), 1)
             self.assertEqual(args[args.index("--retries") + 1], "4")
@@ -412,9 +411,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 3)
         self.assertEqual(parts[-1].audio, b"audio")
 
-    @patch("catalog.match_track", return_value=None)
     @patch("worker.music_release", return_value=(None, None))
-    def test_download_can_return_audio_when_the_thumbnail_is_missing(self, release, match):
+    def test_download_can_return_audio_when_the_thumbnail_is_missing(self, release):
         def download(_context, _deadline, *args):
             if "--simulate" in args:
                 self.assertEqual(args[-1], "https://music.youtube.com/watch?v=TestVideo_1")
@@ -557,40 +555,6 @@ class CatalogTests(unittest.TestCase):
         self.album.cover_uri = "avatars.yandex.net.example.org/get-music-content/123/abc/%%"
         self.assertFalse(catalog.cover_url(self.album))
 
-    def test_reject_ambiguous_or_different_recordings(self):
-        for field, value in [("artist", "Other"), ("duration", 190), ("album", "Other"), ("track", "Other")]:
-            self.assertIsNone(catalog.match_track(None, {**self.info, field: value}))
-        self.track.version = "Live"
-        self.assertIsNone(catalog.match_track(None, self.info))
-        self.track.version = None
-        self.track.albums.append(SimpleNamespace(id=789))
-        self.assertIsNone(catalog.match_track(None, self.info))
-
-    def test_official_audio_requires_matching_channel_and_recording(self):
-        info = {
-            "channel": "NIGYL", "title": "NIGYL - UNDERTAKER (Official Audio) | Aggressive Phonk",
-            "duration": 137,
-        }
-        self.track.duration_ms = 137000
-        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
-        self.client.search.assert_called_once_with("NIGYL UNDERTAKER", type_="track", nocorrect=True, timeout=catalog.TIMEOUT)
-        for override in [
-            {"channel": "Other"}, {"artist": "Other"}, {"duration": 145}, {"album": "Other"},
-            {"track": "Other"}, {"title": "NIGYL - UNDERTAKER (Live) (Official Audio)"},
-            {"title": "NIGYL - UNDERTAKER (Official Audio) | Slowed"},
-        ]:
-            with self.subTest(override=override):
-                self.assertIsNone(catalog.match_track(None, {**info, **override}))
-
-    def test_topic_uploader_with_separate_channel(self):
-        info = {"uploader": "NIGYL - Topic", "channel": "NIGYL", "title": "UNDERTAKER", "duration": 180}
-        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
-
-    def test_structured_artists_preserve_commas(self):
-        self.track.artists_name = lambda: ["A, B", "C"]
-        info = {**self.info, "artists": ["A, B", "C"], "artist": "A， B, C"}
-        self.assertEqual(catalog.match_track(None, info), (self.track, self.album, 2))
-
     def test_missing_album_credit_uses_release_instead_of_guests(self):
         release = SimpleNamespace(**vars(self.album))
         self.album.artists = []
@@ -602,14 +566,13 @@ class CatalogTests(unittest.TestCase):
         self.client.albums_with_tracks.return_value = SimpleNamespace(
             id=321, volumes=[[SimpleNamespace(id=1)], [SimpleNamespace(id=2), self.track]],
         )
-        self.assertEqual(catalog.match_track(None, self.info)[2], 3)
+        self.assertEqual(catalog.release_track(self.client, self.track, self.album)[2], 3)
 
     @patch("worker.music_release")
-    def test_yandex_failure_keeps_music_release_without_cover(self, release):
+    def test_youtube_music_skips_yandex_even_for_matching_tracks(self, release):
         release.return_value = (messages.TrackMetadata(
             title="Song", artist="Artist", artists=["Artist"], album="Music release", number=4, year=2024,
         ), None)
-        self.client.search.side_effect = TimeoutError
 
         def download(_context, _deadline, *args):
             if "--simulate" in args:
@@ -627,6 +590,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([p.WhichOneof("part") for p in parts], ["progress", "progress", "progress", "metadata", "audio"])
         release.assert_called_once()
         self.assertEqual(parts[3].metadata, release.return_value[0])
+        self.client.search.assert_not_called()
+        catalog.Client.assert_not_called()
 
     def audio_variant(self, bitrate, preview=False, codec="mp3"):
         item = Mock(codec=codec, bitrate_in_kbps=bitrate, preview=preview,
@@ -637,30 +602,22 @@ class CatalogTests(unittest.TestCase):
     def import_audio(self, variants, data):
         self.track.get_download_info = Mock(return_value=variants)
         self.track.duration_ms = 3000
-        self.info["duration"] = 3
         self.album.cover_uri = None
         context = Mock()
         context.time_remaining.return_value = None
         downloader = Downloader("unused", test_vault())
 
-        def youtube_music(_context, _deadline, *args):
-            if "--simulate" not in args:
-                self.assertIn("--load-info-json", args)
-                path = args[args.index("-o") + 1].replace("%(ext)s", "wav")
-                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", path], check=True)
-            return self.info
-
-        with patch.object(downloader, "youtube_music", side_effect=youtube_music) as fetch, patch("catalog.build_opener") as opener:
+        self.client.tracks.return_value = [self.track]
+        context.abort.side_effect = RuntimeError
+        with patch.object(downloader, "youtube_music") as fetch, patch("catalog.build_opener") as opener:
             response = io.BytesIO(data)
             response.status = 200
             response.length = None
             opener.return_value.open.return_value = response
-            parts = [part for part in downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context)
-                     if not part.HasField("progress")]
-            if parts[0].metadata.yandex_audio:
-                opener.assert_called_with(catalog.AudioRedirect)
-        self.assertIn("--simulate", fetch.call_args_list[0].args)
-        self.assertEqual(fetch.call_count, 1 if parts[0].metadata.yandex_audio else 2)
+            request = messages.DownloadRequest(yandex_id="123", album_id="321")
+            parts = [part for part in downloader.Download(request, context) if not part.HasField("progress")]
+            opener.assert_called_with(catalog.AudioRedirect)
+            fetch.assert_not_called()
         self.assertEqual(parts[0].metadata.yandex_id, "123")
         return parts[0].metadata.yandex_audio, b"".join(part.audio for part in parts)
 
@@ -747,7 +704,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertTrue(selected)
                 self.assertTrue(audio.startswith(b"ID3\x03"))
 
-    def test_youtube_music_fallback_for_preview_partial_audio_and_unavailable_links(self):
+    def test_yandex_rejects_preview_partial_audio_and_unavailable_links(self):
         short = subprocess.check_output([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-f", "mp3", "-",
         ])
@@ -758,9 +715,8 @@ class CatalogTests(unittest.TestCase):
         unsafe.get_direct_link.return_value = "https://music.yandex.net.example.com/audio"
         for item in [preview, self.audio_variant(320), expired, unsafe]:
             with self.subTest(item=item):
-                selected, audio = self.import_audio([item], short)
-                self.assertFalse(selected)
-                self.assertTrue(audio.startswith(b"ID3\x03"))
+                with self.assertRaises(RuntimeError):
+                    self.import_audio([item], short)
         preview.get_direct_link.assert_not_called()
 
     @patch("worker.music_release")
@@ -785,11 +741,15 @@ class CatalogTests(unittest.TestCase):
             response = opener.return_value.open.return_value.__enter__.return_value
             response.read.return_value = jpeg("640x360")
             self.assertIsNone(catalog.cover_bytes(self.album, 100000))
-            image = response.read.return_value = jpeg("600x600")
+            image = jpeg("600x600")
+            release.return_value = (messages.TrackMetadata(
+                title="UNDERTAKER", artist="NIGYL", album="Release", year=2025, number=2,
+            ), image)
             parts = [part for part in downloader.Download(messages.DownloadRequest(video_id="TestVideo_1"), context)
                      if not part.HasField("progress")]
-        self.assertEqual(parts[0].metadata.yandex_id, "123")
-        release.assert_not_called()
+        self.assertFalse(parts[0].metadata.yandex_id)
+        self.assertFalse(parts[0].metadata.yandex_audio)
+        release.assert_called_once()
         self.assertEqual(b"".join(p.cover for p in parts), image)
         audio = b"".join(p.audio for p in parts)
         self.assertTrue(audio.startswith(b"ID3\x03"))

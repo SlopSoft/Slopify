@@ -1097,7 +1097,11 @@ async fn download(
         },
         yandex_id: track.to_owned(),
         album_id: album.to_owned(),
-        credential: credential(pool, imports, account_id).await?,
+        credential: if track.is_empty() {
+            None
+        } else {
+            credential(pool, imports, account_id).await?
+        },
         account_id,
     });
     request.set_timeout(DOWNLOAD_TIMEOUT);

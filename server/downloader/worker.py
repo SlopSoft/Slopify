@@ -580,66 +580,60 @@ class Downloader(service.DownloaderServicer):
         deadline = time.monotonic() + 140
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            options = (
-                "--no-playlist", "--dump-single-json", "--no-progress",
-                "--socket-timeout", "10", "--retries", "4", "--extractor-retries", "1",
-                "--max-filesize", "64M",
-                "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
-                "-f", "bestaudio[protocol=https]/best[protocol=https]",
-            )
-            info = {} if direct else self.youtube_music(
-                context, deadline, *options, "--simulate", "--",
-                f"https://music.youtube.com/watch?v={request.video_id}",
-            )
             audio = root / "track.mp3"
-            metadata = messages.TrackMetadata(
-                title=title(info), artist=artist(info), year=year(info),
-                album=title(info), number=1, artists=artist_names(info.get("artists")),
-            )
             image = None
-            try:
-                token = self.vault.access(request)
-                if direct:
+            if direct:
+                metadata = None
+                source = None
+                try:
+                    token = self.vault.access(request)
                     match = catalog.direct_track(catalog.Client(token), request.yandex_id, request.album_id)
-                    if match and not 0 < (match[0].duration_ms or 0) <= MAX_DURATION * 1000:
-                        match = None
-                else:
-                    match = catalog.match_track(token, info)
-                if match:
-                    track, album, number = match
-                    names = artist_names(track.artists_name())
-                    metadata = messages.TrackMetadata(
-                        title=label(catalog.full_title(track), metadata.title),
-                        **release_credit(names, album.artists_name() if album.artists else [], metadata.artist),
-                        album=label(catalog.full_title(album), metadata.title),
-                        year=album.year, number=number, yandex_id=str(track.id),
-                    )
-                    image = catalog.cover_bytes(album, MAX_COVER_BYTES)
-            except Exception as error:
-                log.warning("service=downloader Yandex Music metadata unavailable error=%s", type(error).__name__)
-            if not direct and not metadata.yandex_id and context.is_active():
-                try:
-                    release, image = music_release(request.video_id, self.proxy, root, deadline)
-                    if release:
-                        metadata = release
-                except (OSError, ValueError, TypeError, KeyError) as error:
-                    log.warning("service=downloader YouTube Music metadata unavailable error=%s", type(error).__name__)
-            source = None
-            if metadata.yandex_id:
-                try:
-                    # Leave room for the cover and ID3 frames in the final MP3.
-                    limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
-                    # YouTube Music matches and previews can also download Yandex audio.
-                    with self.yandex_downloads:
-                        source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
+                    if match and 0 < (match[0].duration_ms or 0) <= MAX_DURATION * 1000:
+                        track, album, number = match
+                        names = artist_names(track.artists_name())
+                        metadata = messages.TrackMetadata(
+                            title=label(catalog.full_title(track), ""),
+                            **release_credit(names, album.artists_name() if album.artists else [], ""),
+                            album=label(catalog.full_title(album), ""),
+                            year=album.year, number=number, yandex_id=str(track.id),
+                        )
+                        image = catalog.cover_bytes(album, MAX_COVER_BYTES)
                 except Exception as error:
-                    log.warning("service=downloader Yandex Music audio unavailable error=%s", type(error).__name__)
-            if source:
+                    log.warning("service=downloader Yandex Music metadata unavailable error=%s", type(error).__name__)
+                if metadata:
+                    try:
+                        limit = MAX_AUDIO_BYTES - len(image or b"") - CHUNK_BYTES
+                        with self.yandex_downloads:
+                            source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
+                    except Exception as error:
+                        log.warning("service=downloader Yandex Music audio unavailable error=%s", type(error).__name__)
+                if not source:
+                    context.abort(grpc.StatusCode.NOT_FOUND, "Full track unavailable on Yandex Music")
                 metadata.yandex_audio = True
                 encoding = ("-c:a", "copy")
             else:
-                if direct:
-                    context.abort(grpc.StatusCode.NOT_FOUND, "Full track unavailable on Yandex Music")
+                options = (
+                    "--no-playlist", "--dump-single-json", "--no-progress",
+                    "--socket-timeout", "10", "--retries", "4", "--extractor-retries", "1",
+                    "--max-filesize", "64M",
+                    "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
+                    "-f", "bestaudio[protocol=https]/best[protocol=https]",
+                )
+                info = self.youtube_music(
+                    context, deadline, *options, "--simulate", "--",
+                    f"https://music.youtube.com/watch?v={request.video_id}",
+                )
+                metadata = messages.TrackMetadata(
+                    title=title(info), artist=artist(info), year=year(info),
+                    album=title(info), number=1, artists=artist_names(info.get("artists")),
+                )
+                if context.is_active():
+                    try:
+                        release, image = music_release(request.video_id, self.proxy, root, deadline)
+                        if release:
+                            metadata = release
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        log.warning("service=downloader YouTube Music metadata unavailable error=%s", type(error).__name__)
                 # Reuse the resolved formats instead of extracting the video a second time.
                 details = root / "video.json"
 

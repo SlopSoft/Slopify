@@ -154,51 +154,6 @@ def search_tracks(client, query):
             and t.duration_ms and str(t.id).isascii() and str(t.id).isdigit()]
 
 
-def recording(info):
-    artists = info.get("artists")
-    artist = ", ".join(artists) if artists else info.get("artist")
-    name = info.get("track") or info.get("title")
-    uploader = info.get("uploader") or ""
-    channel = info.get("channel") or uploader
-    if not artist and uploader.endswith(" - Topic"):
-        artist = uploader.removesuffix(" - Topic")
-    if info.get("track") or not name:
-        return artist, name
-
-    # Only trust an artist prefix confirmed by the channel or structured metadata.
-    match = re.fullmatch(
-        r"(.+?)\s+[-–—]\s+(.+?)\s+\(official audio\)(?:\s*\|\s*([^|]+))?",
-        name, re.IGNORECASE,
-    )
-    if match and normalize(match[1]) == normalize(artist or channel):
-        if match[3] and re.search(r"\b(remix|mix|live|edit|version|slowed|sped|acoustic|cover)\b", match[3], re.IGNORECASE):
-            return None, None
-        return artist or channel, match[2]
-    return artist, name
-
-
-def match_track(token, info):
-    artist, name = recording(info)
-    duration = info.get("duration")
-    if not name or not artist or not duration:
-        return None
-    client = Client(token)
-    candidates = {}
-    for track in search_tracks(client, f"{artist} {name}"):
-        if (normalize(", ".join(track.artists_name())) != normalize(artist)
-                or normalize(full_title(track)) != normalize(name)
-                or abs(track.duration_ms - duration * 1000) > 2000):
-            continue
-        for album in track.albums:
-            if info.get("album") and normalize(full_title(album)) != normalize(info["album"]):
-                continue
-            candidates[track.id, album.id] = (track, album)
-    if len(candidates) != 1:
-        return None
-    track, album = next(iter(candidates.values()))
-    return release_track(client, track, album)
-
-
 def release_track(client, track, album):
     if not album.title or not album.year:
         return None

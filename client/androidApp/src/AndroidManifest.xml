@@ -13,6 +13,78 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="false" />
 
+        <!-- These private aliases stay enabled so changing the launcher cannot remove the player task. -->
+        <activity-alias
+                android:name=".PlayerOrange"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_orange" />
+        <activity-alias
+                android:name=".PlayerRed"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_red" />
+        <activity-alias
+                android:name=".PlayerPink"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_pink" />
+        <activity-alias
+                android:name=".PlayerMagenta"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_magenta" />
+        <activity-alias
+                android:name=".PlayerPurple"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_purple" />
+        <activity-alias
+                android:name=".PlayerBlue"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_blue" />
+        <activity-alias
+                android:name=".PlayerSky"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_sky" />
+        <activity-alias
+                android:name=".PlayerCyan"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_cyan" />
+        <activity-alias
+                android:name=".PlayerGreen"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_green" />
+        <activity-alias
+                android:name=".PlayerLime"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_lime" />
+        <activity-alias
+                android:name=".PlayerYellow"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_yellow" />
+        <activity-alias
+                android:name=".PlayerWhite"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_white" />
+        <activity-alias
+                android:name=".PlayerGray"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_gray" />
+        <activity-alias
+                android:name=".PlayerBlack"
+                android:targetActivity=".MainActivity"
+                android:exported="false"
+                android:icon="@mipmap/launcher_black" />
+
         <!-- Keep the player task independent of the currently enabled launcher alias. -->
         <activity
                 android:name=".LauncherActivity"

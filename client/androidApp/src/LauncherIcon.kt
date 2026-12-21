@@ -1,8 +1,12 @@
 package slopsoft.slopify
 
+import android.app.Activity
+import android.app.ActivityManager.TaskDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import android.util.Log
 
@@ -34,8 +38,40 @@ private fun distance(
     return r * r + g * g + blue * blue
 }
 
-internal fun Context.updateLauncherIcon(accent: Int) {
+internal fun Context.playerComponent(color: String) = ComponentName(this, "$packageName.Player$color")
+
+@Suppress("DEPRECATION")
+private fun Activity.updateTaskIcon(color: String) {
+    val icon = packageManager.getActivityInfo(playerComponent(color), 0).iconResource
+    val label = getString(R.string.app_name)
+    val description =
+        when {
+            Build.VERSION.SDK_INT >= 33 -> {
+                TaskDescription
+                    .Builder()
+                    .setLabel(label)
+                    .setIcon(icon)
+                    .build()
+            }
+
+            Build.VERSION.SDK_INT >= 28 -> {
+                TaskDescription(label, icon)
+            }
+
+            else -> {
+                val drawable = getDrawable(icon) ?: return
+                val bitmap = Bitmap.createBitmap(drawable.intrinsicWidth, drawable.intrinsicHeight, Bitmap.Config.ARGB_8888)
+                drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+                drawable.draw(Canvas(bitmap))
+                TaskDescription(label, bitmap)
+            }
+        }
+    setTaskDescription(description)
+}
+
+internal fun Activity.updateLauncherIcon(accent: Int) {
     val selected = icons.minBy { distance(accent, getColor(it.value)) }.key
+    updateTaskIcon(selected)
     val pm = packageManager
     val changes = mutableMapOf<ComponentName, Int>()
     for (name in icons.keys) {

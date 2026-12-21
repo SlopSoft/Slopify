@@ -55,8 +55,6 @@ internal suspend fun importPlaylist(
                 resolve(id)
             } catch (_: RecordingError) {
                 null
-            } catch (_: TrackUnavailable) {
-                null
             }
         if (track != null && added.add(track)) add(track)
     }

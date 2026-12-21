@@ -150,6 +150,32 @@ class OnlineSearchTest {
     }
 
     @Test
+    fun albumRetriesBusyAndFailedRequestsWithoutCancellingOtherTracks() {
+        runBlocking {
+            val state = SearchState(this)
+            val song = onlineResults(response).items.last()
+            val tracks = (1..4).map { song.copy(id = "youtube_music/abcdefghij$it", fallback = null) }
+            val attempts = mutableMapOf<String, Int>()
+            val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
+            val failure =
+                assertFailsWith<SetupError> {
+                    state.importTracks(tracks) { track ->
+                        val attempt = attempts.getOrElse(track.id) { 0 } + 1
+                        attempts[track.id] = attempt
+                        if (track == tracks[0]) throw RecordingFetchFailed()
+                        if (track == tracks[1] && attempt == 1) throw ImportBusy()
+                        album
+                    }
+                }
+            assertEquals("Не удалось скачать треков: 1 из 4.", failure.message)
+            assertEquals(listOf(2, 2, 1, 1), tracks.map { attempts[it.id] })
+            assertEquals(tracks.drop(1).map { it.id }.toSet(), state.added.keys.toSet())
+            assertEquals(0, state.pending.size)
+            assertEquals(0, state.progress.size)
+        }
+    }
+
+    @Test
     fun albumImportStopsWhenSessionExpires() {
         runBlocking {
             val state = SearchState(this)

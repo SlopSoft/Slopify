@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -71,6 +72,24 @@ import slopsoft.slopify.resources.ic_search
 import slopsoft.slopify.resources.ic_yandex_music
 import slopsoft.slopify.resources.ic_youtube_music
 import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
+
+private suspend fun importWithRetry(add: suspend () -> LibraryAlbum): LibraryAlbum {
+    var busyDelay = 1_000L
+    var retriedFetch = false
+    while (true) {
+        try {
+            return add()
+        } catch (busy: ImportBusy) {
+            if (busyDelay > 8_000L) throw busy
+            delay(busyDelay)
+            busyDelay *= 2
+        } catch (failure: RecordingFetchFailed) {
+            if (retriedFetch) throw failure
+            retriedFetch = true
+            delay(1_000)
+        }
+    }
+}
 
 internal class SearchState(
     val scope: CoroutineScope,
@@ -96,19 +115,25 @@ internal class SearchState(
         if (queue.isEmpty()) return
         pending.putAll(queue.associateBy { it.id })
         var unavailable = 0
+        var busy: ImportBusy? = null
         try {
             downloads.collect(queue.asFlow()) { track ->
+                if (busy != null) return@collect
                 progress[track.id] = ImportProgress()
                 try {
-                    added[track.id] = add(track)
-                } catch (failure: TrackUnavailable) {
+                    added[track.id] = importWithRetry { add(track) }
+                } catch (failure: ImportBusy) {
+                    // Let the other active request finish before offering a retry.
+                    busy = failure
+                } catch (failure: RecordingError) {
                     if (selection.size == 1) throw failure
                     unavailable++
                 } finally {
                     progress.remove(track.id)
                 }
             }
-            if (unavailable > 0) throw SetupError("Недоступно треков: $unavailable из ${selection.size}.")
+            busy?.let { throw it }
+            if (unavailable > 0) throw SetupError("Не удалось скачать треков: $unavailable из ${queue.size}.")
         } finally {
             queue.forEach { pending.remove(it.id) }
         }

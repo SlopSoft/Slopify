@@ -187,11 +187,15 @@ internal fun setupEndpoint(address: String): Url {
     return Url("$base/setup")
 }
 
-internal class RecordingError(
+internal open class RecordingError(
     message: String,
 ) : SetupError(message)
 
-internal class TrackUnavailable : SetupError("Полная версия трека недоступна.")
+internal class TrackUnavailable : RecordingError("Полная версия трека недоступна.")
+
+internal class ImportBusy : SetupError("Сервер занят. Попробуйте ещё раз чуть позже.")
+
+internal class RecordingFetchFailed : RecordingError("Сервис сейчас недоступен.")
 
 internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T): T {
     for (candidate in listOfNotNull(id, fallback)) {
@@ -648,8 +652,8 @@ internal class SetupApi {
         when (status) {
             HttpStatusCode.Unauthorized -> SessionExpired()
             HttpStatusCode.Conflict -> RecordingError("В библиотеке уже есть релиз с таким названием, исполнителем и годом.")
-            HttpStatusCode.TooManyRequests -> SetupError("Сервер занят. Попробуйте ещё раз чуть позже.")
-            HttpStatusCode.BadGateway -> RecordingError("Сервис сейчас недоступен.")
+            HttpStatusCode.TooManyRequests -> ImportBusy()
+            HttpStatusCode.BadGateway -> RecordingFetchFailed()
             HttpStatusCode.ServiceUnavailable -> SetupError("Сервис сейчас недоступен.")
             HttpStatusCode.GatewayTimeout -> SetupError("Сервер не успел обработать запрос. Попробуйте ещё раз.")
             else -> SetupError("Не удалось обработать запрос. HTTP ${status.value}.")

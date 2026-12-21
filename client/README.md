@@ -13,6 +13,12 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
 - Android app: `./kotlin run -m androidApp`
 - Desktop app: `make` or `./kotlin run -m desktopApp --jvm-args=--enable-native-access=ALL-UNNAMED`
 
+### Release builds
+
+Run `make release` from `client` on Linux to build both applications. Use `make desktop-release` for the executable JAR or `make android-release` for the signed APK. Android signing prompts for the [keystore password](../README.md#релизная-сборка-клиента) and writes `build/Slopify-release.apk`.
+
+Run the desktop JAR with Java 25 using `java --enable-native-access=ALL-UNNAMED -jar build/Slopify-release.jar`. The JAR includes the dependencies for the build host. It requires a separate JVM.
+
 ### Connecting to a server
 
 Enter the HTTPS address of your Slopify server. Local Compose uses `http://127.0.0.1:8067` for production and `http://127.0.0.1:8068` for development. For an Android device connected over ADB, run `adb reverse tcp:8067 tcp:8067` or `adb reverse tcp:8068 tcp:8068` on the server host.

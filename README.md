@@ -2,9 +2,13 @@
 
 No ads. No subscriptions. Just slop.
 
-## Релизная сборка Android
+## Релизная сборка клиента
 
-В каталоге `client` выполните `make android-release` и введите пароль по запросу `apksigner`.
+В каталоге `client` выполните `make release`, чтобы собрать Linux Desktop и Android. Для одной платформы используйте `make desktop-release` или `make android-release`.
+
+Для запуска Desktop на Linux с Java 25 выполните `java --enable-native-access=ALL-UNNAMED -jar build/Slopify-release.jar` из каталога `client`.
+
+При сборке Android введите пароль по запросу `apksigner`.
 Сборка использует ключ `slopify` из `~/.android/keystores/slopsoft/slopify.p12`.
 После проверки подписи APK появится в `client/build/Slopify-release.apk` относительно корня репозитория.
 

@@ -6,9 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
@@ -82,7 +82,12 @@ internal fun String.parseColor(): Int? =
         ?.toIntOrNull(16)
 
 @Composable
-private fun ColorSetting(label: String, rgb: Int, enabled: Boolean, onChange: (Int) -> Unit) {
+private fun ColorSetting(
+    label: String,
+    rgb: Int,
+    enabled: Boolean,
+    onChange: (Int) -> Unit,
+) {
     var showWheel by rememberSaveable { mutableStateOf(false) }
     if (showWheel) {
         ColorWheelDialog(label, rgb, onDismiss = { showWheel = false }) {

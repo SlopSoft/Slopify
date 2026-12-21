@@ -43,7 +43,11 @@ import kotlin.math.sin
 
 internal val wheelColors = (0..6).map { Color.hsv(it * 60f, 1f, 1f) }
 
-internal data class WheelColor(val hue: Float, val saturation: Float, val brightness: Float) {
+internal data class WheelColor(
+    val hue: Float,
+    val saturation: Float,
+    val brightness: Float,
+) {
     fun rgb(): Int = Color.hsv(hue, saturation, brightness).toArgb() and 0xFFFFFF
 
     fun position(): Offset {
@@ -59,19 +63,24 @@ internal fun wheelColor(rgb: Int): WheelColor {
     val high = maxOf(r, g, b)
     val range = (high - minOf(r, g, b)).toFloat()
     if (range == 0f) return WheelColor(0f, 0f, high / 255f)
-    val sector = when (high) {
-        r -> (g - b) / range
-        g -> (b - r) / range + 2f
-        else -> (r - g) / range + 4f
-    }
+    val sector =
+        when (high) {
+            r -> (g - b) / range
+            g -> (b - r) / range + 2f
+            else -> (r - g) / range + 4f
+        }
     return WheelColor((sector * 60f + 360f) % 360f, range / high, high / 255f)
 }
 
-internal fun wheelHue(point: Offset): Float =
-    (atan2(point.y, point.x) * (180 / PI).toFloat() + 360f) % 360f
+internal fun wheelHue(point: Offset): Float = (atan2(point.y, point.x) * (180 / PI).toFloat() + 360f) % 360f
 
 @Composable
-internal fun ColorWheelDialog(label: String, rgb: Int, onDismiss: () -> Unit, onChoose: (Int) -> Unit) {
+internal fun ColorWheelDialog(
+    label: String,
+    rgb: Int,
+    onDismiss: () -> Unit,
+    onChoose: (Int) -> Unit,
+) {
     val initial = remember(rgb) { wheelColor(rgb) }
     var hue by rememberSaveable { mutableFloatStateOf(initial.hue) }
     var saturation by rememberSaveable { mutableFloatStateOf(initial.saturation) }
@@ -109,11 +118,12 @@ internal fun ColorWheelDialog(label: String, rgb: Int, onDismiss: () -> Unit, on
                 Text(label)
                 if (chosen == null) Text("Введите шесть цифр HEX, например #FF963F.")
                 ColorWheel(hue, saturation) { point ->
-                    val color = WheelColor(
-                        wheelHue(point),
-                        point.getDistance().coerceAtMost(1f),
-                        if (brightness == 0f) 1f else brightness,
-                    )
+                    val color =
+                        WheelColor(
+                            wheelHue(point),
+                            point.getDistance().coerceAtMost(1f),
+                            if (brightness == 0f) 1f else brightness,
+                        )
                     updateWheel(color)
                     hex = color.rgb().hexColor()
                 }
@@ -138,7 +148,11 @@ internal fun ColorWheelDialog(label: String, rgb: Int, onDismiss: () -> Unit, on
 }
 
 @Composable
-private fun ColorWheel(hue: Float, saturation: Float, onPick: (Offset) -> Unit) {
+private fun ColorWheel(
+    hue: Float,
+    saturation: Float,
+    onPick: (Offset) -> Unit,
+) {
     val gradient = remember { Brush.sweepGradient(wheelColors) }
     Canvas(
         Modifier

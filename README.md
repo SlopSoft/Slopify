@@ -2,6 +2,11 @@
 
 No ads. No subscriptions. Just slop.
 
+## Релизная сборка Android
+
+В каталоге `client` выполните `./kotlin task :androidApp:buildAndroidRelease` с заданной переменной `ANDROID_HOME`.
+Перед установкой подпишите файл `build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk` релизным ключом.
+
 ## Roadmap
 
 Минималистичный интерфейс клиента помогает ориентироваться, управлять воспроизведением и выполнять текущую задачу.

@@ -78,15 +78,15 @@ fun App(
     var themeSaveError by remember { mutableStateOf(false) }
 
     fun saveTheme(updated: ThemeColors) {
-        if (savingTheme) return
+        if (savingTheme || updated == colors) return
+        val accentChanged = updated.accent != colors.accent
         savingTheme = true
         themeSaveError = false
         scope.launch {
             try {
                 storage.saveTheme(updated)
                 colors = updated
-                onAccentChanged(updated.accent)
-                editingTheme = false
+                if (accentChanged) onAccentChanged(updated.accent)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -98,7 +98,7 @@ fun App(
     }
 
     val themeFields: @Composable () -> Unit = {
-        key(colors) { ThemeColorFields(colors, savingTheme, themeSaveError, ::saveTheme) }
+        ThemeColorFields(colors, savingTheme, themeSaveError, ::saveTheme)
     }
 
     LaunchedEffect(storage) {
@@ -197,7 +197,7 @@ fun App(
             AlertDialog(
                 onDismissRequest = { if (!savingTheme) editingTheme = false },
                 title = { Text("Цвета интерфейса") },
-                text = themeFields,
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) { themeFields() } },
                 confirmButton = {
                     TextButton(enabled = !savingTheme, onClick = { editingTheme = false }) { Text("Закрыть") }
                 },

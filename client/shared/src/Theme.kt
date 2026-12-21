@@ -2,20 +2,17 @@ package slopsoft.slopify
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -25,11 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 internal fun ThemeColors.scheme(): ColorScheme {
@@ -62,78 +61,54 @@ internal fun ThemeColorFields(
     onSave: (ThemeColors) -> Unit,
 ) {
     val defaults = ThemeColors()
-    var background by rememberSaveable { mutableStateOf(colors.background.hexColor()) }
-    var accent by rememberSaveable { mutableStateOf(colors.accent.hexColor()) }
-    val backgroundValue = background.parseColor()
-    val accentValue = accent.parseColor()
-    val updated = if (backgroundValue != null && accentValue != null) ThemeColors(backgroundValue, accentValue) else null
-
-    val canSave = !saving && updated != null && updated != colors
-
-    fun save() {
-        if (canSave) onSave(updated)
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = background,
-            onValueChange = { background = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Цвет фона") },
-            placeholder = { Text(defaults.background.hexColor()) },
-            shape = RoundedCornerShape(14.dp),
-            leadingIcon = { ColorSample(backgroundValue) },
-            isError = backgroundValue == null,
-            keyboardOptions = KeyboardOptions(imeAction = if (canSave) ImeAction.Done else ImeAction.Next),
-            keyboardActions = KeyboardActions(onDone = { save() }),
-            singleLine = true,
-            enabled = !saving,
-        )
-        OutlinedTextField(
-            value = accent,
-            onValueChange = { accent = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Акцентный цвет") },
-            placeholder = { Text(defaults.accent.hexColor()) },
-            shape = RoundedCornerShape(14.dp),
-            leadingIcon = { ColorSample(accentValue) },
-            isError = accentValue == null,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { save() }),
-            singleLine = true,
-            enabled = !saving,
-        )
-        if (updated == null) {
-            Text("Введите цвет в формате #RRGGBB.", color = MaterialTheme.colorScheme.error)
-        }
+        ColorSetting("Цвет фона", colors.background, !saving) { onSave(colors.copy(background = it)) }
+        ColorSetting("Акцентный цвет", colors.accent, !saving) { onSave(colors.copy(accent = it)) }
         if (saveError) {
             Text("Не удалось сохранить цвета.", color = MaterialTheme.colorScheme.error)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = ::save, enabled = canSave) { Text(if (saving) "Сохранение…" else "Сохранить") }
-            TextButton(enabled = !saving, onClick = {
-                background = defaults.background.hexColor()
-                accent = defaults.accent.hexColor()
-            }) { Text("По умолчанию") }
+        TextButton(enabled = !saving && colors != defaults, onClick = { onSave(defaults) }) {
+            Text("По умолчанию")
         }
     }
 }
 
-private fun Int.hexColor(): String = "#" + toString(16).padStart(6, '0').uppercase()
+internal fun Int.hexColor(): String = "#" + toString(16).padStart(6, '0').uppercase()
 
-private fun String.parseColor(): Int? =
+internal fun String.parseColor(): Int? =
     trim()
         .removePrefix("#")
-        .takeIf { it.length == 6 }
+        .takeIf { it.length == 6 && it.all { digit -> digit in "0123456789abcdefABCDEF" } }
         ?.toIntOrNull(16)
-        ?.takeIf { it in 0..0xFFFFFF }
 
 @Composable
-private fun ColorSample(value: Int?) {
-    if (value == null) return
+private fun ColorSetting(label: String, rgb: Int, enabled: Boolean, onChange: (Int) -> Unit) {
+    var showWheel by rememberSaveable { mutableStateOf(false) }
+    if (showWheel) {
+        ColorWheelDialog(label, rgb, onDismiss = { showWheel = false }) {
+            onChange(it)
+            showWheel = false
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Выбрать цвет") { showWheel = true }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ColorSample(rgb)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.size(32.dp).background(Brush.sweepGradient(wheelColors), CircleShape))
+    }
+}
+
+@Composable
+internal fun ColorSample(value: Int) {
     Box(
         Modifier
-            .size(24.dp)
+            .size(32.dp)
             .background(Color(value or 0xFF000000.toInt()), CircleShape)
             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), CircleShape),
     )

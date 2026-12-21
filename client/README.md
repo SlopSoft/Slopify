@@ -27,6 +27,8 @@ After signing in, select an artist in **Библиотека** to see their albu
 
 In **Настройки → Текст песен**, adjust the lyrics font size from 70% to 150% and toggle **По центру**. Both Android and Linux Desktop default to centered lyrics at 100% of the original size for each layout. Preferences are saved on the device.
 
+Open **Цвета** before signing in or **Настройки → Цвета интерфейса** after signing in. Select **Цвет фона** or **Акцентный цвет** to open the color wheel. Drag around the wheel to change hue or toward the center to reduce saturation. Adjust **Яркость** and select **Выбрать**. You can also edit **HEX** in the same dialog. Enter six hexadecimal digits with an optional leading `#` to update the marker and brightness, then select **Выбрать**. **Выбрать** applies and saves the selected color immediately. **Отмена** discards the change. **По умолчанию** immediately restores both original colors.
+
 Saving an accent color updates the running window icon on Linux to the exact color. Android automatically picks the closest of 14 launcher icons by RGB distance. Some launchers cache icons or apply system colors when themed icons are enabled. If a pinned shortcut disappears after a color change, add it again from the app drawer.
 
 In **Поиск**, enter a track, album or artist and press Enter or the search button. The client searches the library, YouTube Music and Yandex Music together. The library returns up to 100 matching tracks. Tracks, albums and artists appear in one list with the closest matches first. Select **Показать все** to expand a section. Select a library track to play the matching songs or use the library icon beside it to open the album. In **Скачанные**, you can search saved tracks offline.
@@ -58,8 +60,6 @@ Under **Управлять без переноса**, pause, resume, seek, skip,
 As an administrator, select **Пригласить пользователя** in **Настройки** and share the one-time code. On the sign-in screen, the recipient selects **Регистрация по приглашению** and enters the code with their credentials.
 
 Select the download arrow beside a track to keep it on the device. On an artist’s page, select **Скачать всё** to save all their tracks from the library. If interrupted, select it again to skip tracks already saved. Open **Скачанные** in **Библиотека** or on the connection screen to play or remove saved audio without connecting to a server. Android and Linux Desktop start playback while buffering the full current library track, then the next and previous tracks in queue order. Shuffle and repeat affect which tracks are buffered. Linux may also keep a temporary playback file while streaming. Tracks and album covers share a 1 GiB cache by default. The previous audio limit carries over on upgrade. Choose between 128 MiB and 8 GiB under **Настройки → Кеш → Общий лимит кеша**. When space runs out, the oldest files are removed across both categories. Covers are refreshed on the next access after seven days. Open **Настройки → Кеш** to see usage by category and clear the cache. Saved tracks are kept.
-
-Use **Цвета интерфейса** in **Настройки** to set the background and accent colors in `#RRGGBB` format. The app keeps these settings between launches.
 
 ### Playlists and playback
 

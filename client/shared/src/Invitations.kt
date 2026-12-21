@@ -107,7 +107,7 @@ internal fun InviteDialog(
     close: () -> Unit,
 ) {
     QrDialog("Пригласить пользователя", invite.link, close) { qr ->
-        SelectionContainer { Text(invite.server, style = MaterialTheme.typography.titleMedium) }
+        SelectionContainer { Text(serverLabel(invite.server), style = MaterialTheme.typography.titleMedium) }
         SelectionContainer { Text(invite.code) }
         Text("Для одной регистрации в течение 24 часов.", style = MaterialTheme.typography.bodySmall)
         InviteActions(invite, qr)
@@ -135,7 +135,7 @@ internal fun QuickLoginDialog(
     }
     QrDialog("Быстрый вход", quickLoginLink(server, login.code), close) {
         Text(username, style = MaterialTheme.typography.titleMedium)
-        Text(server)
+        Text(serverLabel(server))
         Text("Осталось $remaining с", color = MaterialTheme.colorScheme.primary)
         Text("Отсканируйте QR на экране входа Slopify. Любой, кто его отсканирует, получит доступ к вашему аккаунту.")
     }

@@ -663,7 +663,7 @@ private fun Settings(
             Text("Учётная запись", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             Text(username, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                endpoint.toString().removeSuffix("/setup"),
+                serverLabel(endpoint.toString().removeSuffix("/setup")),
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )

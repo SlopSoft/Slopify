@@ -50,6 +50,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
 import kotlin.time.TimeSource
 
+internal fun serverLabel(address: String) = "Сервер: $address"
+
 private enum class SetupStep { Restore, Connect, Register, Invited, Created, Configured, SignedIn }
 
 @Composable
@@ -425,7 +427,7 @@ fun App(
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (step != SetupStep.Connect && address.isNotBlank() && incoming == null) {
-                        Text(address, style = MaterialTheme.typography.bodySmall)
+                        Text(serverLabel(address), style = MaterialTheme.typography.bodySmall)
                     }
                     if ((step == SetupStep.Restore || step == SetupStep.Register) && address.isNotBlank()) {
                         TextButton(enabled = !busy, onClick = {
@@ -477,7 +479,7 @@ private fun CredentialsForm(
             else -> "Вход"
         }
     ScreenTitle(title)
-    if (invite != null) Text(invite.server, style = MaterialTheme.typography.titleMedium)
+    if (invite != null) Text(serverLabel(invite.server), style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(
         shape = RoundedCornerShape(14.dp),
         value = username,

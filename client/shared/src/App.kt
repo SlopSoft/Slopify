@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
@@ -80,7 +78,6 @@ fun App(
     var offline by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf(emptyList<DownloadedTrack>()) }
     var colors by remember { mutableStateOf(ThemeColors()) }
-    var editingTheme by remember { mutableStateOf(false) }
     var savingTheme by remember { mutableStateOf(false) }
     var themeSaveError by remember { mutableStateOf(false) }
 
@@ -228,7 +225,6 @@ fun App(
         endpoint = setupEndpoint(address)
         incoming = invite
         error = null
-        editingTheme = false
         step = SetupStep.Invited
     }
 
@@ -249,16 +245,6 @@ fun App(
     }
 
     MaterialTheme(colorScheme = colors.scheme()) {
-        if (editingTheme) {
-            AlertDialog(
-                onDismissRequest = { if (!savingTheme) editingTheme = false },
-                title = { Text("Цвета интерфейса") },
-                text = { Column(Modifier.verticalScroll(rememberScrollState())) { themeFields() } },
-                confirmButton = {
-                    TextButton(enabled = !savingTheme, onClick = { editingTheme = false }) { Text("Закрыть") }
-                },
-            )
-        }
         outgoing?.let { InviteDialog(it) { outgoing = null } }
         Surface(modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().safeContentPadding(), contentAlignment = Alignment.Center) {
@@ -335,10 +321,7 @@ fun App(
                             .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Brand(Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = { editingTheme = true }) { Text("Цвета") }
-                    }
+                    Brand()
                     when (step) {
                         SetupStep.Restore -> {
                             if (busy || error == null) {
@@ -372,8 +355,12 @@ fun App(
                                 isError = server.error != null,
                                 supportingText = server.supportingText(),
                                 onValueChange = {
-                                    address = it
-                                    error = null
+                                    if (it.trim().startsWith(INVITE_PREFIX)) {
+                                        acceptInvite(it.trim())
+                                    } else {
+                                        address = it
+                                        error = null
+                                    }
                                 },
                                 label = { Text("Адрес сервера") },
                                 placeholder = { Text("https://music.example.org") },
@@ -414,6 +401,10 @@ fun App(
                         }
 
                         SetupStep.Configured, SetupStep.Created -> {
+                            backHandler(!busy) {
+                                step = SetupStep.Connect
+                                error = null
+                            }
                             if (step == SetupStep.Created) registrationMessage?.let { Text(it) }
                             CredentialsForm(busy, step, onEdit = { error = null }) { username, password, _ ->
                                 request { signIn(username, password) }
@@ -436,7 +427,7 @@ fun App(
                     if (step != SetupStep.Connect && address.isNotBlank() && incoming == null) {
                         Text(address, style = MaterialTheme.typography.bodySmall)
                     }
-                    if (step != SetupStep.Connect && step != SetupStep.Invited && address.isNotBlank()) {
+                    if ((step == SetupStep.Restore || step == SetupStep.Register) && address.isNotBlank()) {
                         TextButton(enabled = !busy, onClick = {
                             step = SetupStep.Connect
                             error = null

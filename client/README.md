@@ -21,7 +21,7 @@ Run the desktop JAR with Java 25 using `java --enable-native-access=ALL-UNNAMED 
 
 ### Connecting to a server
 
-Enter the HTTPS address of your Slopify server. Local Compose uses `http://127.0.0.1:8067` for production and `http://127.0.0.1:8068` for development. For an Android device connected over ADB, run `adb reverse tcp:8067 tcp:8067` or `adb reverse tcp:8068 tcp:8068` on the server host.
+Enter the HTTPS address of your Slopify server. From sign-in, use Back on Android or Esc on Linux to change the server. Local Compose uses `http://127.0.0.1:8067` for production and `http://127.0.0.1:8068` for development. For an Android device connected over ADB, run `adb reverse tcp:8067 tcp:8067` or `adb reverse tcp:8068 tcp:8068` on the server host.
 
 On a fresh server the app asks for a username, password and one-time setup code. Retrieve the code using the command in the [server setup instructions](../server/README.md#регистрация-первого-администратора).
 
@@ -35,7 +35,7 @@ After signing in, select an artist in **Библиотека** to see their albu
 
 In **Настройки → Текст песен**, adjust the lyrics font size from 70% to 150% and toggle **По центру**. Both Android and Linux Desktop default to centered lyrics at 100% of the original size for each layout. Preferences are saved on the device.
 
-Open **Цвета** before signing in or **Настройки → Цвета интерфейса** after signing in. Select **Цвет фона** or **Акцентный цвет** to open the color wheel. Drag around the wheel to change hue or toward the center to reduce saturation. Adjust **Яркость** and select **Выбрать**. You can also edit **HEX** in the same dialog. Enter six hexadecimal digits with an optional leading `#` to update the marker and brightness, then select **Выбрать**. **Выбрать** applies and saves the selected color immediately. **Отмена** discards the change. **По умолчанию** immediately restores both original colors.
+After signing in, open **Настройки → Цвета интерфейса**. Select **Цвет фона** or **Акцентный цвет** to open the color wheel. Drag around the wheel to change hue or toward the center to reduce saturation. Adjust **Яркость** and select **Выбрать**. You can also edit **HEX** in the same dialog. Enter six hexadecimal digits with an optional leading `#` to update the marker and brightness, then select **Выбрать**. **Выбрать** applies and saves the selected color immediately. **Отмена** discards the change. **По умолчанию** immediately restores both original colors.
 
 Saving an accent color updates the running window icon on Linux to the exact color. On Android, Slopify picks the closest of 14 icons by RGB distance and uses it for the launcher, the system splash screen when opened from the launcher, and the recent apps list. Some launchers cache icons or apply system colors when themed icons are enabled. If a pinned shortcut disappears after a color change, add it again from the app drawer.
 
@@ -75,8 +75,8 @@ As an administrator, select **Настройки → Пригласить пол
 
 Open a `slopify://invite?server=…&code=…` link or use the connection or sign-in screen.
 
-- On Android, choose **Сканировать QR** for the camera or **Из галереи** in the scanner for a saved image. The gallery works without camera access. Use **Вставить ссылку** for copied links.
-- On Linux, use **Вставить QR или ссылку** or Ctrl+V. To register the link handler, run `make install-desktop` from `client` with Java 25 and xdg-utils. This builds and installs the JAR and desktop entry under `$XDG_DATA_HOME` (default `~/.local/share`) and sets the per-user handler. Rerun after upgrades.
+- On Android, choose **Сканировать QR** for the camera or **Из галереи** in the scanner for a saved image. The gallery works without camera access. Paste a copied invitation link into **Адрес сервера** on the connection screen.
+- On Linux, use **Вставить QR** for images or Ctrl+V for an image or invitation link. To register the link handler, run `make install-desktop` from `client` with Java 25 and xdg-utils. This builds and installs the JAR and desktop entry under `$XDG_DATA_HOME` (default `~/.local/share`) and sets the per-user handler. Rerun after upgrades.
 - For manual entry, connect to the server and choose **Регистрация по приглашению**. Enter the code from the administrator.
 
 Check the server displayed on the registration form before choosing a username and password. To return to sign-in and choose another invitation or server, use Back on Android or Esc on Linux. Registration signs you in automatically. Opening an invitation while signed in does not replace your session.

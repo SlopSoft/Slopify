@@ -129,7 +129,7 @@ internal actual fun InviteInput(
         onDispose { handler.action = null }
     }
     OutlinedButton(enabled = enabled && !reading, onClick = { if (!tryPaste()) current("", false) }) {
-        Text(if (reading) "Распознавание…" else "Вставить QR или ссылку")
+        Text(if (reading) "Распознавание…" else "Вставить QR")
     }
 }
 

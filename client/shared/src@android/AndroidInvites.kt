@@ -19,9 +19,7 @@ import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -151,24 +149,11 @@ internal actual fun InviteInput(
                 }
             }
         }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = enabled && !reading, onClick = {
-            permitted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            scanning = true
-            if (!permitted) permission.launch(Manifest.permission.CAMERA)
-        }) { Text(if (reading) "Распознавание…" else "Сканировать QR") }
-        TextButton(modifier = Modifier.fillMaxWidth(), enabled = enabled && !reading, onClick = {
-            receive(
-                context.clipboard.primaryClip
-                    ?.getItemAt(0)
-                    ?.text
-                    ?.toString()
-                    ?.trim()
-                    .orEmpty(),
-                false,
-            )
-        }) { Text("Вставить ссылку") }
-    }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = enabled && !reading, onClick = {
+        permitted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        scanning = true
+        if (!permitted) permission.launch(Manifest.permission.CAMERA)
+    }) { Text(if (reading) "Распознавание…" else "Сканировать QR") }
     if (scanning && enabled) {
         AlertDialog(
             onDismissRequest = { scanning = false },

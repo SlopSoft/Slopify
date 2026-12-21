@@ -4,8 +4,12 @@ No ads. No subscriptions. Just slop.
 
 ## Релизная сборка Android
 
-В каталоге `client` выполните `./kotlin task :androidApp:buildAndroidRelease` с заданной переменной `ANDROID_HOME`.
-Перед установкой подпишите файл `build/tasks/_androidApp_buildAndroidRelease/gradle-project-release-unsigned.apk` релизным ключом.
+В каталоге `client` выполните `make android-release` и введите пароль по запросу `apksigner`.
+Сборка использует ключ `slopify` из `~/.android/keystores/slopsoft/slopify.p12`.
+После проверки подписи APK появится в `client/build/Slopify-release.apk` относительно корня репозитория.
+
+По умолчанию используется Android SDK из `~/Android/Sdk` с Build Tools 37.0.0.
+Пути к SDK, утилите подписи и хранилищу ключей можно задать через `ANDROID_HOME`, `APKSIGNER` и `KEYSTORE`.
 
 ## Roadmap
 

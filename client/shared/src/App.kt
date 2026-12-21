@@ -363,11 +363,11 @@ fun App(
                                 }
                             }
                             if (invited) {
-                                TextButton(enabled = !busy, onClick = {
+                                backHandler(!busy) {
                                     incoming = null
                                     step = SetupStep.Configured
                                     error = null
-                                }) { Text("Ко входу") }
+                                }
                             }
                         }
 
@@ -384,19 +384,18 @@ fun App(
 
                         SetupStep.SignedIn -> {}
                     }
-                    if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created ||
-                        step == SetupStep.Invited
-                    ) {
+                    if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created) {
                         InviteInput(!busy, ::acceptInvite)
                     }
                     if (downloads.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (step != SetupStep.Connect && address.isNotBlank()) {
-                        if (incoming == null) Text(address, style = MaterialTheme.typography.bodySmall)
+                    if (step != SetupStep.Connect && address.isNotBlank() && incoming == null) {
+                        Text(address, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (step != SetupStep.Connect && step != SetupStep.Invited && address.isNotBlank()) {
                         TextButton(enabled = !busy, onClick = {
-                            incoming = null
                             step = SetupStep.Connect
                             error = null
                         }) {

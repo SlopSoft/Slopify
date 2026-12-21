@@ -4,8 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -23,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +89,8 @@ internal fun InviteDialog(
     }
     AlertDialog(
         onDismissRequest = close,
+        modifier = Modifier.padding(horizontal = 16.dp).width(480.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text("Пригласить пользователя") },
         text = {
             Column(
@@ -94,7 +99,7 @@ internal fun InviteDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 qr?.let { matrix ->
-                    Canvas(Modifier.size(224.dp).background(Color.White, RoundedCornerShape(14.dp))) {
+                    Canvas(Modifier.width(320.dp).aspectRatio(1f).background(Color.White, RoundedCornerShape(14.dp))) {
                         val cell = floor(size.minDimension / matrix.side)
                         val start = floor((size.minDimension - cell * matrix.side) / 2)
                         matrix.dark.forEachIndexed { index, dark ->

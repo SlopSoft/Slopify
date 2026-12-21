@@ -372,6 +372,20 @@ class DownloadTests(unittest.TestCase):
                 finish.set()
             self.assertEqual(list(transfer), [(6, 6), None])
 
+    def test_alternate_stream_keeps_the_selected_format_and_signed_query(self):
+        url = "https://rr1---sn-first.googlevideo.com/videoplayback?mn=sn-first%2Csn-next&fvip=3&sig=a%2Bb"
+        info = {"url": url, "formats": [{"url": "other"}, {"url": url, "format_id": "251"}]}
+        alternate = worker.alternate_stream(info)
+        expected = url.replace("rr1---sn-first", "rr3---sn-next")
+        self.assertEqual(alternate["url"], expected)
+        self.assertEqual(alternate["formats"], [{"url": expected, "format_id": "251"}])
+        self.assertEqual(info["formats"][1]["url"], url)
+        for invalid in ("sn-next%2Fhost", "sn-next.example", "sn-next%40host", "sn-"):
+            bad = url.replace("sn-next", invalid)
+            self.assertIsNone(worker.alternate_stream({"url": bad, "formats": [{"url": bad}]}))
+        self.assertIsNone(worker.alternate_stream(alternate))
+        self.assertIsNone(worker.alternate_stream({}))
+
     @patch("catalog.match_track", return_value=None)
     @patch("worker.music_release", return_value=(None, None))
     def test_failed_stream_is_resolved_again_without_resuming_partial_audio(self, release, match):

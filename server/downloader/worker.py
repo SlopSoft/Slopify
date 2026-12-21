@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import downloader_pb2 as messages
 import downloader_pb2_grpc as service
@@ -76,6 +76,26 @@ def report_transfer(transfer):
             received=update[0], total=update[1],
         )
         yield messages.DownloadPart(progress=progress)
+
+
+def alternate_stream(info):
+    # YouTube may advertise a second media node for the same signed stream.
+    url = urlsplit(info.get("url") or "")
+    if url.scheme != "https" or not re.fullmatch(r"rr[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com", url.netloc):
+        return None
+    params = parse_qs(url.query)
+    nodes = params.get("mn", [""])[0].split(",")
+    server = params.get("fvip", [""])[0]
+    if len(nodes) < 2 or not re.fullmatch(r"[0-9]{1,3}", server):
+        return None
+    if not re.fullmatch(r"sn-[a-z0-9-]{1,48}", nodes[-1]):
+        return None
+    host = f"rr{server}---{nodes[-1]}.googlevideo.com"
+    if host == url.netloc:
+        return None
+    stream = url._replace(netloc=host).geturl()
+    formats = [dict(f, url=stream) for f in info.get("formats", []) if f.get("url") == info["url"]]
+    return dict(info, url=stream, formats=formats) if formats else None
 
 
 def youtube_music_transfer(fetch, root, total):
@@ -622,18 +642,22 @@ class Downloader(service.DownloaderServicer):
                     context.abort(grpc.StatusCode.NOT_FOUND, "Full track unavailable on Yandex Music")
                 # Reuse the resolved formats instead of extracting the video a second time.
                 details = root / "video.json"
-                details.write_text(json.dumps(info))
 
                 def fetch():
                     args = (*options, "--no-simulate", "-o", str(root / "source.%(ext)s"))
-                    try:
-                        self.youtube_music(context, deadline, *args, "--load-info-json", str(details))
-                    except StreamDownloadFailed:
-                        # A fresh extraction can select another CDN or format. Never resume across formats.
-                        for partial in root.glob("source.*"):
-                            partial.unlink()
-                        self.youtube_music(context, deadline, *args, "--",
-                                           f"https://music.youtube.com/watch?v={request.video_id}")
+                    for candidate in (info, alternate_stream(info)):
+                        if candidate is None:
+                            continue
+                        details.write_text(json.dumps(candidate))
+                        try:
+                            self.youtube_music(context, deadline, *args, "--retries", "0", "--load-info-json", str(details))
+                            return
+                        except StreamDownloadFailed:
+                            # Never resume a partial file across nodes or formats.
+                            for partial in root.glob("source.*"):
+                                partial.unlink()
+                    self.youtube_music(context, deadline, *args, "--",
+                                       f"https://music.youtube.com/watch?v={request.video_id}")
 
                 size = info.get("filesize")
                 total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0

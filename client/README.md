@@ -91,7 +91,7 @@ Use **Библиотека → Плейлисты → Импортировать
 
 Open **Библиотека → Плейлисты** to create a private playlist. In an album or playlist, select **+** beside a track to add it to a playlist. Use the **…** menu in the playlist header to manage the playlist. The owner can rename or delete the playlist and grant edit access immediately by entering an existing username under **Пригласить**. Members can use the **…** menu beside a track to remove or reorder it. Select **Обновить** to see changes by other users.
 
-Select a track to play from that point in the album, playlist or downloaded tracks. Expand the player to skip tracks, shuffle or repeat one track or the queue. **Волна** starts a repeating sample of up to 100 random library tracks. Tap it again for a new selection.
+Select a track to play from that point in the album, playlist or downloaded tracks. Expand the player to skip tracks, shuffle or repeat one track or the queue. After sign-in, the mini-player shows the first track of **Волна** without starting playback. Press Play or **Волна** to start the same repeating queue of up to 100 library tracks. Tap it again for a new selection.
 
 Use the download arrow in the playlist or album header to save individual tracks under **Скачанные**. Later playlist edits do not change saved files.
 

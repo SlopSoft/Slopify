@@ -131,6 +131,8 @@ internal class PlayerState(
     var request by mutableStateOf<PlaybackRequest?>(null)
         private set
     private val history = WaveHistory()
+    private var preparedWave by mutableStateOf(emptyList<PlayerTrack>())
+    val waveSuggestion get() = preparedWave.firstOrNull()
     private var isWave by mutableStateOf(false)
     private var original = emptyList<PlayerTrack>()
     private var queue by mutableStateOf(original)
@@ -143,7 +145,17 @@ internal class PlayerState(
     override val canNext get() = index < queue.lastIndex || repeatMode == RepeatMode.All
     override val canPrevious get() = index > 0 || repeatMode == RepeatMode.All
 
-    fun play(track: PlayerTrack) = start(listOf(track))
+    fun prepareWave(tracks: List<PlayerTrack>) {
+        if (request == null) preparedWave = history.order(tracks)
+    }
+
+    fun play(track: PlayerTrack) {
+        if (track === waveSuggestion) {
+            startOrdered(preparedWave, 0, true)
+        } else {
+            start(listOf(track))
+        }
+    }
 
     fun start(
         tracks: List<PlayerTrack>,
@@ -151,9 +163,18 @@ internal class PlayerState(
         wave: Boolean = false,
     ) {
         if (at !in tracks.indices) return
+        startOrdered(if (wave && at == 0) history.order(tracks) else tracks, at, wave)
+    }
+
+    private fun startOrdered(
+        tracks: List<PlayerTrack>,
+        at: Int,
+        wave: Boolean,
+    ) {
         onStart()
+        preparedWave = emptyList()
         isWave = wave
-        original = if (wave && at == 0) history.order(tracks) else tracks
+        original = tracks
         queue = original
         shuffled = false
         repeatMode = if (wave) RepeatMode.All else RepeatMode.Off
@@ -191,6 +212,7 @@ internal class PlayerState(
         require(order.sorted() == tracks.indices.toList() && at in tracks.indices)
         val mode = RepeatMode.valueOf(source.getValue("repeat").jsonPrimitive.content)
         onStart()
+        preparedWave = emptyList()
         isWave = offer["wave"]?.jsonPrimitive?.content == "true"
         original = tracks
         queue = order.map(tracks::get)
@@ -265,10 +287,14 @@ internal class PlayerState(
     }
 
     fun waveDislikes(rating: (Long) -> Boolean?): Set<Long> =
-        if (isWave) queue.mapNotNull { it.libraryId }.filter { rating(it) == false }.toSet() else emptySet()
+        (if (isWave) queue else preparedWave).mapNotNull { it.libraryId }.filter { rating(it) == false }.toSet()
 
     fun excludeFromWave(ids: Set<Long>) {
-        if (!isWave || ids.isEmpty()) return
+        if (ids.isEmpty()) return
+        if (!isWave) {
+            preparedWave = preparedWave.filterNot { it.libraryId in ids }
+            return
+        }
         val current = request ?: return
         val before = queue.take(index).count { it.libraryId !in ids }
         original = original.filterNot { it.libraryId in ids }

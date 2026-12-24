@@ -101,7 +101,7 @@ internal fun SignedIn(
         remember(endpoint, token) {
             PlaylistImport(scope, api, endpoint, token, trackDownloads, onSessionExpired) { refresh++ }
         }
-    var librarySuggestion by remember { mutableStateOf<PlayerTrack?>(null) }
+    var waveUnavailable by remember { mutableStateOf(false) }
     var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
     val saving = remember { mutableStateListOf<SavingTrack>() }
     val reloadDownloads = remember { Mutex() }
@@ -180,7 +180,7 @@ internal fun SignedIn(
     LaunchedEffect(devices.connected) {
         if (devices.connected) {
             ratings.runAction { ratings.refresh() }
-            if (libraryError != null) refresh++
+            if (libraryError != null || waveUnavailable) refresh++
         }
     }
 
@@ -191,33 +191,49 @@ internal fun SignedIn(
     fun playSongs(
         songs: List<Song>,
         index: Int,
-        wave: Boolean = false,
     ) {
-        player.start(songs.map { albumTrack(it.album, it.track) }, index, wave)
+        player.start(songs.map { albumTrack(it.album, it.track) }, index)
+    }
+
+    suspend fun loadWave(expandPlayer: (() -> Unit)? = null) {
+        val previous = player.request
+        waveLoading = true
+        waveError = null
+        waveUnavailable = false
+        try {
+            val tracks = api.songs(endpoint, token).map { albumTrack(it.album, it.track) }
+            if (player.request !== previous) return
+            if (expandPlayer == null) {
+                player.prepareWave(tracks)
+            } else if (tracks.isEmpty()) {
+                waveError = "Нет треков для «Волны». Добавьте музыку или снимите дизлайки."
+            } else {
+                player.start(tracks, wave = true)
+                expandPlayer()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SessionExpired) {
+            onSessionExpired()
+        } catch (_: Exception) {
+            waveUnavailable = true
+            if (expandPlayer != null) waveError = "Не удалось запустить Волну."
+        } finally {
+            waveLoading = false
+        }
+    }
+
+    LaunchedEffect(refresh, player.request == null) {
+        if (player.request == null) loadWave()
     }
 
     fun wave(expandPlayer: () -> Unit) {
-        waveLoading = true
-        waveError = null
-        val previous = player.request
-        scope.launch {
-            try {
-                val songs = api.songs(endpoint, token)
-                if (songs.isEmpty()) {
-                    waveError = "Нет треков для «Волны». Добавьте музыку или снимите дизлайки."
-                } else if (player.request === previous) {
-                    playSongs(songs, 0, true)
-                    expandPlayer()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpired) {
-                onSessionExpired()
-            } catch (_: Exception) {
-                waveError = "Не удалось запустить Волну."
-            } finally {
-                waveLoading = false
-            }
+        val suggestion = player.waveSuggestion
+        if (suggestion != null) {
+            player.play(suggestion)
+            expandPlayer()
+        } else {
+            scope.launch { loadWave(expandPlayer) }
         }
     }
 
@@ -303,24 +319,6 @@ internal fun SignedIn(
                 return@LaunchedEffect
             }
         albums = loaded
-        if (librarySuggestion == null && player.request == null) {
-            for (release in loaded.shuffled()) {
-                val tracks =
-                    try {
-                        api.tracks(endpoint, token, release.id)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: SessionExpired) {
-                        onSessionExpired()
-                        break
-                    } catch (_: Exception) {
-                        continue
-                    }
-                val track = tracks.randomOrNull() ?: continue
-                librarySuggestion = albumTrack(release, track)
-                break
-            }
-        }
     }
 
     val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack(::belongsToAccount) }
@@ -378,7 +376,7 @@ internal fun SignedIn(
                 track.downloadId?.let { storage.lyrics(it) }
             }
         },
-        suggestedTrack = librarySuggestion ?: localSuggestion,
+        suggestedTrack = player.waveSuggestion ?: localSuggestion.takeIf { waveUnavailable },
         onSessionExpired = onSessionExpired,
         tab = tab,
         onTab = { next ->
@@ -488,7 +486,7 @@ internal fun SignedIn(
                                         if (account.isAdmin) {
                                             { edit ->
                                                 api.editAlbum(endpoint, token, selectedAlbum, edit)
-                                                librarySuggestion = null
+                                                player.prepareWave(emptyList())
                                                 albums = null
                                                 openLibrary()
                                                 refresh++

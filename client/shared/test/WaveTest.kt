@@ -15,6 +15,39 @@ class WaveTest {
     }
 
     @Test
+    fun playingSuggestionStartsTheOrderedWaveAndContinuesAfterEachTrack() {
+        val player = PlayerState()
+        val tracks = listOf(song(1, "B"), song(2, "A"), song(3, "A"))
+        player.prepareWave(tracks)
+        assertNull(player.request)
+        assertSame(tracks[1], player.waveSuggestion)
+
+        player.play(checkNotNull(player.waveSuggestion))
+        assertNull(player.waveSuggestion)
+        assertEquals(RepeatMode.All, player.repeatMode)
+        for (track in listOf(tracks[1], tracks[0], tracks[2])) {
+            assertSame(track, player.request?.track)
+            player.ended(checkNotNull(player.request))
+        }
+        assertSame(tracks[1], player.request?.track)
+    }
+
+    @Test
+    fun pendingWaveRespectsDislikesAndDoesNotReplaceManualPlayback() {
+        val player = PlayerState()
+        val tracks = listOf(song(1, "A"), song(2, "B"), song(3, "C"))
+        player.prepareWave(tracks)
+        player.excludeFromWave(player.waveDislikes { it != 1L })
+        assertSame(tracks[1], player.waveSuggestion)
+
+        player.play(tracks[2])
+        player.prepareWave(tracks)
+        assertNull(player.waveSuggestion)
+        assertSame(tracks[2], player.request?.track)
+        assertNull(player.upcoming)
+    }
+
+    @Test
     fun separatesArtistsIncludingCollaborations() {
         val tracks =
             listOf(song(1, "A"), song(2, "B", "a"), song(3, "C"), song(4, "D"), song(5, "E"), song(6, "F"), song(7, "G"), song(8, "H"))

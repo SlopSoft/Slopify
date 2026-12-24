@@ -72,7 +72,6 @@ fun App(
     var address by remember { mutableStateOf("") }
     var endpoint by remember { mutableStateOf<Url?>(null) }
     var session by remember { mutableStateOf<AccountSession?>(null) }
-    var signedInAs by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var registrationMessage by remember { mutableStateOf<String?>(null) }
@@ -135,7 +134,6 @@ fun App(
 
     suspend fun finishSession(expired: Boolean = false) {
         session = null
-        signedInAs = ""
         outgoing = null
         quickLogin = null
         step = SetupStep.Configured
@@ -193,8 +191,14 @@ fun App(
                 } catch (_: Exception) {
                     throw SetupError("Не удалось открыть сессию. Разблокируйте хранилище или войдите заново.")
                 }
-            signedInAs = api.currentUsername(connection.endpoint, saved.token)
-            session = saved
+            session =
+                if (saved.username != null) {
+                    saved
+                } else {
+                    // Older vault entries need one successful lookup to cache the account name.
+                    val name = api.currentUsername(connection.endpoint, saved.token)
+                    AccountSession(saved.token, saved.isAdmin, name).also { rememberConnection(it) }
+                }
             step = SetupStep.SignedIn
         }
     }
@@ -210,12 +214,11 @@ fun App(
         if (login != null) {
             request {
                 val target = setupEndpoint(login.server)
-                val (username, account) = api.redeemQuickLogin(target, login.code)
+                val account = api.redeemQuickLogin(target, login.code)
                 address = login.server
                 endpoint = target
                 rememberConnection(account)
                 session = account
-                signedInAs = username
                 step = SetupStep.SignedIn
             }
             return
@@ -244,7 +247,6 @@ fun App(
         val account = api.login(checkNotNull(endpoint), username, password)
         rememberConnection(account)
         session = account
-        signedInAs = username
         step = SetupStep.SignedIn
     }
 
@@ -258,6 +260,7 @@ fun App(
                             GuestDownloads(desktop, downloads, storage, { downloads = it }) { offline = false }
                         } else {
                             val account = checkNotNull(session)
+                            val signedInAs = checkNotNull(account.username)
                             val target = checkNotNull(endpoint)
                             quickLogin?.let { login ->
                                 LaunchedEffect(login) {
@@ -447,8 +450,8 @@ fun App(
                     if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created) {
                         InviteInput(!busy) { text, image -> acceptInvite(text, image) }
                     }
-                    if (downloads.isNotEmpty()) {
-                        TextButton(enabled = !busy, onClick = { offline = true }) { Text("Скачанные треки") }
+                    if (!busy || step == SetupStep.Restore) {
+                        TextButton(onClick = { offline = true }) { Text("Войти без сервера") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (step != SetupStep.Connect && address.isNotBlank() && incoming == null) {

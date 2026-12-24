@@ -50,6 +50,7 @@ internal class SessionExpired : Exception()
 internal class AccountSession(
     val token: String,
     val isAdmin: Boolean,
+    val username: String? = null,
 ) {
     init {
         if (token.length != 64 || token.any { it !in '0'..'9' && it !in 'a'..'f' }) {
@@ -852,7 +853,7 @@ internal class SetupApi {
             }
         return when (response.status) {
             HttpStatusCode.Created -> {
-                Json.parseToJsonElement(response.bodyAsText()).jsonObject.accountSession()
+                Json.parseToJsonElement(response.bodyAsText()).jsonObject.accountSession(username)
             }
 
             HttpStatusCode.Unauthorized -> {
@@ -869,10 +870,11 @@ internal class SetupApi {
         }
     }
 
-    private fun JsonObject.accountSession() =
+    private fun JsonObject.accountSession(username: String) =
         AccountSession(
             getValue("token").jsonPrimitive.content,
             this["is_admin"]?.jsonPrimitive?.boolean == true,
+            username,
         )
 
     suspend fun issueQuickLogin(
@@ -935,7 +937,7 @@ internal class SetupApi {
     suspend fun redeemQuickLogin(
         endpoint: Url,
         code: String,
-    ): Pair<String, AccountSession> {
+    ): AccountSession {
         val response =
             client.post(apiEndpoint(endpoint, "/session/qr/redeem")) {
                 contentType(ContentType.Application.Json)
@@ -946,7 +948,7 @@ internal class SetupApi {
                 val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 val name = result.getValue("username").jsonPrimitive.content
                 check(name.isNotBlank())
-                name to result.accountSession()
+                result.accountSession(name)
             }
 
             HttpStatusCode.Unauthorized -> {

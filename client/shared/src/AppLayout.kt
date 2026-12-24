@@ -1,5 +1,6 @@
 package slopsoft.slopify
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,8 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
@@ -111,7 +114,7 @@ internal fun AppLayout(
                 if (!desktop || tab == null) Brand(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (desktop && tab != null) {
-                        DesktopNav(tab, onTab)
+                        DesktopNav(tab, onTab, devices?.connected == true)
                     }
                     val colors = MaterialTheme.colorScheme
                     val glow =
@@ -135,7 +138,9 @@ internal fun AppLayout(
                     )
                 }
                 if (!desktop && tab != null) {
-                    MobileNav(tab, onTab)
+                    MobileNav(tab, onTab, devices?.connected == true)
+                } else if (tab == null) {
+                    ConnectionStatus(false, Modifier.padding(16.dp))
                 }
             }
         }
@@ -213,6 +218,7 @@ internal fun Brand(modifier: Modifier = Modifier) {
 private fun DesktopNav(
     tab: AppTab,
     onTab: (AppTab) -> Unit,
+    connected: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -220,29 +226,32 @@ private fun DesktopNav(
             .width(208.dp)
             .fillMaxHeight()
             .background(colors.surface)
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp)
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(12.dp),
     ) {
-        Brand(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 26.dp))
-        AppTab.entries.forEach { item ->
-            val selected = tab == item
-            val tint = if (selected) colors.onPrimary else colors.onSurfaceVariant
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) colors.primary else Color.Transparent)
-                    .selectable(selected = selected, role = Role.Tab, onClick = { onTab(item) })
-                    .padding(horizontal = 12.dp, vertical = 13.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(item.icon), contentDescription = null, tint = tint)
-                Text(item.label, color = tint, style = MaterialTheme.typography.titleSmall)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Brand(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 26.dp))
+            AppTab.entries.forEach { item ->
+                val selected = tab == item
+                val tint = if (selected) colors.onPrimary else colors.onSurfaceVariant
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) colors.primary else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onTab(item) })
+                        .padding(horizontal = 12.dp, vertical = 13.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(item.icon), contentDescription = null, tint = tint)
+                    Text(item.label, color = tint, style = MaterialTheme.typography.titleSmall)
+                }
             }
         }
+        ConnectionStatus(connected, Modifier.padding(12.dp))
     }
 }
 
@@ -250,12 +259,14 @@ private fun DesktopNav(
 private fun MobileNav(
     tab: AppTab,
     onTab: (AppTab) -> Unit,
+    connected: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     NavigationBar(
         modifier = Modifier.fillMaxWidth(),
         containerColor = colors.surfaceContainerLow,
     ) {
+        ConnectionStatus(connected, Modifier.padding(start = 12.dp))
         AppTab.entries.forEach { item ->
             NavigationBarItem(
                 selected = tab == item,
@@ -269,6 +280,36 @@ private fun MobileNav(
                         indicatorColor = colors.primary,
                     ),
             )
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStatus(
+    connected: Boolean,
+    modifier: Modifier,
+) {
+    val label = if (connected) "Сервер подключён" else "Сервер не подключён"
+    val colors = MaterialTheme.colorScheme
+    val tint = if (connected) colors.primary else colors.error
+    Canvas(modifier.size(22.dp).semantics { contentDescription = label }) {
+        val unit = size.minDimension / 24f
+        drawCircle(tint, radius = 10f * unit, style = Stroke(2f * unit))
+
+        fun line(
+            x1: Float,
+            y1: Float,
+            x2: Float,
+            y2: Float,
+        ) {
+            drawLine(tint, Offset(x1, y1) * unit, Offset(x2, y2) * unit, 2f * unit, StrokeCap.Round)
+        }
+        if (connected) {
+            line(7f, 12f, 10.5f, 15.5f)
+            line(10.5f, 15.5f, 17f, 9f)
+        } else {
+            line(9f, 9f, 15f, 15f)
+            line(9f, 15f, 15f, 9f)
         }
     }
 }

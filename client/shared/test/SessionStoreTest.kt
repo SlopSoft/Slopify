@@ -7,13 +7,22 @@ import kotlin.test.assertTrue
 
 class SessionStoreTest {
     private val server = Connection("https://music.example.org/slopify/")
-    private val session = AccountSession("ab".repeat(32), true)
+    private val session = AccountSession("ab".repeat(32), true, "Иван")
 
     @Test
     fun restoresTokenAndRoleForOriginalServer() {
         val restored = server.decode(session.encode(server.endpoint))
         assertEquals(session.token, restored.token)
         assertTrue(restored.isAdmin)
+        assertEquals(session.username, restored.username)
+    }
+
+    @Test
+    fun acceptsLegacySessionsWithoutUsername() {
+        val legacy = AccountSession(session.token, false)
+        val restored = server.decode(legacy.encode(server.endpoint))
+        assertEquals(null, restored.username)
+        assertEquals(legacy.token, restored.token)
     }
 
     @Test

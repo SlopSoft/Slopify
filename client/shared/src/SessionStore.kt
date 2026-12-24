@@ -20,7 +20,11 @@ internal class Connection(
         val fields = Json.parseToJsonElement(value).jsonObject
         // Never send a credential to an address substituted in local settings.
         check(fields.getValue("endpoint").jsonPrimitive.content == endpoint.toString())
-        return AccountSession(fields.getValue("token").jsonPrimitive.content, fields.getValue("admin").jsonPrimitive.boolean)
+        return AccountSession(
+            fields.getValue("token").jsonPrimitive.content,
+            fields.getValue("admin").jsonPrimitive.boolean,
+            fields["username"]?.jsonPrimitive?.content,
+        )
     }
 }
 
@@ -29,6 +33,7 @@ internal fun AccountSession.encode(endpoint: Url): String =
         put("endpoint", endpoint.toString())
         put("token", token)
         put("admin", isAdmin)
+        username?.let { put("username", it) }
     }.toString()
 
 internal interface SessionVault {

@@ -76,7 +76,6 @@ internal fun SignedIn(
     val token = account.token
     val scope = rememberCoroutineScope()
     val ratings = remember(endpoint, token) { Ratings(scope, api, endpoint, token, onSessionExpired) }
-    LaunchedEffect(ratings) { ratings.runAction { ratings.refresh() } }
     RatingError(ratings)
     val trackDownloads = remember { TrackDownloads() }
     val search = remember { SearchState(scope, trackDownloads) }
@@ -176,6 +175,13 @@ internal fun SignedIn(
             )
         }
     val player = remember(devices) { PlayerState { devices.select(null) } }
+
+    LaunchedEffect(devices.connected) {
+        if (devices.connected) {
+            ratings.runAction { ratings.refresh() }
+            if (libraryError != null) refresh++
+        }
+    }
 
     LaunchedEffect(player, ratings) {
         snapshotFlow { player.waveDislikes(ratings::get) }.collect(player::excludeFromWave)

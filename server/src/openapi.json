@@ -762,7 +762,7 @@
           "type": "object", "required": ["provider"],
           "properties": {
             "provider": { "type": "string", "enum": ["youtube_music", "yandex_music"] },
-            "playlist": { "type": "string" },
+            "playlist": { "type": "string", "description": "Omit to list playlists. For yandex_music use likes for liked tracks or a numeric playlist ID." },
             "page": { "type": "string" }
           }
         } } } },

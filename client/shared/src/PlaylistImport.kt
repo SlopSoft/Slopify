@@ -169,9 +169,13 @@ internal fun ImportControls(
                 }
 
                 list != null -> {
-                    Text(
-                        "Треков: ${list.count}. Новый плейлист будет личным. Загруженные треки станут доступны всем пользователям сервера.",
-                    )
+                    Column {
+                        if (list.count > 0) Text("Треков: ${list.count}")
+                        if (list.provider == "yandex_music" && list.id == "likes") {
+                            Text("Оценки треков в Slopify не изменятся.")
+                        }
+                        Text("Новый плейлист будет личным. Загруженные треки станут доступны всем пользователям сервера.")
+                    }
                 }
 
                 status.isNotEmpty() -> {
@@ -182,7 +186,7 @@ internal fun ImportControls(
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(lists) { entry ->
                             TextButton(modifier = Modifier.fillMaxWidth(), onClick = { selected = entry }) {
-                                Text("${entry.name} · ${entry.count}")
+                                Text(if (entry.count > 0) "${entry.name} · ${entry.count}" else entry.name)
                             }
                         }
                     }

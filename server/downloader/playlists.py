@@ -128,13 +128,21 @@ def yandex_page(token, playlist):
         raise ValueError("Missing account")
     result = PlaylistPage()
     if not playlist:
+        # Fetch the potentially large likes collection only when it is selected.
+        result.playlists.add(id="likes", name="Мне нравится")
         for item in client.users_playlists_list(user_id=uid, timeout=5):
             result.playlists.add(id=str(item.kind), name=item.title[:100], count=item.track_count or 0)
         return result
-    if not re.fullmatch(r"[0-9]{1,32}", playlist):
+    if playlist == "likes":
+        likes = client.users_likes_tracks(user_id=uid, timeout=5)
+        entries = likes.tracks if likes is not None else []
+    elif re.fullmatch(r"[0-9]{1,32}", playlist):
+        item = client.users_playlists(playlist, user_id=uid, timeout=5)
+        entries = item.tracks or []
+        result.unavailable = max(0, (item.track_count or 0) - len(entries))
+    else:
         raise ValueError("Invalid playlist")
-    item = client.users_playlists(playlist, user_id=uid, timeout=5)
-    for entry in item.tracks or []:
+    for entry in entries:
         track = entry.track
         album = entry.album_id or (track.albums[0].id if track and track.albums else None)
         key = f"{entry.id}-{album}"
@@ -142,5 +150,4 @@ def yandex_page(token, playlist):
             result.tracks.append("yandex/" + key)
         else:
             result.unavailable += 1
-    result.unavailable += max(0, (item.track_count or 0) - len(item.tracks or []))
     return result

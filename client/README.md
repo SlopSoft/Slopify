@@ -85,9 +85,9 @@ Select the download arrow beside a track to keep it on the device. On an artist�
 
 ### Playlists and playback
 
-Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music requires [server-side Google OAuth setup](../server/README.md#импорт-плейлистов). Open Google in the browser, grant read access and enter the eight-digit code from Slopify in the same app within ten minutes.
+Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music requires [server-side Google OAuth setup](../server/README.md#импорт-плейлистов). If the server needs configuration, the YouTube Music card explains what is missing. Once configured, select **Проверить снова → Подключить YouTube Music → Открыть Google**, grant read access and enter the eight-digit code from Slopify in the same app within ten minutes.
 
-Use **Библиотека → Плейлисты → Импортировать плейлист** to select one of your playlists, including private ones. The app creates a private copy and adds the audio to the shared library. Keep the app running. You can switch tabs, check progress or stop the import from the playlists screen. Completed entries remain in order. The result counts skipped duplicates and unavailable or failed tracks. Starting again creates a separate copy.
+Use **Библиотека → Плейлисты → Импортировать плейлист** to select one of your playlists, including private ones. In **Яндекс Музыка**, choose **Мне нравится** at the top to import liked tracks as a separate playlist. This leaves Slopify ratings unchanged. The app creates a private copy and adds the audio to the shared library. Keep the app running. You can switch tabs, check progress or stop the import from the playlists screen. Completed entries remain in order. The result counts skipped duplicates and unavailable or failed tracks. Starting again creates a separate copy.
 
 Choose **⋯ → Закрепить** beside a playlist or in its header to pin it, including **Мне нравится**. Pinned playlists appear first in **Библиотека → Плейлисты** and in the desktop sidebar. Select a sidebar entry to open it. Use **⋯ → Вверх** or **Вниз** to reorder pins and **Открепить** to remove a shortcut. Each device stores the order separately for each account and server.
 

@@ -304,7 +304,7 @@ internal class SetupApi {
                 setBody(buildJsonObject { put("action", action) }.toString())
             }
         if (response.status == HttpStatusCode.Unauthorized) throw SessionExpired()
-        if (response.status == HttpStatusCode.NotFound) return MusicStatus("disabled")
+        if (response.status == HttpStatusCode.NotFound) return MusicStatus("unsupported")
         if (response.status != HttpStatusCode.OK) return MusicStatus("unavailable")
         val data = Json.parseToJsonElement(response.bodyAsText()).jsonObject
         return MusicStatus(

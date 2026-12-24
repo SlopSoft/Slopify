@@ -206,6 +206,10 @@ async fn google_callback(
     ))
 }
 
+fn valid_yandex_playlist(playlist: &str, page: &str) -> bool {
+    page.is_empty() && (matches!(playlist, "" | "likes") || catalog_id(playlist))
+}
+
 async fn provider_playlists(
     State(pool): State<PgPool>,
     Extension(imports): Extension<Arc<Imports>>,
@@ -220,8 +224,7 @@ async fn provider_playlists(
     };
     let playlist = fields.get("playlist").cloned().unwrap_or_default();
     let page = fields.get("page").cloned().unwrap_or_default();
-    if provider == YANDEX && (!page.is_empty() || (!playlist.is_empty() && !catalog_id(&playlist)))
-    {
+    if provider == YANDEX && !valid_yandex_playlist(&playlist, &page) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let credential = connection(
@@ -1326,6 +1329,16 @@ async fn link_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yandex_playlist_selection_accepts_likes_and_numeric_ids() {
+        for id in ["", "likes", "42"] {
+            assert!(valid_yandex_playlist(id, ""));
+            assert!(!valid_yandex_playlist(id, "next"));
+        }
+        assert!(!valid_yandex_playlist("likes/42", ""));
+        assert!(!valid_yandex_playlist("other", ""));
+    }
 
     #[test]
     fn download_slots_are_independent_per_service() {

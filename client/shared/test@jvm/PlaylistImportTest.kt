@@ -9,6 +9,30 @@ import kotlin.test.assertFailsWith
 
 class PlaylistImportTest {
     @Test
+    fun distinguishesUnconfiguredGoogleLoginFromMissingServerSupport() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val api = SetupApi()
+        var configuredRoute = true
+        server.createContext("/me/youtube") { request ->
+            val response = """{"state":"disabled","code":"","interval":0,"remaining":0}"""
+            request.sendResponseHeaders(if (configuredRoute) 200 else 404, 0)
+            request.responseBody.use { it.write(response.encodeToByteArray()) }
+        }
+        server.start()
+        try {
+            val endpoint = setupEndpoint("http://127.0.0.1:${server.address.port}")
+            runBlocking {
+                assertEquals("disabled", api.musicLogin(endpoint, "token", "status", google = true).state)
+                configuredRoute = false
+                assertEquals("unsupported", api.musicLogin(endpoint, "token", "status", google = true).state)
+            }
+        } finally {
+            api.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun keepsOrderAndSkipsMissingAndDuplicateRecordings() {
         val added = mutableListOf<Long>()
         val source = ProviderPlaylists(emptyList(), listOf("7", "missing", "7", "alias", "broken", "2"), 1)

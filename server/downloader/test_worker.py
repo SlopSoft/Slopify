@@ -1003,11 +1003,30 @@ class PlaylistTests(unittest.TestCase):
         self.assertIn("pageToken=more", opener.return_value.open.call_args.args[0].full_url)
 
     @patch("catalog.Client")
+    def test_yandex_likes_use_connected_owner_and_keep_order(self, client):
+        account = client.return_value
+        account.account_status.return_value.account.uid = 42
+        account.users_likes_tracks.return_value = SimpleNamespace(tracks=[
+            SimpleNamespace(id="8", album_id="9", track=None),
+            SimpleNamespace(id="4", album_id=None, track=None),
+            SimpleNamespace(id="5", album_id="6", track=None),
+        ])
+        page = playlists.yandex_page("secret", "likes")
+        account.users_likes_tracks.assert_called_once_with(user_id=42, timeout=5)
+        account.users_playlists.assert_not_called()
+        self.assertEqual(list(page.tracks), ["yandex/8-9", "yandex/5-6"])
+        self.assertEqual(page.unavailable, 1)
+        account.users_likes_tracks.return_value = None
+        self.assertEqual(list(playlists.yandex_page("secret", "likes").tracks), [])
+
+    @patch("catalog.Client")
     def test_yandex_uses_connected_owner(self, client):
         account = client.return_value
         account.account_status.return_value.account.uid = 42
         account.users_playlists_list.return_value = [SimpleNamespace(kind=3, title="Private", track_count=2)]
-        self.assertEqual(playlists.yandex_page("secret", "").playlists[0].id, "3")
+        lists = playlists.yandex_page("secret", "").playlists
+        self.assertEqual([(item.id, item.name) for item in lists], [("likes", "Мне нравится"), ("3", "Private")])
+        account.users_likes_tracks.assert_not_called()
         track = SimpleNamespace(id=5, albums=[SimpleNamespace(id=6)])
         account.users_playlists.return_value = SimpleNamespace(
             tracks=[

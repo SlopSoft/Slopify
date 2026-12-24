@@ -70,7 +70,6 @@ internal fun MusicLogin(
         }
         action = ""
     }
-    if (status.state == "disabled") return
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(20.dp),
@@ -82,6 +81,17 @@ internal fun MusicLogin(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
+            if (status.state == "disabled" || status.state == "unsupported") {
+                Text(
+                    when {
+                        status.state == "unsupported" -> "Вход недоступен. Проверьте версию сервера и подключение загрузчика."
+                        google -> "Для входа в YouTube Music администратору нужно настроить Google OAuth на сервере Slopify."
+                        else -> "Вход в Яндекс Музыку отключён на сервере Slopify."
+                    },
+                )
+                TextButton(onClick = { action = "status" }) { Text("Проверить снова") }
+                return@Column
+            }
             Text(
                 "Подключение сохраняется для вашего аккаунта Slopify и доступно на всех ваших устройствах.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -148,7 +158,7 @@ internal fun MusicLogin(
                 "idle", "expired", "denied" -> {
                     if (status.state == "expired") Text("Срок действия кода истёк.")
                     if (status.state == "denied") Text("Не удалось подтвердить доступ. Начните вход заново.")
-                    Button(onClick = { action = "start" }) { Text(if (google) "Подключить Google" else "Подключить по QR-коду") }
+                    Button(onClick = { action = "start" }) { Text(if (google) "Подключить YouTube Music" else "Подключить по QR-коду") }
                 }
 
                 else -> {

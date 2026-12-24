@@ -79,6 +79,7 @@ fun App(
     var outgoing by remember { mutableStateOf<Invitation?>(null) }
     var incoming by remember { mutableStateOf<Invitation?>(null) }
     var offline by remember { mutableStateOf(false) }
+    var restoredConnection by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf(emptyList<DownloadedTrack>()) }
     var colors by remember { mutableStateOf(ThemeColors()) }
     var savingTheme by remember { mutableStateOf(false) }
@@ -177,6 +178,7 @@ fun App(
                 step = SetupStep.Connect
                 return@request
             }
+            restoredConnection = true
             endpoint = connection.endpoint
             address = connection.address
             if (connection.secret == null) {
@@ -450,7 +452,7 @@ fun App(
                     if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created) {
                         InviteInput(!busy) { text, image -> acceptInvite(text, image) }
                     }
-                    if (!busy || step == SetupStep.Restore) {
+                    if ((restoredConnection || downloads.isNotEmpty()) && (!busy || step == SetupStep.Restore)) {
                         TextButton(onClick = { offline = true }) { Text("Войти без сервера") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

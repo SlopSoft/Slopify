@@ -771,6 +771,65 @@ def test_vault():
     return Vault({"keys": {"1": os.urandom(32).hex()}})
 
 
+class GoogleConfigTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.keys = self.root / "music_keys.json"
+        self.config = music_keys.update(self.keys, os.getuid(), create=True)
+        self.redirect = "https://music.example.org/oauth/google"
+        self.web = {
+            "client_id": "test.apps.googleusercontent.com",
+            "client_secret": "example-secret",
+            "redirect_uris": ["https://example.org/other", self.redirect],
+            "token_uri": "https://example.org/unused",
+        }
+        self.enterContext(patch.dict(os.environ, SLOPIFY_MUSIC_KEYS_FILE=str(self.keys)))
+
+    def test_original_export_starts_google_login_without_copying_secrets_to_keys(self):
+        original = self.keys.read_bytes()
+        export = self.root / "client_secret_test.apps.googleusercontent.com.json"
+        export.write_text(json.dumps({"web": self.web}))
+        vault = Vault.load()
+        pending = playlists.GoogleLogin(vault).handle(messages.LoginRequest(
+            account_id=7, session="phone", action="start",
+        ))
+        fields = parse_qs(urlsplit(pending.user_code).query)
+        self.assertEqual(fields["client_id"], [self.web["client_id"]])
+        self.assertEqual(fields["redirect_uri"], [self.redirect])
+        self.assertNotIn(self.web["client_secret"], pending.user_code)
+        self.assertEqual(self.keys.read_bytes(), original)
+        music_keys.update(self.keys, os.getuid(), rotate=True)
+        self.assertEqual(vault.refresh_keys(), 2)
+        self.assertEqual(vault.google["client_secret"], self.web["client_secret"])
+        self.assertNotIn("google", json.loads(self.keys.read_bytes()))
+
+    def test_named_file_takes_precedence_and_legacy_settings_still_work(self):
+        self.assertIsNone(Vault.load().google)
+        legacy = {"client_id": "old", "client_secret": "old-secret", "redirect_uri": self.redirect}
+        self.keys.write_text(json.dumps({**self.config, "google": legacy}))
+        self.assertEqual(Vault.load().google, legacy)
+        for name in ("one", "two"):
+            (self.root / f"client_secret_{name}.apps.googleusercontent.com.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "Multiple Google clients"):
+            Vault.load()
+        (self.root / "google_oauth.json").write_text(json.dumps({"web": self.web}))
+        self.assertEqual(Vault.load().google["client_id"], self.web["client_id"])
+
+    def test_rejects_incomplete_exports_and_ambiguous_callbacks(self):
+        for data in [
+            {"installed": self.web},
+            {"web": {**self.web, "client_secret": ""}},
+            {"web": {**self.web, "redirect_uris": []}},
+            {"web": {**self.web, "redirect_uris": ["http://example.org/oauth/google"]}},
+            {"web": {**self.web, "redirect_uris": [self.redirect, "https://other.example.org/oauth/google"]}},
+        ]:
+            with self.subTest(), self.assertRaises(ValueError):
+                (self.root / "google_oauth.json").write_text(json.dumps(data))
+                Vault.load()
+
+
 class VaultTests(unittest.TestCase):
     def test_scheduled_and_manual_rotation_preserve_expired_credentials(self):
         with tempfile.TemporaryDirectory() as root:

@@ -15,6 +15,40 @@ import music_keys
 from catalog import NoRedirect
 
 
+def google_redirect(uri):
+    if not isinstance(uri, str) or any(c.isspace() for c in uri):
+        return False
+    try:
+        target = urlsplit(uri)
+        return (target.scheme == "https" and bool(target.hostname) and target.username is None
+                and not target.query and not target.fragment and target.path.endswith("/oauth/google"))
+    except ValueError:
+        return False
+
+
+def google_credentials(directory):
+    path = directory / "google_oauth.json"
+    if not path.exists():
+        exports = list(directory.glob("client_secret_*.apps.googleusercontent.com.json"))
+        if not exports:
+            return None
+        if len(exports) != 1:
+            raise ValueError("Multiple Google clients: select one as google_oauth.json")
+        path = exports[0]
+    data = json.loads(path.read_bytes())
+    web = data.get("web") if isinstance(data, dict) else None
+    if not isinstance(web, dict) or not isinstance(web.get("redirect_uris"), list):
+        raise ValueError("Expected a Google Web application export with redirect_uris")
+    redirects = {uri for uri in web["redirect_uris"] if google_redirect(uri)}
+    if len(redirects) != 1:
+        raise ValueError("Expected one HTTPS redirect URI ending in /oauth/google")
+    return {
+        "client_id": web.get("client_id"),
+        "client_secret": web.get("client_secret"),
+        "redirect_uri": redirects.pop(),
+    }
+
+
 class Vault:
     def __init__(self, config):
         keys = {int(v): bytes.fromhex(key) for v, key in config["keys"].items()}
@@ -31,9 +65,7 @@ class Vault:
                 for key in ("client_id", "client_secret", "redirect_uri")
             ):
                 raise ValueError("Incomplete Google OAuth configuration")
-            target = urlsplit(self.google["redirect_uri"])
-            if (target.scheme != "https" or not target.hostname or target.username or target.password
-                    or target.query or target.fragment or not target.path.endswith("/oauth/google")):
+            if not google_redirect(self.google["redirect_uri"]):
                 raise ValueError("Invalid Google OAuth redirect URI")
         self.oauth = config.get("oauth")
         if self.oauth is not None and (
@@ -45,7 +77,11 @@ class Vault:
     @classmethod
     def load(cls):
         path = Path(os.environ.get("SLOPIFY_MUSIC_KEYS_FILE", "/run/music-keys/music_keys.json"))
-        vault = cls(json.loads(path.read_bytes()))
+        config = json.loads(path.read_bytes())
+        google = google_credentials(path.parent)
+        if google is not None:
+            config["google"] = google
+        vault = cls(config)
         vault.path = path
         days = int(os.environ.get("SLOPIFY_TOKEN_ROTATION_DAYS", "90"))
         if days < 1:
@@ -57,7 +93,7 @@ class Vault:
         with self.lock:
             data = music_keys.update(self.path, os.getuid(), interval=self.interval, expected=self.material)
             if data["keys"] != self.material:
-                updated = Vault(data)
+                updated = Vault({**data, "google": self.google})
                 self.keys = updated.keys
                 self.material = updated.material
                 self.current = updated.current

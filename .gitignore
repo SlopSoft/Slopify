@@ -3,3 +3,5 @@
 /server/downloader/.venv/
 /server/downloader/__pycache__/
 /config/secrets-*/
+client_secret_*.json
+google_oauth.json

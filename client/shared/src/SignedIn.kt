@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -175,6 +176,29 @@ internal fun SignedIn(
                 previewTrack = ::previewTrack,
             )
         }
+    val pins = remember(endpoint, username) { PlaylistPins(storage.playlistPinsFile(endpoint, username), scope) }
+    LaunchedEffect(pins) { pins.load() }
+    LaunchedEffect(pins.ready, devices.connected) {
+        if (pins.ready && devices.connected && pins.entries.any { it.id != LIKED }) {
+            try {
+                pins.reconcile(api.playlists(endpoint, token))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SessionExpired) {
+                onSessionExpired()
+            } catch (_: Exception) {
+                // Keep the cached names until the next successful playlist refresh.
+            }
+        }
+    }
+    pins.error?.let { message ->
+        AlertDialog(
+            onDismissRequest = { pins.error = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { pins.error = null }) { Text("Закрыть") } },
+        )
+    }
+
     val player = remember(devices) { PlayerState { devices.select(null) } }
 
     LaunchedEffect(devices.connected) {
@@ -386,6 +410,13 @@ internal fun SignedIn(
             }
             tab = next
         },
+        desktopPlaylists = {
+            PinnedPlaylists(pins, selectedList.takeIf { inLibrary && adding == null }) { id ->
+                openLibrary()
+                playlists = true
+                selectedList = id
+            }
+        },
         onBack = back,
         onOpen = { track, destination ->
             when {
@@ -450,6 +481,7 @@ internal fun SignedIn(
                                     selected = selectedList.takeIf { adding == null },
                                     adding = adding,
                                     ratings = ratings,
+                                    pins = pins,
                                     importer = playlistImport,
                                     onSelect = { selectedList = it },
                                     onAdded = ::finishAdding,

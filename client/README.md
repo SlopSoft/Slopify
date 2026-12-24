@@ -89,6 +89,8 @@ Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music r
 
 Use **Библиотека → Плейлисты → Импортировать плейлист** to select one of your playlists, including private ones. The app creates a private copy and adds the audio to the shared library. Keep the app running. You can switch tabs, check progress or stop the import from the playlists screen. Completed entries remain in order. The result counts skipped duplicates and unavailable or failed tracks. Starting again creates a separate copy.
 
+Choose **⋯ → Закрепить** beside a playlist or in its header to pin it, including **Мне нравится**. Pinned playlists appear first in **Библиотека → Плейлисты** and in the desktop sidebar. Select a sidebar entry to open it. Use **⋯ → Вверх** or **Вниз** to reorder pins and **Открепить** to remove a shortcut. Each device stores the order separately for each account and server.
+
 Open **Библиотека → Плейлисты** to create a private playlist. In an album or playlist, select **+** beside a track to add it to a playlist. Use the **…** menu in the playlist header to manage the playlist. The owner can rename or delete the playlist and grant edit access immediately by entering an existing username under **Пригласить**. Members can use the **…** menu beside a track to remove or reorder it. Select **Обновить** to see changes by other users.
 
 Select a track to play from that point in the album, playlist or downloaded tracks. Expand the player to skip tracks, shuffle or repeat one track or the queue. After sign-in, the mini-player shows the first track of **Волна** without starting playback. Press Play or **Волна** to start the same repeating queue of up to 100 library tracks. Tap it again for a new selection.

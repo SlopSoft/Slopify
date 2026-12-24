@@ -82,6 +82,7 @@ internal fun AppLayout(
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
     onTab: ((AppTab) -> Unit)? = null,
+    desktopPlaylists: @Composable () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpen: (PlayerTrack, PlayerDestination) -> Unit,
     content: @Composable (expandPlayer: () -> Unit) -> Unit,
@@ -114,7 +115,7 @@ internal fun AppLayout(
                 if (!desktop || tab == null) Brand(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (desktop && tab != null) {
-                        DesktopNav(tab, onTab, devices?.connected == true)
+                        DesktopNav(tab, onTab, devices?.connected == true, desktopPlaylists)
                     }
                     val colors = MaterialTheme.colorScheme
                     val glow =
@@ -219,6 +220,7 @@ private fun DesktopNav(
     tab: AppTab,
     onTab: ((AppTab) -> Unit)?,
     connected: Boolean,
+    playlists: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -250,6 +252,7 @@ private fun DesktopNav(
                     Text(item.label, color = tint, style = MaterialTheme.typography.titleSmall)
                 }
             }
+            playlists()
         }
         ConnectionStatus(connected, Modifier.padding(12.dp))
     }

@@ -50,6 +50,11 @@ internal class AppStorage(
         username: String,
     ): AppFile = dataDir.resolve("device-${dataDir.hash("$endpoint\n$username")}.txt")
 
+    fun playlistPinsFile(
+        endpoint: Url,
+        username: String,
+    ): AppFile = dataDir.resolve("playlist-pins-${dataDir.hash("$endpoint\n$username")}.json")
+
     private val downloadDir = dataDir.resolve("downloads")
     private val audioDir = cacheDir.resolve("audio")
     private val coverDir = cacheDir.resolve("covers")

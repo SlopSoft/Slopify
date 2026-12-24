@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,10 +51,11 @@ import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_library
 import slopsoft.slopify.resources.ic_like
 import slopsoft.slopify.resources.ic_more
+import slopsoft.slopify.resources.ic_pin
 import slopsoft.slopify.resources.ic_play
 
 // Database playlist IDs start at 1. This local selection never goes to /playlists/{id}.
-private const val LIKED = 0L
+internal const val LIKED = 0L
 
 internal data class Song(
     val album: LibraryAlbum,
@@ -73,6 +75,7 @@ internal fun Playlists(
     endpoint: Url,
     token: String,
     username: String,
+    pins: PlaylistPins,
     importer: PlaylistImport,
     ratings: Ratings,
     selected: Long?,
@@ -129,6 +132,7 @@ internal fun Playlists(
             return
         }
         lists = api.playlists(endpoint, token)
+        pins.reconcile(lists)
         if (selected != null) {
             songs = emptyList()
             if (lists.none { it.id == selected }) throw SetupError("Плейлист недоступен.")
@@ -146,6 +150,7 @@ internal fun Playlists(
             val result = api.changePlaylist(endpoint, token, id, action, value)
             when (action) {
                 "delete" -> {
+                    id?.let(pins::remove)
                     onSelect(null)
                 }
 
@@ -278,6 +283,7 @@ internal fun Playlists(
                                 close()
                                 refresh++
                             })
+                            PinActions(pins, current, close)
                             if (!liked && current.owner == username) {
                                 DropdownMenuItem(text = { Text("Пригласить") }, onClick = {
                                     close()
@@ -301,9 +307,24 @@ internal fun Playlists(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         if (selected == null) {
-            items(if (adding == null) listOf(favorites) + lists else lists, key = Playlist::id) { list ->
+            items(pins.ordered(if (adding == null) listOf(favorites) + lists else lists), key = Playlist::id) { list ->
                 ListItem(
-                    leadingContent = { MusicBadge(if (list.id == LIKED) Res.drawable.ic_like else Res.drawable.ic_library) },
+                    trailingContent = {
+                        if (adding == null) {
+                            ActionMenu("Действия с плейлистом «${list.name}»", pins.ready) { close ->
+                                PinActions(pins, list, close)
+                            }
+                        }
+                    },
+                    leadingContent = {
+                        MusicBadge(
+                            when {
+                                pins.entries.any { it.id == list.id } -> Res.drawable.ic_pin
+                                list.id == LIKED -> Res.drawable.ic_like
+                                else -> Res.drawable.ic_library
+                            },
+                        )
+                    },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     supportingContent = { Text(if (list.members.isEmpty()) "Личный" else "Совместный · ${list.owner}") },
                     modifier =
@@ -405,6 +426,97 @@ private fun ActionMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             content { expanded = false }
+        }
+    }
+}
+
+@Composable
+private fun PinActions(
+    pins: PlaylistPins,
+    playlist: Playlist,
+    close: () -> Unit,
+) {
+    val index = pins.entries.indexOfFirst { it.id == playlist.id }
+    if (index >= 0) {
+        PinnedActions(pins, playlist.id, index, close)
+    } else {
+        DropdownMenuItem(text = { Text("Закрепить") }, enabled = pins.ready, onClick = {
+            close()
+            pins.pin(playlist)
+        })
+    }
+}
+
+@Composable
+private fun PinnedActions(
+    pins: PlaylistPins,
+    id: Long,
+    index: Int,
+    close: () -> Unit,
+) {
+    if (index > 0) {
+        DropdownMenuItem(text = { Text("Вверх") }, onClick = {
+            close()
+            pins.move(id, -1)
+        })
+    }
+    if (index < pins.entries.lastIndex) {
+        DropdownMenuItem(text = { Text("Вниз") }, onClick = {
+            close()
+            pins.move(id, 1)
+        })
+    }
+    DropdownMenuItem(text = { Text("Открепить") }, onClick = {
+        close()
+        pins.remove(id)
+    })
+}
+
+@Composable
+internal fun PinnedPlaylists(
+    pins: PlaylistPins,
+    selected: Long?,
+    onSelect: (Long) -> Unit,
+) {
+    if (pins.entries.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Text(
+        "Закреплённые",
+        modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = colors.onSurfaceVariant,
+    )
+    pins.entries.forEachIndexed { index, pin ->
+        key(pin.id) {
+            val active = pin.id == selected
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (active) colors.primary.copy(alpha = 0.15f) else colors.surface)
+                    .clickable { onSelect(pin.id) }
+                    .padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painterResource(if (pin.id == LIKED) Res.drawable.ic_like else Res.drawable.ic_library),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.primary,
+                )
+                Text(
+                    pin.name,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                )
+                ActionMenu("Действия с плейлистом «${pin.name}»", true) { close ->
+                    PinnedActions(pins, pin.id, index, close)
+                }
+            }
         }
     }
 }

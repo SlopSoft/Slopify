@@ -805,6 +805,13 @@ class GoogleConfigTests(unittest.TestCase):
         self.assertEqual(vault.google["client_secret"], self.web["client_secret"])
         self.assertNotIn("google", json.loads(self.keys.read_bytes()))
 
+    def test_desktop_export(self):
+        installed = {**self.web, "redirect_uris": ["http://localhost"]}
+        (self.root / "google_oauth.json").write_text(json.dumps({"installed": installed}))
+        self.assertEqual(Vault.load().google, {
+            "desktop": True, "client_id": self.web["client_id"], "client_secret": self.web["client_secret"],
+        })
+
     def test_named_file_takes_precedence_and_legacy_settings_still_work(self):
         self.assertIsNone(Vault.load().google)
         legacy = {"client_id": "old", "client_secret": "old-secret", "redirect_uri": self.redirect}
@@ -1001,6 +1008,36 @@ class PlaylistTests(unittest.TestCase):
 
     def login(self, action, session="phone"):
         return self.worker.GoogleLogin(messages.LoginRequest(account_id=7, session=session, action=action), Mock())
+
+    @patch("playlists.build_opener")
+    def test_desktop_google_login_binds_callback_to_session_state_and_port(self, opener):
+        self.vault.google = {"desktop": True, "client_id": "id", "client_secret": "app-secret"}
+        self.assertEqual(self.login("status").state, "desktop")
+        self.assertEqual(self.login("desktop:80").state, "denied")
+        first = self.login("desktop:43210")
+        pending = self.login("desktop:43211")
+        self.assertNotEqual(first.user_code, pending.user_code)
+        fields = parse_qs(urlsplit(pending.user_code).query)
+        self.assertEqual(fields["redirect_uri"], ["http://127.0.0.1:43211"])
+        state = fields["state"][0]
+        action = f"complete:{state}:4/test"
+        self.assertEqual(self.login(action, "other").state, "busy")
+        self.assertEqual(self.login("complete:wrong:4/test").state, "denied")
+        query = messages.CallbackRequest(query=f"state={state}&code=unexpected")
+        self.assertEqual(self.worker.GoogleCallback(query, Mock()).state, "denied")
+        opener.assert_not_called()
+        opener.return_value.open.return_value.__enter__.return_value.read.return_value = json.dumps({
+            "scope": playlists.SCOPE, "access_token": "private", "refresh_token": "refresh", "expires_in": 3600,
+        }).encode()
+        saved = self.login(action)
+        self.assertEqual(saved.state, "connected")
+        body = parse_qs(opener.return_value.open.call_args.args[1].decode())
+        self.assertEqual(body["redirect_uri"], fields["redirect_uri"])
+        self.assertEqual(body["code"], ["4/test"])
+        self.assertIn("code_verifier", body)
+        self.assertEqual(self.login(action).state, "denied")
+        self.assertEqual(self.login("disconnect").state, "desktop")
+        opener.return_value.open.assert_called_once()
 
     @patch("playlists.build_opener")
     def test_google_bind_session_exchange_and_rotation(self, opener):

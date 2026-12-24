@@ -285,6 +285,25 @@ async fn provider_playlists(
     ))
 }
 
+fn google_login_action(action: &str) -> bool {
+    if let Some(port) = action.strip_prefix("desktop:") {
+        return catalog_id(port) && port.len() <= 5 && port.parse::<u16>().is_ok_and(|n| n >= 1024);
+    }
+    if let Some((state, code)) = action
+        .strip_prefix("complete:")
+        .and_then(|s| s.split_once(':'))
+    {
+        return state.len() == 43
+            && youtube_id_chars(state)
+            && !code.is_empty()
+            && code.len() <= 1024
+            && code.bytes().all(|b| b.is_ascii_graphic());
+    }
+    action
+        .strip_prefix("confirm:")
+        .is_some_and(|pin| pin.len() == 8 && catalog_id(pin))
+}
+
 async fn music_login(
     uri: axum::http::Uri,
     State(pool): State<PgPool>,
@@ -304,10 +323,7 @@ async fn music_login(
     if !matches!(
         action.as_str(),
         "status" | "start" | "poll" | "cancel" | "disconnect"
-    ) && !(provider == YOUTUBE
-        && action
-            .strip_prefix("confirm:")
-            .is_some_and(|pin| pin.len() == 8 && catalog_id(pin)))
+    ) && !(provider == YOUTUBE && google_login_action(action))
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -396,7 +412,9 @@ async fn update_connection(
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(upstream)?
     .into_inner();
-    if (action == "disconnect" && status.state == "idle") || status.state == "expired" {
+    if (action == "disconnect" && matches!(status.state.as_str(), "idle" | "desktop"))
+        || status.state == "expired"
+    {
         sqlx::query("DELETE FROM provider_tokens WHERE account_id=$1 AND provider=$2")
             .bind(account_id)
             .bind(provider)
@@ -1329,6 +1347,22 @@ async fn link_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_google_actions_accept_only_ports_and_bounded_callbacks() {
+        assert!(google_login_action("desktop:43210"));
+        assert!(!google_login_action("desktop:80"));
+        assert!(!google_login_action("desktop:65536"));
+        assert!(!google_login_action("desktop:example.org:9000"));
+        let prefix = format!("complete:{}:", "a".repeat(43));
+        assert!(google_login_action(&format!("{prefix}4/code")));
+        assert!(!google_login_action(&prefix));
+        assert!(!google_login_action("complete:bad:code"));
+        assert!(!google_login_action(&format!(
+            "{prefix}{}",
+            "a".repeat(1025)
+        )));
+    }
 
     #[test]
     fn yandex_playlist_selection_accepts_likes_and_numeric_ids() {

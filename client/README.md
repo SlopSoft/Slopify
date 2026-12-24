@@ -85,7 +85,10 @@ Select the download arrow beside a track to keep it on the device. On an artist�
 
 ### Playlists and playback
 
-Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music requires [server-side Google OAuth setup](../server/README.md#импорт-плейлистов). If the server needs configuration, the YouTube Music card explains what is missing. Once configured, select **Проверить снова → Подключить YouTube Music → Открыть Google**, grant read access and enter the eight-digit code from Slopify in the same app within ten minutes.
+Connect Yandex Music or YouTube Music in **Настройки**. YouTube Music requires [server-side Google OAuth setup](../server/README.md#импорт-плейлистов). If the server needs configuration, the YouTube Music card explains what is missing. After setup, select **Проверить снова**.
+
+- With a **Desktop app** client, choose **Подключить YouTube Music** on Linux and approve access in the browser on that computer. Keep settings open until Slopify confirms the connection. Android users can then select **Проверить снова** under the same Slopify account.
+- With a **Web application** client, select **Подключить YouTube Music → Открыть Google**, grant read access and enter the eight-digit code from Slopify in the same app within ten minutes.
 
 Use **Библиотека → Плейлисты → Импортировать плейлист** to select one of your playlists, including private ones. In **Яндекс Музыка**, choose **Мне нравится** at the top to import liked tracks as a separate playlist. This leaves Slopify ratings unchanged. The app creates a private copy and adds the audio to the shared library. Keep the app running. You can switch tabs, check progress or stop the import from the playlists screen. Completed entries remain in order. The result counts skipped duplicates and unavailable or failed tracks. Starting again creates a separate copy.
 

@@ -29,7 +29,7 @@ class GoogleLogin:
         code = fields.get("code", [""])[0]
         with self.lock:
             entry = self.pending.get(state)
-            if not entry or not code or "code" in entry or entry["deadline"] <= monotonic():
+            if not entry or entry["desktop"] or not code or "code" in entry or entry["deadline"] <= monotonic():
                 return LoginStatus(state="denied")
             entry["code"] = code
             entry["pin"] = f"{secrets.randbelow(10**8):08d}"
@@ -40,6 +40,8 @@ class GoogleLogin:
         if not config and request.action != "disconnect":
             return LoginStatus(state="disabled")
         account, action = request.account_id, request.action
+        desktop = bool(config and config.get("desktop") is True)
+        idle = "desktop" if desktop else "idle"
         if action != "disconnect" and request.HasField("credential"):
             try:
                 saved = self.vault.renew(account, request.credential, YOUTUBE)
@@ -53,37 +55,57 @@ class GoogleLogin:
             entry = self.pending.get(state)
             if action == "disconnect":
                 self.pending.pop(state, None)
-                return LoginStatus(state="idle")
+                return LoginStatus(state=idle)
             if entry and entry["session"] != request.session:
                 return LoginStatus(state="busy")
             if action == "cancel":
                 self.pending.pop(state, None)
-                return LoginStatus(state="idle")
-            if not entry and action == "start":
+                return LoginStatus(state=idle)
+            redirect = None
+            if desktop and action.startswith("desktop:"):
+                port = action.removeprefix("desktop:")
+                if not re.fullmatch(r"[0-9]{4,5}", port) or not 1024 <= int(port) <= 65535:
+                    return LoginStatus(state="denied")
+                # A new listener replaces an abandoned login in this session.
+                self.pending.pop(state, None)
+                redirect = f"http://127.0.0.1:{port}"
+            elif desktop and not action.startswith("complete:"):
+                return LoginStatus(state=idle)
+            elif not desktop and not entry and action == "start":
+                redirect = config["redirect_uri"]
+            if redirect:
                 state = secrets.token_urlsafe(32)
                 verifier = secrets.token_urlsafe(48)
                 challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
                 params = urlencode({
-                    "client_id": config["client_id"], "redirect_uri": config["redirect_uri"],
+                    "client_id": config["client_id"], "redirect_uri": redirect,
                     "response_type": "code", "scope": SCOPE, "access_type": "offline",
                     "prompt": "consent", "state": state, "code_challenge": challenge,
                     "code_challenge_method": "S256",
                 })
                 entry = self.pending[state] = {
                     "account": account, "session": request.session, "deadline": monotonic() + 600,
+                    "desktop": desktop, "redirect": redirect,
                     "verifier": verifier, "url": "https://accounts.google.com/o/oauth2/v2/auth?" + params,
                 }
             if not entry:
-                return LoginStatus(state="idle")
-            if not action.startswith("confirm:"):
+                return LoginStatus(state="denied" if desktop else "idle")
+            if desktop and action.startswith("complete:"):
+                returned, _, code = action.removeprefix("complete:").partition(":")
+                if not code or not secrets.compare_digest(state, returned):
+                    return LoginStatus(state="denied")
+                entry["code"] = code
+            elif action.startswith("confirm:"):
+                if not entry.get("pin") or not secrets.compare_digest(entry["pin"], action[8:]):
+                    del self.pending[state]
+                    return LoginStatus(state="denied")
+            else:
                 return LoginStatus(state="pending", user_code=entry["url"])
             del self.pending[state]
-            if not entry.get("pin") or not secrets.compare_digest(entry["pin"], action[8:]):
-                return LoginStatus(state="denied")
 
         body = urlencode({
             "client_id": config["client_id"], "client_secret": config["client_secret"],
-            "redirect_uri": config["redirect_uri"], "code": entry["code"],
+            "redirect_uri": entry["redirect"], "code": entry["code"],
             "grant_type": "authorization_code", "code_verifier": entry["verifier"],
         }).encode()
         with build_opener(catalog.NoRedirect).open("https://oauth2.googleapis.com/token", body, timeout=5) as response:

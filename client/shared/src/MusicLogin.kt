@@ -32,6 +32,10 @@ import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.yandex_device
 
+internal typealias DesktopGoogleLogin = suspend (suspend (String) -> MusicStatus, (String) -> Unit) -> MusicStatus
+
+internal expect val desktopGoogleLogin: DesktopGoogleLogin?
+
 internal data class MusicStatus(
     val state: String,
     val code: String = "",
@@ -52,7 +56,13 @@ internal fun MusicLogin(
         if (action.isEmpty()) return@LaunchedEffect
         status = MusicStatus("loading")
         try {
-            status = request(action)
+            status =
+                if (google && action == "desktop") {
+                    status = MusicStatus("browser")
+                    checkNotNull(desktopGoogleLogin)(request, browser::openUri)
+                } else {
+                    request(action)
+                }
             while (!google && status.state == "pending") {
                 val wait = status.interval.coerceAtLeast(1).coerceAtMost(status.remaining.coerceAtLeast(1))
                 repeat(wait) {
@@ -100,6 +110,20 @@ internal fun MusicLogin(
             when (status.state) {
                 "loading" -> {
                     Text("Проверяем подключение…")
+                }
+
+                "desktop" -> {
+                    if (desktopGoogleLogin == null) {
+                        Text("Подключите YouTube Music в настройках Slopify на компьютере под этим же аккаунтом.")
+                        TextButton(onClick = { action = "status" }) { Text("Проверить снова") }
+                    } else {
+                        Button(onClick = { action = "desktop" }) { Text("Подключить YouTube Music") }
+                    }
+                }
+
+                "browser" -> {
+                    Text("Подтвердите доступ в браузере на этом компьютере. Оставьте настройки открытыми до завершения входа.")
+                    TextButton(onClick = { action = "cancel" }) { Text("Отмена") }
                 }
 
                 "connected" -> {

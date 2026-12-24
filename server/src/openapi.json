@@ -730,10 +730,10 @@
         "security": [{ "sessionToken": [] }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": {
           "type": "object", "required": ["action"],
-          "properties": { "action": { "type": "string", "pattern": "^(status|start|confirm:[0-9]{8}|cancel|disconnect)$" } }
+          "properties": { "action": { "type": "string", "pattern": "^(status|start|desktop:[0-9]{4,5}|complete:[A-Za-z0-9_-]{43}:[!-~]{1,1024}|confirm:[0-9]{8}|cancel|disconnect)$" } }
         } } } },
         "responses": {
-          "200": { "description": "Connection state. When pending, code contains the Google authorization URL for this session." },
+          "200": { "description": "Connection state. For desktop, send desktop:<loopback port> (1024–65535), then complete:<state>:<code> from the same session. When pending, code contains the Google authorization URL for this session." },
           "401": { "description": "Missing or expired session." },
           "422": { "description": "Invalid action." }
         }

@@ -300,7 +300,7 @@ def rpc_log(method, request, context):
     fields = []
     if isinstance(request, messages.LoginRequest):
         action = request.action.partition(":")[0]
-        if action not in {"status", "start", "poll", "cancel", "disconnect", "confirm"}:
+        if action not in {"status", "start", "poll", "cancel", "disconnect", "confirm", "desktop", "complete"}:
             action = "invalid"
         fields.append(f" action={action}")
     elif isinstance(request, messages.DownloadRequest):
@@ -334,7 +334,7 @@ class AccessLog(grpc.ServerInterceptor):
                 response = handler.unary_unary(request, context)
                 if isinstance(response, messages.LoginStatus):
                     states = {"invalid", "busy", "idle", "locked", "connected", "expired",
-                              "unavailable", "denied", "pending", "disabled"}
+                              "unavailable", "denied", "pending", "disabled", "desktop"}
                     state = response.state if response.state in states else "unknown"
                     fields.append(f" state={state}")
                 return response

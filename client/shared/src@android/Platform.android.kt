@@ -20,3 +20,5 @@ internal actual fun rememberAppStorage(): AppStorage {
         AppStorage(AppFile(context.noBackupFilesDir), AppFile(context.cacheDir), AndroidSessionVault)
     }
 }
+
+internal actual val desktopGoogleLogin: DesktopGoogleLogin? = null

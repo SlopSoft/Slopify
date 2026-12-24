@@ -36,9 +36,16 @@ def google_credentials(directory):
             raise ValueError("Multiple Google clients: select one as google_oauth.json")
         path = exports[0]
     data = json.loads(path.read_bytes())
+    installed = data.get("installed") if isinstance(data, dict) else None
+    if isinstance(installed, dict) and installed.get("redirect_uris") == ["http://localhost"]:
+        return {
+            "client_id": installed.get("client_id"),
+            "client_secret": installed.get("client_secret"),
+            "desktop": True,
+        }
     web = data.get("web") if isinstance(data, dict) else None
     if not isinstance(web, dict) or not isinstance(web.get("redirect_uris"), list):
-        raise ValueError("Expected a Google Web application export with redirect_uris")
+        raise ValueError("Expected a Google Desktop or Web application export with redirect_uris")
     redirects = {uri for uri in web["redirect_uris"] if google_redirect(uri)}
     if len(redirects) != 1:
         raise ValueError("Expected one HTTPS redirect URI ending in /oauth/google")
@@ -62,10 +69,10 @@ class Vault:
         if self.google is not None:
             if not isinstance(self.google, dict) or not all(
                 isinstance(self.google.get(key), str) and self.google[key]
-                for key in ("client_id", "client_secret", "redirect_uri")
+                for key in ("client_id", "client_secret")
             ):
                 raise ValueError("Incomplete Google OAuth configuration")
-            if not google_redirect(self.google["redirect_uri"]):
+            if self.google.get("desktop") is not True and not google_redirect(self.google.get("redirect_uri")):
                 raise ValueError("Invalid Google OAuth redirect URI")
         self.oauth = config.get("oauth")
         if self.oauth is not None and (

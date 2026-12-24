@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -560,6 +561,29 @@ internal fun SignedIn(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RestoringLibrary(
+    desktop: Boolean,
+    storage: AppStorage,
+    onDownloads: () -> Unit,
+) {
+    AppLayout(
+        desktop,
+        storage,
+        player = remember { PlayerState() },
+        suggestedTrack = null,
+        tab = AppTab.Library,
+        onOpen = { _, _ -> },
+    ) {
+        ScreenBody(desktop, null) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LibraryHeader(onDownloads)
+                CircularProgressIndicator()
             }
         }
     }

@@ -81,7 +81,7 @@ internal fun AppLayout(
     loadLyrics: suspend (PlayerTrack) -> String? = { track -> track.downloadId?.let { storage.lyrics(it) } },
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
-    onTab: (AppTab) -> Unit = {},
+    onTab: ((AppTab) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onOpen: (PlayerTrack, PlayerDestination) -> Unit,
     content: @Composable (expandPlayer: () -> Unit) -> Unit,
@@ -217,7 +217,7 @@ internal fun Brand(modifier: Modifier = Modifier) {
 @Composable
 private fun DesktopNav(
     tab: AppTab,
-    onTab: (AppTab) -> Unit,
+    onTab: ((AppTab) -> Unit)?,
     connected: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -241,7 +241,7 @@ private fun DesktopNav(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) colors.primary else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onTab(item) })
+                        .selectable(selected = selected, enabled = onTab != null, role = Role.Tab, onClick = { onTab?.invoke(item) })
                         .padding(horizontal = 12.dp, vertical = 13.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -258,7 +258,7 @@ private fun DesktopNav(
 @Composable
 private fun MobileNav(
     tab: AppTab,
-    onTab: (AppTab) -> Unit,
+    onTab: ((AppTab) -> Unit)?,
     connected: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -270,7 +270,8 @@ private fun MobileNav(
         AppTab.entries.forEach { item ->
             NavigationBarItem(
                 selected = tab == item,
-                onClick = { onTab(item) },
+                enabled = onTab != null,
+                onClick = { onTab?.invoke(item) },
                 icon = { Icon(painterResource(item.icon), contentDescription = null) },
                 label = { Text(item.label) },
                 colors =

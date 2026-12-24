@@ -340,6 +340,12 @@ fun App(
                     }
                     return@Box
                 }
+                if (step == SetupStep.Restore && error == null) {
+                    if (restoredConnection) {
+                        RestoringLibrary(desktop, storage, onDownloads = { offline = true })
+                    }
+                    return@Box
+                }
                 val palette = MaterialTheme.colorScheme
                 Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(palette.primary.copy(alpha = 0.2f), palette.surface))))
                 Column(
@@ -356,12 +362,8 @@ fun App(
                     Brand()
                     when (step) {
                         SetupStep.Restore -> {
-                            if (busy || error == null) {
-                                Text("Проверка сессии…")
-                            } else {
-                                Button(onClick = ::restore) { Text("Повторить") }
-                                TextButton(onClick = { request { finishSession() } }) { Text("Войти заново") }
-                            }
+                            Button(onClick = ::restore) { Text("Повторить") }
+                            TextButton(onClick = { request { finishSession() } }) { Text("Войти заново") }
                         }
 
                         SetupStep.Connect -> {

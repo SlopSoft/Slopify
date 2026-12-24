@@ -150,6 +150,26 @@ internal fun List<LibraryAlbum>.artistSongs(
     }
 
 @Composable
+internal fun LibraryHeader(
+    onDownloads: () -> Unit,
+    onPlaylists: (() -> Unit)? = null,
+    onWave: (() -> Unit)? = null,
+    waveLoading: Boolean = false,
+    waveError: String? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScreenTitle("Библиотека")
+        WaveButton(waveLoading, onWave)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LibraryShortcut("Плейлисты", Res.drawable.ic_library, Modifier.weight(1f), onPlaylists)
+            LibraryShortcut("Скачанные", Res.drawable.ic_download, Modifier.weight(1f), onDownloads)
+        }
+        waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text("Артисты", style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
 internal fun Library(
     albums: List<LibraryAlbum>?,
     artist: String?,
@@ -181,15 +201,8 @@ internal fun Library(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ScreenTitle("Библиотека")
+                    LibraryHeader(onDownloads, onPlaylists, onWave, waveLoading, waveError)
                     val colors = MaterialTheme.colorScheme
-                    WaveButton(waveLoading, onWave)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LibraryShortcut("Плейлисты", Res.drawable.ic_library, Modifier.weight(1f), onPlaylists)
-                        LibraryShortcut("Скачанные", Res.drawable.ic_download, Modifier.weight(1f), onDownloads)
-                    }
-                    waveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text("Артисты", style = MaterialTheme.typography.titleMedium)
                     when {
                         error != null -> {
                             Text(error, color = colors.error)
@@ -290,13 +303,13 @@ private fun LibraryShortcut(
     label: String,
     icon: DrawableResource,
     modifier: Modifier,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     Row(
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.085f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, enabled = onClick != null) { onClick?.invoke() }
             .heightIn(min = 50.dp)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -540,7 +553,7 @@ private fun ArtistCard(
 @Composable
 private fun WaveButton(
     waveLoading: Boolean,
-    onWave: () -> Unit,
+    onWave: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -549,7 +562,7 @@ private fun WaveButton(
             .clip(RoundedCornerShape(20.dp))
             .musicPanel()
             .soundWaves(colors.primary)
-            .clickable(role = Role.Button, enabled = !waveLoading, onClick = onWave)
+            .clickable(role = Role.Button, enabled = onWave != null && !waveLoading) { onWave?.invoke() }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

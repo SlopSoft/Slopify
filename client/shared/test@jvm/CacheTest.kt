@@ -69,7 +69,7 @@ class CacheTest {
     @Test
     fun fullQueueBufferSurvivesServerDisconnectAndFallsBackAfterEviction() =
         withStorage { storage, _ ->
-            val api = SetupApi()
+            val setup = SetupApi()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             val payload = ByteArray(150_000) { it.toByte() }
             val requests = mutableListOf<String>()
@@ -80,6 +80,7 @@ class CacheTest {
                 exchange.responseBody.use { it.write(payload) }
             }
             server.start()
+            val api = setup.session(setupEndpoint("http://127.0.0.1:${server.address.port}"), "token")
             try {
                 val player = PlayerState()
                 var loads = 0
@@ -116,7 +117,7 @@ class CacheTest {
                 assertContentEquals(byteArrayOf(42), active.readBuffered(0, 1))
             } finally {
                 server.stop(0)
-                api.close()
+                setup.close()
             }
         }
 
@@ -168,7 +169,7 @@ class CacheTest {
     @Test
     fun twoOfflineTransfersCanReceiveAudioAtOnce() =
         withStorage { storage, root ->
-            val api = SetupApi()
+            val setup = SetupApi()
             val workers = Executors.newFixedThreadPool(2)
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             val started = CountDownLatch(2)
@@ -186,6 +187,7 @@ class CacheTest {
                 }
             }
             server.start()
+            val api = setup.session(setupEndpoint("http://127.0.0.1:${server.address.port}"), "token")
             try {
                 val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
                 TrackDownloads().collect(flowOf(1, 2)) { id ->
@@ -203,7 +205,7 @@ class CacheTest {
             } finally {
                 server.stop(0)
                 workers.shutdownNow()
-                api.close()
+                setup.close()
             }
         }
 
@@ -252,7 +254,7 @@ class CacheTest {
             val track = root.resolve("cache/audio").apply { mkdirs() }.resolve("track.mp3")
             RandomAccessFile(track, "rw").use { it.setLength(limit - cover.size) }
             cache.saveCacheLimit(limit)
-            val api = SetupApi()
+            val setup = SetupApi()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             val started = CompletableDeferred<Unit>()
             val finish = CountDownLatch(1)
@@ -263,6 +265,7 @@ class CacheTest {
                 exchange.responseBody.use { it.write(cover) }
             }
             server.start()
+            val api = setup.session(setupEndpoint("http://127.0.0.1:${server.address.port}"), "token")
             try {
                 val url = Url("http://127.0.0.1:${server.address.port}/")
                 val audio = TrackAudio.Remote(url, "token", 3, "revision") { _, _ -> error("Unexpected range request") }
@@ -279,7 +282,7 @@ class CacheTest {
             } finally {
                 finish.countDown()
                 server.stop(0)
-                api.close()
+                setup.close()
             }
         }
 

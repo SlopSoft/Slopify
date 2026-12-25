@@ -213,7 +213,7 @@ internal class AppStorage(
     suspend fun cache(
         id: String,
         audio: TrackAudio.Remote,
-        api: SetupApi,
+        api: SessionApi,
     ) {
         if (audio.revision == null) return
         withContext(Dispatchers.IO) {
@@ -251,7 +251,7 @@ internal class AppStorage(
         album: LibraryAlbum,
         track: LibraryTrack,
         audio: TrackAudio.Remote,
-        api: SetupApi,
+        api: SessionApi,
         progress: DownloadProgress,
     ) {
         withContext(Dispatchers.IO) {

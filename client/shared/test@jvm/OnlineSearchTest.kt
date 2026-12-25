@@ -83,7 +83,7 @@ class OnlineSearchTest {
             val endpoint = setupEndpoint("http://127.0.0.1:${server.address.port}")
             val result =
                 runBlocking {
-                    api.importTrack(endpoint, "token", track) {
+                    api.session(endpoint, "token").importTrack(track) {
                         updates += it
                         if (it.fraction == 0.25f) received.countDown()
                     }

@@ -43,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -71,9 +70,7 @@ internal data class Playlist(
 
 @Composable
 internal fun Playlists(
-    api: SetupApi,
-    endpoint: Url,
-    token: String,
+    api: SessionApi,
     username: String,
     pins: PlaylistPins,
     importer: PlaylistImport,
@@ -128,15 +125,15 @@ internal fun Playlists(
     suspend fun reload() {
         if (liked) {
             ratings.refresh()
-            songs = api.likedSongs(endpoint, token)
+            songs = api.likedSongs()
             return
         }
-        lists = api.playlists(endpoint, token)
+        lists = api.playlists()
         pins.reconcile(lists)
         if (selected != null) {
             songs = emptyList()
             if (lists.none { it.id == selected }) throw SetupError("Плейлист недоступен.")
-            songs = api.songs(endpoint, token, selected)
+            songs = api.songs(selected)
         }
     }
 
@@ -147,7 +144,7 @@ internal fun Playlists(
     ) {
         dialog = null
         runAction {
-            val result = api.changePlaylist(endpoint, token, id, action, value)
+            val result = api.changePlaylist(id, action, value)
             when (action) {
                 "delete" -> {
                     id?.let(pins::remove)
@@ -158,7 +155,7 @@ internal fun Playlists(
                     if (adding == null) {
                         onSelect(result)
                     } else {
-                        api.changePlaylist(endpoint, token, result, "add", adding.id.toString())
+                        api.changePlaylist(result, "add", adding.id.toString())
                         onAdded()
                     }
                 }
@@ -168,7 +165,7 @@ internal fun Playlists(
                 }
 
                 "remove", "up", "down" -> {
-                    songs = api.songs(endpoint, token, result)
+                    songs = api.songs(result)
                 }
 
                 else -> {

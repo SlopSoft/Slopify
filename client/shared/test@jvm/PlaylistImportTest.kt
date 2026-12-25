@@ -22,9 +22,9 @@ class PlaylistImportTest {
         try {
             val endpoint = setupEndpoint("http://127.0.0.1:${server.address.port}")
             runBlocking {
-                assertEquals("disabled", api.musicLogin(endpoint, "token", "status", google = true).state)
+                assertEquals("disabled", api.session(endpoint, "token").musicLogin("status", google = true).state)
                 configuredRoute = false
-                assertEquals("unsupported", api.musicLogin(endpoint, "token", "status", google = true).state)
+                assertEquals("unsupported", api.session(endpoint, "token").musicLogin("status", google = true).state)
             }
         } finally {
             api.close()
@@ -100,7 +100,7 @@ class PlaylistImportTest {
         try {
             val endpoint = setupEndpoint("http://127.0.0.1:${server.address.port}")
             runBlocking {
-                val importer = PlaylistImport(this, api, endpoint, "token", TrackDownloads(), {}, {})
+                val importer = PlaylistImport(this, api.session(endpoint, "token"), TrackDownloads(), {}, {})
                 importer.start(ProviderPlaylist("youtube_music", "PL", "Songs", 2))
                 importer.job?.join()
                 assertEquals(1, importer.completed)

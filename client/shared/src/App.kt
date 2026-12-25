@@ -41,20 +41,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
-import kotlin.time.TimeSource
 
 internal fun serverLabel(address: String) = "Сервер: $address"
-
-private enum class SetupStep { Restore, Connect, Register, Invited, Created, Configured, SignedIn }
 
 @Composable
 @DevelopmentEntryPoint
@@ -68,18 +62,13 @@ fun App(
     val storage = rememberAppStorage()
     DisposableEffect(api) { onDispose { api.close() } }
     val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf(SetupStep.Restore) }
-    var address by remember { mutableStateOf("") }
-    var endpoint by remember { mutableStateOf<Url?>(null) }
-    var session by remember { mutableStateOf<AccountSession?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var registrationMessage by remember { mutableStateOf<String?>(null) }
-    var quickLogin by remember { mutableStateOf<QuickLogin?>(null) }
-    var outgoing by remember { mutableStateOf<Invitation?>(null) }
-    var incoming by remember { mutableStateOf<Invitation?>(null) }
-    var offline by remember { mutableStateOf(false) }
-    var restoredConnection by remember { mutableStateOf(false) }
+    val access = remember(api, storage) { AccessState(api, storage.sessions, scope) }
+    val step = access.step
+    val address = access.address
+    val busy = access.busy
+    val error = access.error
+    val incoming = access.incoming
+    val offline = access.offline
     var downloads by remember { mutableStateOf(emptyList<DownloadedTrack>()) }
     var colors by remember { mutableStateOf(ThemeColors()) }
     var savingTheme by remember { mutableStateOf(false) }
@@ -118,222 +107,43 @@ fun App(
         downloads = storage.downloads()
     }
 
-    suspend fun rememberConnection(account: AccountSession? = null) {
-        try {
-            storage.sessions.save(address, account)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error =
-                if (account == null) {
-                    "Не удалось обновить сохранённое подключение."
-                } else {
-                    "Не удалось сохранить сессию в защищённом хранилище. При следующем запуске потребуется вход."
-                }
-        }
-    }
-
-    suspend fun finishSession(expired: Boolean = false) {
-        session = null
-        outgoing = null
-        quickLogin = null
-        step = SetupStep.Configured
-        if (expired) error = "Сессия истекла. Войдите снова."
-        rememberConnection()
-    }
-
-    fun request(action: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        error = null
-        scope.launch {
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpired) {
-                finishSession(expired = true)
-            } catch (failure: SetupError) {
-                error = failure.message
-            } catch (_: Exception) {
-                error = "Проверьте адрес сервера, сертификат и подключение к сети."
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun restore() {
-        request {
-            val connection =
-                try {
-                    storage.sessions.load()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    step = SetupStep.Connect
-                    throw SetupError("Не удалось прочитать сохранённое подключение.")
-                }
-            if (connection == null) {
-                step = SetupStep.Connect
-                return@request
-            }
-            restoredConnection = true
-            endpoint = connection.endpoint
-            address = connection.address
-            if (connection.secret == null) {
-                step = SetupStep.Configured
-                return@request
-            }
-            val saved =
-                try {
-                    storage.sessions.unlock(connection)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    throw SetupError("Не удалось открыть сессию. Разблокируйте хранилище или войдите заново.")
-                }
-            session =
-                if (saved.username != null) {
-                    saved
-                } else {
-                    // Older vault entries need one successful lookup to cache the account name.
-                    val name = api.currentUsername(connection.endpoint, saved.token)
-                    AccountSession(saved.token, saved.isAdmin, name).also { rememberConnection(it) }
-                }
-            step = SetupStep.SignedIn
-        }
-    }
-
-    LaunchedEffect(storage) { restore() }
-
-    fun acceptInvite(
-        text: String,
-        fromImage: Boolean = false,
-    ) {
-        if (busy || offline || session != null || step == SetupStep.Restore) return
-        val login = if (fromImage) parseQuickLogin(text) else null
-        if (login != null) {
-            request {
-                val target = setupEndpoint(login.server)
-                val account = api.redeemQuickLogin(target, login.code)
-                address = login.server
-                endpoint = target
-                rememberConnection(account)
-                session = account
-                step = SetupStep.SignedIn
-            }
-            return
-        }
-        val invite = parseInvitation(text)
-        if (invite == null) {
-            error = INVALID_INVITE
-            return
-        }
-        address = invite.server
-        endpoint = setupEndpoint(address)
-        incoming = invite
-        error = null
-        step = SetupStep.Invited
-    }
-
+    LaunchedEffect(access) { access.restore() }
     // Defer cold-start links until a saved session has been checked.
     if (step != SetupStep.Restore) {
-        LaunchedEffect(invitations) { invitations.collect { if (it.isNotEmpty()) acceptInvite(it) } }
-    }
-
-    suspend fun signIn(
-        username: String,
-        password: String,
-    ) {
-        val account = api.login(checkNotNull(endpoint), username, password)
-        rememberConnection(account)
-        session = account
-        step = SetupStep.SignedIn
+        LaunchedEffect(invitations) { invitations.collect { if (it.isNotEmpty()) access.acceptInvite(it) } }
     }
 
     MaterialTheme(colorScheme = colors.scheme()) {
-        outgoing?.let { InviteDialog(it) { outgoing = null } }
+        access.outgoing?.let { InviteDialog(it, access::dismissInvite) }
         Surface(modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().safeContentPadding(), contentAlignment = Alignment.Center) {
                 if (offline || step == SetupStep.SignedIn) {
                     CompositionLocalProvider(LocalBackHandler provides backHandler) {
                         if (offline) {
-                            GuestDownloads(desktop, downloads, storage, { downloads = it }) { offline = false }
+                            GuestDownloads(desktop, downloads, storage, { downloads = it }) { access.offline = false }
                         } else {
-                            val account = checkNotNull(session)
-                            val signedInAs = checkNotNull(account.username)
-                            val target = checkNotNull(endpoint)
-                            quickLogin?.let { login ->
-                                LaunchedEffect(login) {
-                                    while (quickLogin === login) {
-                                        delay(1000)
-                                        val status =
-                                            try {
-                                                api.quickLoginStatus(target, account.token, login.code)
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (_: Exception) {
-                                                continue
-                                            }
-                                        when (status) {
-                                            HttpStatusCode.Gone -> {
-                                                if (quickLogin === login) quickLogin = null
-                                                break
-                                            }
-
-                                            HttpStatusCode.NotFound -> {
-                                                break // Older server, keep the countdown.
-                                            }
-                                        }
-                                    }
+                            val session = checkNotNull(access.session)
+                            key(session) {
+                                access.quickLogin?.let { login ->
+                                    LaunchedEffect(login) { access.pollQuickLogin(session, login) }
+                                    QuickLoginDialog(address, session.username, login) { access.revokeQuickLogin(session, login) }
                                 }
-                                QuickLoginDialog(address, signedInAs, login) {
-                                    quickLogin = null
-                                    scope.launch {
-                                        try {
-                                            api.revokeQuickLogin(target, account.token, login.code)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            if (session === account && quickLogin == null) {
-                                                error = "Не удалось отозвать QR. Срок действия — до одной минуты с момента создания."
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            key(target, account.token) {
                                 SignedIn(
                                     desktop = desktop,
-                                    api = api,
-                                    endpoint = target,
-                                    account = account,
-                                    username = signedInAs,
+                                    api = session.api,
+                                    isAdmin = session.isAdmin,
+                                    username = session.username,
+                                    scope = session.scope,
                                     storage = storage,
                                     downloads = downloads,
-                                    onDownloadsChanged = { downloads = it },
-                                    onSessionExpired = {
-                                        if (session === account) {
-                                            request { finishSession(expired = true) }
-                                        }
-                                    },
+                                    onDownloadsChanged = { if (access.session === session) downloads = it },
+                                    onSessionExpired = { access.expire(session) },
                                     busy = busy,
                                     error = error,
                                     themeFields = themeFields,
-                                    onQuickLogin = {
-                                        request {
-                                            val started = TimeSource.Monotonic.markNow()
-                                            quickLogin = QuickLogin(api.issueQuickLogin(target, account.token), started)
-                                        }
-                                    },
-                                    onInvite = { request { outgoing = Invitation(address, api.invite(target, account.token)) } },
-                                    onLogout = {
-                                        request {
-                                            finishSession()
-                                            api.logout(target, account.token)
-                                        }
-                                    },
+                                    onQuickLogin = { access.issueQuickLogin(session) },
+                                    onInvite = { access.invite(session) },
+                                    onLogout = { access.logout(session) },
                                 )
                             }
                         }
@@ -341,8 +151,8 @@ fun App(
                     return@Box
                 }
                 if (step == SetupStep.Restore && error == null) {
-                    if (restoredConnection) {
-                        RestoringLibrary(desktop, storage, onDownloads = { offline = true })
+                    if (access.restoredConnection) {
+                        RestoringLibrary(desktop, storage, onDownloads = { access.offline = true })
                     }
                     return@Box
                 }
@@ -362,8 +172,8 @@ fun App(
                     Brand()
                     when (step) {
                         SetupStep.Restore -> {
-                            Button(onClick = ::restore) { Text("Повторить") }
-                            TextButton(onClick = { request { finishSession() } }) { Text("Войти заново") }
+                            Button(onClick = access::restore) { Text("Повторить") }
+                            TextButton(onClick = { access.forgetSession() }) { Text("Войти заново") }
                         }
 
                         SetupStep.Connect -> {
@@ -371,15 +181,7 @@ fun App(
 
                             fun connect() {
                                 if (busy || !server.check()) return
-                                request {
-                                    val target = setupEndpoint(address)
-                                    val required = api.registrationRequired(target)
-                                    endpoint = target
-                                    address = address.trim().trimEnd('/')
-                                    if (!required) rememberConnection()
-                                    registrationMessage = null
-                                    step = if (required) SetupStep.Register else SetupStep.Configured
-                                }
+                                access.connect()
                             }
 
                             ScreenTitle("Подключение")
@@ -390,10 +192,9 @@ fun App(
                                 supportingText = server.supportingText(),
                                 onValueChange = {
                                     if (it.trim().startsWith(INVITE_PREFIX)) {
-                                        acceptInvite(it.trim())
+                                        access.acceptInvite(it.trim())
                                     } else {
-                                        address = it
-                                        error = null
+                                        access.editAddress(it)
                                     }
                                 },
                                 label = { Text("Адрес сервера") },
@@ -412,60 +213,34 @@ fun App(
                         SetupStep.Register, SetupStep.Invited -> {
                             val invited = step == SetupStep.Invited
                             key(step, incoming) {
-                                CredentialsForm(busy, step, incoming, onEdit = { error = null }) { username, password, code ->
-                                    val target = checkNotNull(endpoint)
-                                    request {
-                                        val created = api.register(target, username, password, code, invited)
-                                        rememberConnection()
-                                        incoming = null
-                                        registrationMessage =
-                                            if (invited) "Учётная запись создана." else "Учётная запись администратора создана."
-                                        step = if (created) SetupStep.Created else SetupStep.Configured
-                                        if (invited && created) signIn(username, password)
-                                    }
-                                }
+                                CredentialsForm(busy, step, incoming, onEdit = access::clearError, submit = access::register)
                             }
-                            if (invited) {
-                                backHandler(!busy) {
-                                    incoming = null
-                                    step = SetupStep.Configured
-                                    error = null
-                                }
-                            }
+                            if (invited) backHandler(!busy, access::cancelInvite)
                         }
 
                         SetupStep.Configured, SetupStep.Created -> {
-                            backHandler(!busy) {
-                                step = SetupStep.Connect
-                                error = null
+                            backHandler(!busy, access::changeServer)
+                            if (step == SetupStep.Created) access.registrationMessage?.let { Text(it) }
+                            CredentialsForm(busy, step, onEdit = access::clearError) { username, password, _ ->
+                                access.login(username, password)
                             }
-                            if (step == SetupStep.Created) registrationMessage?.let { Text(it) }
-                            CredentialsForm(busy, step, onEdit = { error = null }) { username, password, _ ->
-                                request { signIn(username, password) }
-                            }
-                            TextButton(enabled = !busy, onClick = {
-                                step = SetupStep.Invited
-                                error = null
-                            }) { Text("Регистрация по приглашению") }
+                            TextButton(enabled = !busy, onClick = access::enterInvite) { Text("Регистрация по приглашению") }
                         }
 
                         SetupStep.SignedIn -> {}
                     }
                     if (step == SetupStep.Connect || step == SetupStep.Configured || step == SetupStep.Created) {
-                        InviteInput(!busy) { text, image -> acceptInvite(text, image) }
+                        InviteInput(!busy) { text, image -> access.acceptInvite(text, image) }
                     }
-                    if ((restoredConnection || downloads.isNotEmpty()) && (!busy || step == SetupStep.Restore)) {
-                        TextButton(onClick = { offline = true }) { Text("Войти без сервера") }
+                    if ((access.restoredConnection || downloads.isNotEmpty()) && (!busy || step == SetupStep.Restore)) {
+                        TextButton(onClick = { access.offline = true }) { Text("Войти без сервера") }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (step != SetupStep.Connect && address.isNotBlank() && incoming == null) {
                         Text(serverLabel(address), style = MaterialTheme.typography.bodySmall)
                     }
                     if ((step == SetupStep.Restore || step == SetupStep.Register) && address.isNotBlank()) {
-                        TextButton(enabled = !busy, onClick = {
-                            step = SetupStep.Connect
-                            error = null
-                        }) {
+                        TextButton(enabled = !busy, onClick = access::changeServer) {
                             Text("Сменить сервер")
                         }
                     }

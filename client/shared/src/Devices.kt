@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,9 +139,7 @@ internal class RemoteDevice(
 }
 
 internal class Devices(
-    private val api: SetupApi,
-    private val endpoint: Url,
-    private val token: String,
+    private val api: SessionApi,
     private val file: AppFile,
     defaultName: String,
     private val scope: CoroutineScope,
@@ -169,7 +166,7 @@ internal class Devices(
             if ("preview" in queue) {
                 listOf(previewTrack(previewFromQueue(queue, source)))
             } else {
-                api.transferQueue(endpoint, token, queue.getValue("tracks").jsonArray).map(libraryTrack)
+                api.transferQueue(queue.getValue("tracks").jsonArray).map(libraryTrack)
             }
         }
     var self by mutableStateOf<String?>(null)
@@ -194,7 +191,7 @@ internal class Devices(
         error = null
         scope.launch {
             try {
-                api.deviceRequest(endpoint, token, "transfer", request)
+                api.deviceRequest("transfer", request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -233,7 +230,7 @@ internal class Devices(
             try {
                 val sent =
                     withTimeoutOrNull(4500) {
-                        commands.withLock { api.deviceRequest(endpoint, token, "command", command) }
+                        commands.withLock { api.deviceRequest("command", command) }
                         true
                     }
                 error = if (sent == true) null else "Нет подтверждения команды."
@@ -247,7 +244,7 @@ internal class Devices(
         }
     }
 
-    suspend fun cover(id: Long) = api.cover(endpoint, token, id)
+    suspend fun cover(id: Long) = api.cover(id)
 
     suspend fun sync(
         player: PlayerState,
@@ -275,7 +272,7 @@ internal class Devices(
                         transfer.report(this)
                         put("playback", if (request != null && sampled?.player != null) playbackState(request, sampled) else JsonNull)
                     }
-                val result = checkNotNull(api.deviceRequest(endpoint, token, "sync", body))
+                val result = checkNotNull(api.deviceRequest("sync", body))
                 connected = true
                 self = result["self"]?.jsonPrimitive?.content
                 peers = result.getValue("devices").jsonArray.map { RemoteDevice(it.jsonObject) }

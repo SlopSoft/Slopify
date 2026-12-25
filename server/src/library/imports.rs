@@ -30,7 +30,7 @@ use super::{
     media::{MAX_COVER_BYTES, open},
     scan::{check_cover, check_mp3},
 };
-use crate::session::authenticated_username;
+use crate::session::{SessionUse, authenticated_username, session_identity};
 
 mod artists;
 mod lyrics;
@@ -154,15 +154,7 @@ pub(crate) async fn routes(
 }
 
 async fn music_session(pool: &PgPool, headers: &HeaderMap) -> Result<(i64, String), StatusCode> {
-    sqlx::query_as(
-        "SELECT account_id, encode(sha256(token_hash), 'hex') FROM sessions
-         WHERE token_hash = sha256(convert_to($1, 'UTF8')) AND expires_at > now()",
-    )
-    .bind(crate::session::bearer(headers)?)
-    .fetch_optional(pool)
-    .await
-    .map_err(internal)?
-    .ok_or(StatusCode::UNAUTHORIZED)
+    session_identity(pool, headers, SessionUse::Music).await
 }
 
 const YOUTUBE: &str = "youtube_music";

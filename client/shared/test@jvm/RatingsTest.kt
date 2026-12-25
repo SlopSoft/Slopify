@@ -37,7 +37,7 @@ class RatingsTest {
             var expired = false
             val ratings =
                 runBlocking {
-                    val remote = api.ratings(endpoint, "token")
+                    val remote = api.session(endpoint, "token").ratings
                     val state = Ratings(this, remote::ratings, remote::rate) { expired = true }
                     state.refresh()
                     assertEquals(false, state[7])

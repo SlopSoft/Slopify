@@ -13,7 +13,7 @@ use axum::{
 };
 use sqlx::{PgPool, types::JsonValue as Value};
 
-use crate::session::bearer;
+use crate::session::{SessionUse, session_identity};
 
 mod transfer;
 
@@ -79,15 +79,7 @@ pub fn routes() -> Router<PgPool> {
 // Scope the public device identifier to the current session, without exposing
 // the bearer token, its database key or the music login session identifier.
 async fn identity(pool: &PgPool, headers: &HeaderMap) -> Result<(i64, String), StatusCode> {
-    sqlx::query_as(
-        "SELECT account_id, encode(sha256('player'::bytea || token_hash), 'hex')
-         FROM sessions WHERE token_hash = sha256(convert_to($1,'UTF8')) AND expires_at > now()",
-    )
-    .bind(bearer(headers)?)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| INTERNAL)?
-    .ok_or(StatusCode::UNAUTHORIZED)
+    session_identity(pool, headers, SessionUse::Player).await
 }
 
 fn valid_text(value: &Value, limit: usize) -> bool {

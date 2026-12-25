@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -63,9 +62,7 @@ internal suspend fun importPlaylist(
 
 internal class PlaylistImport(
     private val scope: CoroutineScope,
-    private val api: SetupApi,
-    private val endpoint: Url,
-    private val token: String,
+    private val api: SessionApi,
     private val downloads: TrackDownloads,
     val expired: () -> Unit,
     private val refresh: () -> Unit,
@@ -77,7 +74,7 @@ internal class PlaylistImport(
     var job by mutableStateOf<Job?>(null)
         private set
 
-    suspend fun lists(provider: String) = api.providerPlaylists(endpoint, token, provider).lists
+    suspend fun lists(provider: String) = api.providerPlaylists(provider).lists
 
     fun start(list: ProviderPlaylist) {
         if (job != null) return
@@ -86,18 +83,18 @@ internal class PlaylistImport(
             scope.launch {
                 var added = 0
                 try {
-                    val source = api.providerPlaylists(endpoint, token, list.provider, list.id)
+                    val source = api.providerPlaylists(list.provider, list.id)
                     val total = source.tracks.size + source.unavailable
                     var playlist: Long? = null
                     importPlaylist(
                         source,
                         resolve = {
-                            downloads.downloadOne { api.importRecording(endpoint, token, it).trackId }
+                            downloads.downloadOne { api.importRecording(it).trackId }
                                 ?: throw SetupError("Обновите сервер Slopify.")
                         },
                         add = {
-                            val target = playlist ?: api.changePlaylist(endpoint, token, null, "name", list.name).also { playlist = it }
-                            api.changePlaylist(endpoint, token, target, "add", it.toString())
+                            val target = playlist ?: api.changePlaylist(null, "name", list.name).also { playlist = it }
+                            api.changePlaylist(target, "add", it.toString())
                             added++
                         },
                         progress = { index, count -> message = "«${list.name}» · Трек $index из $count" },

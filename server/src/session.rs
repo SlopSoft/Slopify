@@ -223,6 +223,33 @@ async fn current(
     ))
 }
 
+// Keep legacy identifiers stable and distinct. Neither is the stored session key.
+pub(crate) enum SessionUse {
+    Player,
+    Music,
+}
+
+pub(crate) async fn session_identity(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    purpose: SessionUse,
+) -> Result<(i64, String), StatusCode> {
+    let prefix: &[u8] = match purpose {
+        SessionUse::Player => b"player",
+        SessionUse::Music => b"",
+    };
+    sqlx::query_as(
+        "SELECT account_id, encode(sha256($2::bytea || token_hash), 'hex')
+         FROM sessions WHERE token_hash = sha256(convert_to($1,'UTF8')) AND expires_at > now()",
+    )
+    .bind(bearer(headers)?)
+    .bind(prefix)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::UNAUTHORIZED)
+}
+
 pub(crate) async fn authenticated_username(
     pool: &PgPool,
     headers: &HeaderMap,
@@ -259,6 +286,39 @@ mod tests {
             format!("Bearer {token}").parse().unwrap(),
         );
         headers
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn identities_are_scoped_and_expire_together(pool: PgPool) {
+        crate::catalog_fixture::seed(&pool).await;
+        let headers = crate::catalog_fixture::headers("1");
+        let player = session_identity(&pool, &headers, SessionUse::Player)
+            .await
+            .unwrap();
+        let music = session_identity(&pool, &headers, SessionUse::Music)
+            .await
+            .unwrap();
+        assert_eq!(player.0, music.0);
+        assert_ne!(player.1, music.1);
+        assert_eq!(
+            authenticated_username(&pool, &headers).await.unwrap(),
+            "alice"
+        );
+        sqlx::query("UPDATE sessions SET expires_at = now()")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for purpose in [SessionUse::Player, SessionUse::Music] {
+            assert_eq!(
+                session_identity(&pool, &headers, purpose).await,
+                Err(StatusCode::UNAUTHORIZED)
+            );
+        }
+        assert_eq!(
+            authenticated_username(&pool, &headers).await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
     }
 
     async fn body(result: impl IntoResponse) -> JsonValue {

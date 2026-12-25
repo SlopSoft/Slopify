@@ -34,7 +34,6 @@ internal class RatingsApi(
                 contentType(ContentType.Application.Json)
                 setBody(liked.toString())
             }
-        if (response.status == HttpStatusCode.Unauthorized) throw SessionExpired()
-        if (response.status != HttpStatusCode.NoContent) throw SetupError("Не удалось сохранить оценку.")
+        if (response.sessionStatus != HttpStatusCode.NoContent) throw SetupError("Не удалось сохранить оценку.")
     }
 }

@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
@@ -60,9 +61,9 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SignedIn(
     desktop: Boolean,
-    api: SetupApi,
-    endpoint: Url,
-    account: AccountSession,
+    api: SessionApi,
+    scope: CoroutineScope,
+    isAdmin: Boolean,
     username: String,
     storage: AppStorage,
     downloads: List<DownloadedTrack>,
@@ -75,11 +76,10 @@ internal fun SignedIn(
     onInvite: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    val token = account.token
-    val scope = rememberCoroutineScope()
+    val endpoint = api.endpoint
     val ratings =
-        remember(endpoint, token) {
-            val remote = api.ratings(endpoint, token)
+        remember(api) {
+            val remote = api.ratings
             Ratings(scope, remote::ratings, remote::rate, onSessionExpired)
         }
     RatingError(ratings)
@@ -103,8 +103,8 @@ internal fun SignedIn(
     var refresh by remember { mutableStateOf(0) }
     var photoRefresh by remember { mutableStateOf(0) }
     val playlistImport =
-        remember(endpoint, token) {
-            PlaylistImport(scope, api, endpoint, token, trackDownloads, onSessionExpired) { refresh++ }
+        remember(api) {
+            PlaylistImport(scope, api, trackDownloads, onSessionExpired) { refresh++ }
         }
     var waveUnavailable by remember { mutableStateOf(false) }
     var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
@@ -124,12 +124,12 @@ internal fun SignedIn(
 
     suspend fun albumCover(release: LibraryAlbum): ByteArray? {
         if (!release.hasCover) return null
-        return storage.albumCover(endpoint, username, release.id, release.revision) { api.cover(endpoint, token, release.id) }
+        return storage.albumCover(endpoint, username, release.id, release.revision) { api.cover(release.id) }
     }
 
     val artistImages =
-        remember(albums, endpoint, token, thumbnails) {
-            ArtistImages(albums.orEmpty(), { api.artistPhoto(endpoint, token, it) }, ::albumCover)
+        remember(albums, api, thumbnails) {
+            ArtistImages(albums.orEmpty(), { api.artistPhoto(it) }, ::albumCover)
         }
 
     fun albumTrack(
@@ -145,7 +145,7 @@ internal fun SignedIn(
             album = release,
             libraryId = track.id,
             cacheId = id,
-            load = { _, _ -> api.audio(endpoint, token, track.id) },
+            load = { _, _ -> api.audio(track.id) },
             cover = { albumCover(release) },
             cache = { storage.cache(id, it, api) },
         )
@@ -158,20 +158,18 @@ internal fun SignedIn(
             collection = track.source,
             previewId = track.id,
             fallbackId = track.fallback,
-            cover = { api.searchCover(endpoint, token, track) },
+            cover = { api.searchCover(track) },
             load = { file, progress ->
                 storage.loadPreview(checkNotNull(file)) { write ->
-                    api.downloadSearchAudio(endpoint, token, track, progress, write)
+                    api.downloadSearchAudio(track, progress, write)
                 }
             },
         )
 
     val devices =
-        remember(endpoint, token) {
+        remember(api) {
             Devices(
                 api,
-                endpoint,
-                token,
                 storage.deviceFile(endpoint, username),
                 if (desktop) "Компьютер" else "Телефон",
                 scope,
@@ -185,7 +183,7 @@ internal fun SignedIn(
     LaunchedEffect(pins.ready, devices.connected) {
         if (pins.ready && devices.connected && pins.entries.any { it.id != LIKED }) {
             try {
-                pins.reconcile(api.playlists(endpoint, token))
+                pins.reconcile(api.playlists())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -229,7 +227,7 @@ internal fun SignedIn(
         waveError = null
         waveUnavailable = false
         try {
-            val tracks = api.songs(endpoint, token).map { albumTrack(it.album, it.track) }
+            val tracks = api.songs().map { albumTrack(it.album, it.track) }
             if (player.request !== previous) return
             if (expandPlayer == null) {
                 player.prepareWave(tracks)
@@ -298,10 +296,10 @@ internal fun SignedIn(
                         val current = SavingTrack(track.id, downloadArtist)
                         saving.add(current)
                         try {
-                            val audio = api.audio(endpoint, token, track.id)
+                            val audio = api.audio(track.id)
                             storage.save(id, release, track, audio, api, current.progress)
                             try {
-                                storage.lyrics(id) { api.lyrics(endpoint, token, track.id) }
+                                storage.lyrics(id) { api.lyrics(track.id) }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (expired: SessionExpired) {
@@ -333,7 +331,7 @@ internal fun SignedIn(
         libraryError = null
         val loaded =
             try {
-                api.albums(endpoint, token)
+                api.albums()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -399,7 +397,7 @@ internal fun SignedIn(
         loadLyrics = { track ->
             val id = track.libraryId
             if (id != null) {
-                storage.lyrics(storage.trackId(endpoint, username, id)) { api.lyrics(endpoint, token, id) }
+                storage.lyrics(storage.trackId(endpoint, username, id)) { api.lyrics(id) }
             } else {
                 track.downloadId?.let { storage.lyrics(it) }
             }
@@ -451,20 +449,20 @@ internal fun SignedIn(
                             albumCover = ::albumCover,
                             artistImages = artistImages,
                             onArtist = { openLibrary(selectedArtist = it) },
-                            searchLibrary = { api.searchLibrary(endpoint, token, it) },
+                            searchLibrary = { api.searchLibrary(it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
-                            search = { query, collection -> api.search(endpoint, token, query, collection) },
+                            search = { query, collection -> api.search(query, collection) },
                             add = { selection ->
                                 val before = search.added.size
                                 try {
                                     search.importTracks(selection) { track ->
-                                        api.importTrack(endpoint, token, track) { search.progress[track.id] = it }
+                                        api.importTrack(track) { search.progress[track.id] = it }
                                     }
                                 } finally {
                                     if (search.added.size > before) refresh++
                                 }
                             },
-                            loadCover = { api.searchCover(endpoint, token, it) },
+                            loadCover = { api.searchCover(it) },
                             selectedPreview = player.request?.track?.previewId,
                             onPlay = { track ->
                                 player.play(previewTrack(track))
@@ -479,8 +477,6 @@ internal fun SignedIn(
                             playlists -> {
                                 Playlists(
                                     api,
-                                    endpoint,
-                                    token,
                                     username,
                                     selected = selectedList.takeIf { adding == null },
                                     adding = adding,
@@ -519,9 +515,9 @@ internal fun SignedIn(
                                     ratings = ratings,
                                     album = selectedAlbum,
                                     editAlbum =
-                                        if (account.isAdmin) {
+                                        if (isAdmin) {
                                             { edit ->
-                                                api.editAlbum(endpoint, token, selectedAlbum, edit)
+                                                api.editAlbum(selectedAlbum, edit)
                                                 player.prepareWave(emptyList())
                                                 albums = null
                                                 openLibrary()
@@ -531,7 +527,7 @@ internal fun SignedIn(
                                             null
                                         },
                                     onArtist = { openLibrary(selectedArtist = it) },
-                                    loadTracks = { api.tracks(endpoint, token, selectedAlbum.id) },
+                                    loadTracks = { api.tracks(selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,
                                     saving = saving,
@@ -567,7 +563,7 @@ internal fun SignedIn(
                                     artistSaved = artist in savedArtists,
                                     downloadError = downloadError,
                                     onSaveArtist = { name, releases ->
-                                        save(releases.artistSongs(name) { api.tracks(endpoint, token, it) }, name)
+                                        save(releases.artistSongs(name) { api.tracks(it) }, name)
                                     },
                                 )
                             }
@@ -584,13 +580,13 @@ internal fun SignedIn(
                             error,
                             themeFields,
                             musicLogin = {
-                                key(endpoint, token) {
-                                    MusicLogin({ api.musicLogin(endpoint, token, it) }, onSessionExpired)
-                                    MusicLogin({ api.musicLogin(endpoint, token, it, google = true) }, onSessionExpired, google = true)
+                                key(api) {
+                                    MusicLogin({ api.musicLogin(it) }, onSessionExpired)
+                                    MusicLogin({ api.musicLogin(it, google = true) }, onSessionExpired, google = true)
                                 }
                             },
                             onQuickLogin = onQuickLogin,
-                            onInvite = onInvite.takeIf { account.isAdmin },
+                            onInvite = onInvite.takeIf { isAdmin },
                             onLogout = onLogout,
                         )
                     }

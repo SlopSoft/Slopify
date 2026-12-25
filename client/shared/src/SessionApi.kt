@@ -243,84 +243,13 @@ internal class SessionApi(
 
     suspend fun albums(): List<LibraryAlbum> = client.libraryResponse(endpoint, token, "/library/albums").map { album(it.jsonObject) }
 
-    private fun album(fields: JsonObject) =
-        LibraryAlbum(
-            fields.getValue("id").jsonPrimitive.long,
-            fields.getValue("title").jsonPrimitive.content,
-            fields.getValue("artist").jsonPrimitive.content,
-            fields.getValue("release_year").jsonPrimitive.int,
-            fields.getValue("has_cover").jsonPrimitive.boolean,
-            fields["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().ifEmpty {
-                listOf(fields.getValue("artist").jsonPrimitive.content)
-            },
-            fields["revision"]?.jsonPrimitive?.long ?: 0,
-            fields["artist_photos"]?.jsonObject?.mapValues { it.value.jsonPrimitive.long }.orEmpty(),
-            fields["guest_artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
-        )
-
+    val playlistApi = PlaylistApi(client, endpoint, token)
     val ratings = RatingsApi(client, endpoint, token)
 
-    suspend fun likedSongs(): List<Song> = client.libraryResponse(endpoint, token, "/me/liked").map { song(it.jsonObject) }
-
-    suspend fun playlists(): List<Playlist> =
-        client.libraryResponse(endpoint, token, "/playlists").map {
-            val fields = it.jsonObject
-            Playlist(
-                fields.getValue("id").jsonPrimitive.long,
-                fields.getValue("name").jsonPrimitive.content,
-                fields.getValue("owner").jsonPrimitive.content,
-                fields.getValue("members").jsonArray.map { member -> member.jsonPrimitive.content },
-            )
-        }
-
-    suspend fun songs(playlist: Long? = null): List<Song> =
-        client.libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map { song(it.jsonObject) }
-
-    private fun song(item: JsonObject) = Song(album(item.getValue("album").jsonObject), libraryTrack(item))
+    suspend fun wave(): List<Song> = client.libraryResponse(endpoint, token, "/library/wave").map { song(it.jsonObject) }
 
     suspend fun searchLibrary(query: String): List<Song> =
         Json.parseToJsonElement(searchResults("/library/search", query)).jsonArray.map { song(it.jsonObject) }
-
-    suspend fun changePlaylist(
-        id: Long?,
-        action: String,
-        value: String,
-    ): Long {
-        val path = if (id == null) "/playlists" else "/playlists/$id"
-        val response =
-            client.post(apiEndpoint(endpoint, path)) {
-                bearerAuth(token)
-                contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put(action, value) }.toString())
-            }
-        return when (response.sessionStatus) {
-            HttpStatusCode.OK -> {
-                response.bodyAsText().toLong()
-            }
-
-            HttpStatusCode.NoContent -> {
-                checkNotNull(id)
-            }
-
-            HttpStatusCode.Conflict -> {
-                throw SetupError(
-                    when (action) {
-                        "invite" -> "Пользователь не найден или уже имеет доступ."
-                        "add" -> "Трек уже добавлен или недоступен."
-                        else -> "Плейлист изменился. Обновите список."
-                    },
-                )
-            }
-
-            HttpStatusCode.NotFound, HttpStatusCode.Forbidden -> {
-                throw SetupError("Плейлист недоступен.")
-            }
-
-            else -> {
-                throw SetupError("Не удалось изменить плейлист. HTTP ${response.sessionStatus.value}.")
-            }
-        }
-    }
 
     suspend fun search(
         query: String,
@@ -611,19 +540,6 @@ internal class SessionApi(
         client.libraryResponse(endpoint, token, "/library/albums/$albumId/tracks").map {
             libraryTrack(it.jsonObject)
         }
-
-    private fun libraryTrack(track: JsonObject) =
-        LibraryTrack(
-            track.getValue("id").jsonPrimitive.long,
-            track.getValue("title").jsonPrimitive.content,
-            track.getValue("track_number").jsonPrimitive.int,
-            track["providers"]
-                ?.jsonArray
-                ?.map { it.jsonPrimitive.content }
-                ?.toSet()
-                .orEmpty(),
-            track["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
-        )
 
     suspend fun issueQuickLogin(): String {
         val response = client.post(apiEndpoint(endpoint, "/session/qr")) { bearerAuth(token) }

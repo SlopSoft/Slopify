@@ -56,21 +56,11 @@ import slopsoft.slopify.resources.ic_play
 // Database playlist IDs start at 1. This local selection never goes to /playlists/{id}.
 internal const val LIKED = 0L
 
-internal data class Song(
-    val album: LibraryAlbum,
-    val track: LibraryTrack,
-)
-
-internal data class Playlist(
-    val id: Long,
-    val name: String,
-    val owner: String,
-    val members: List<String>,
-)
+private enum class PlaylistDialog { Create, Rename, Invite, Delete }
 
 @Composable
 internal fun Playlists(
-    api: SessionApi,
+    api: PlaylistApi,
     username: String,
     pins: PlaylistPins,
     importer: PlaylistImport,
@@ -93,7 +83,7 @@ internal fun Playlists(
     var songs by remember { mutableStateOf(emptyList<Song>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var dialog by remember { mutableStateOf<String?>(null) }
+    var dialog by remember { mutableStateOf<PlaylistDialog?>(null) }
     var input by remember { mutableStateOf("") }
     val liked = selected == LIKED
     val favorites = Playlist(LIKED, "Мне нравится", username, emptyList())
@@ -133,50 +123,46 @@ internal fun Playlists(
         if (selected != null) {
             songs = emptyList()
             if (lists.none { it.id == selected }) throw SetupError("Плейлист недоступен.")
-            songs = api.songs(selected)
+            songs = api.playlistTracks(selected)
         }
     }
 
-    fun change(
-        action: String,
-        value: String,
-        id: Long? = selected,
-    ) {
+    fun change(command: PlaylistCommand) {
         dialog = null
         runAction {
-            val result = api.changePlaylist(id, action, value)
-            when (action) {
-                "delete" -> {
-                    id?.let(pins::remove)
+            val result = api.change(command)
+            when (command) {
+                is PlaylistCommand.Delete -> {
+                    pins.remove(command.id)
                     onSelect(null)
                 }
 
-                "name" -> {
+                is PlaylistCommand.Create -> {
                     if (adding == null) {
                         onSelect(result)
                     } else {
-                        api.changePlaylist(result, "add", adding.id.toString())
+                        api.change(PlaylistCommand.Add(result, adding.id))
                         onAdded()
                     }
                 }
 
-                "add" -> {
+                is PlaylistCommand.Add -> {
                     onAdded()
                 }
 
-                "remove", "up", "down" -> {
-                    songs = api.songs(result)
+                is PlaylistCommand.Remove, is PlaylistCommand.Move -> {
+                    songs = api.playlistTracks(result)
                 }
 
-                else -> {
+                is PlaylistCommand.Invite, is PlaylistCommand.Revoke, is PlaylistCommand.Rename -> {
                     reload()
                 }
             }
         }
     }
 
-    fun prompt(action: String) {
-        input = if (action == "rename") current?.name.orEmpty() else ""
+    fun prompt(action: PlaylistDialog) {
+        input = if (action == PlaylistDialog.Rename) current?.name.orEmpty() else ""
         dialog = action
     }
 
@@ -186,22 +172,31 @@ internal fun Playlists(
     dialog?.let { action ->
         val title =
             when (action) {
-                "invite" -> "Дать доступ к редактированию"
-                "rename" -> "Переименовать плейлист"
-                "delete" -> "Удалить «${current?.name}»?"
+                PlaylistDialog.Invite -> "Дать доступ к редактированию"
+                PlaylistDialog.Rename -> "Переименовать плейлист"
+                PlaylistDialog.Delete -> "Удалить «${current?.name}»?"
                 else -> "Новый плейлист"
             }
-        val canConfirm = !busy && (action == "delete" || input.isNotBlank())
+        val canConfirm = !busy && (action == PlaylistDialog.Delete || input.isNotBlank())
 
         fun confirm() {
-            if (canConfirm) change(action, input.trim())
+            if (!canConfirm) return
+            val value = input.trim()
+            val command =
+                when (action) {
+                    PlaylistDialog.Create -> PlaylistCommand.Create(value)
+                    PlaylistDialog.Delete -> PlaylistCommand.Delete(checkNotNull(selected))
+                    PlaylistDialog.Invite -> PlaylistCommand.Invite(checkNotNull(selected), value)
+                    PlaylistDialog.Rename -> PlaylistCommand.Rename(checkNotNull(selected), value)
+                }
+            change(command)
         }
 
         AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text(title) },
             text = {
-                if (action == "delete") {
+                if (action == PlaylistDialog.Delete) {
                     Text("Треки останутся в библиотеке.")
                 } else {
                     OutlinedTextField(
@@ -210,7 +205,7 @@ internal fun Playlists(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { confirm() }),
-                        label = { Text(if (action == "invite") "Имя пользователя" else "Название") },
+                        label = { Text(if (action == PlaylistDialog.Invite) "Имя пользователя" else "Название") },
                     )
                 }
             },
@@ -218,8 +213,8 @@ internal fun Playlists(
                 TextButton(enabled = canConfirm, onClick = ::confirm) {
                     Text(
                         when (action) {
-                            "delete" -> "Удалить"
-                            "invite" -> "Дать доступ"
+                            PlaylistDialog.Delete -> "Удалить"
+                            PlaylistDialog.Invite -> "Дать доступ"
                             else -> "Сохранить"
                         },
                     )
@@ -239,7 +234,7 @@ internal fun Playlists(
                 }
                 Row {
                     if (selected == null) {
-                        Button(onClick = { prompt("name") }, enabled = !busy) { Text("Создать плейлист") }
+                        Button(onClick = { prompt(PlaylistDialog.Create) }, enabled = !busy) { Text("Создать плейлист") }
                     }
                     TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Обновить") }
                 }
@@ -284,15 +279,15 @@ internal fun Playlists(
                             if (!liked && current.owner == username) {
                                 DropdownMenuItem(text = { Text("Пригласить") }, onClick = {
                                     close()
-                                    prompt("invite")
+                                    prompt(PlaylistDialog.Invite)
                                 })
                                 DropdownMenuItem(text = { Text("Переименовать") }, onClick = {
                                     close()
-                                    prompt("rename")
+                                    prompt(PlaylistDialog.Rename)
                                 })
                                 DropdownMenuItem(text = { Text("Удалить плейлист", color = colors.error) }, onClick = {
                                     close()
-                                    prompt("delete")
+                                    prompt(PlaylistDialog.Delete)
                                 })
                             }
                         }
@@ -326,7 +321,7 @@ internal fun Playlists(
                     supportingContent = { Text(if (list.members.isEmpty()) "Личный" else "Совместный · ${list.owner}") },
                     modifier =
                         Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = !busy) {
-                            if (adding == null) onSelect(list.id) else change("add", adding.id.toString(), list.id)
+                            if (adding == null) onSelect(list.id) else change(PlaylistCommand.Add(list.id, adding.id))
                         },
                 ) { Text(list.name) }
             }
@@ -335,7 +330,9 @@ internal fun Playlists(
                 ListItem(
                     trailingContent = {
                         if (!liked && current.owner == username) {
-                            TextButton(onClick = { change("revoke", member) }, enabled = !busy) { Text("Убрать доступ") }
+                            TextButton(onClick = { change(PlaylistCommand.Revoke(current.id, member)) }, enabled = !busy) {
+                                Text("Убрать доступ")
+                            }
                         }
                     },
                 ) { Text(member) }
@@ -347,7 +344,7 @@ internal fun Playlists(
             }
             itemsIndexed(songs, key = { _, song -> song.track.id }) { index, song ->
                 val colors = MaterialTheme.colorScheme
-                val id = song.track.id.toString()
+                val id = song.track.id
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -380,18 +377,18 @@ internal fun Playlists(
                         if (index > 0) {
                             DropdownMenuItem(text = { Text("Вверх") }, onClick = {
                                 close()
-                                change("up", id)
+                                change(PlaylistCommand.Move(current.id, id, up = true))
                             })
                         }
                         if (index < songs.lastIndex) {
                             DropdownMenuItem(text = { Text("Вниз") }, onClick = {
                                 close()
-                                change("down", id)
+                                change(PlaylistCommand.Move(current.id, id, up = false))
                             })
                         }
                         DropdownMenuItem(text = { Text("Убрать из плейлиста", color = colors.error) }, onClick = {
                             close()
-                            change("remove", id)
+                            change(PlaylistCommand.Remove(current.id, id))
                         })
                     }
                 }

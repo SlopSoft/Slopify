@@ -93,8 +93,8 @@ internal class PlaylistImport(
                                 ?: throw SetupError("Обновите сервер Slopify.")
                         },
                         add = {
-                            val target = playlist ?: api.changePlaylist(null, "name", list.name).also { playlist = it }
-                            api.changePlaylist(target, "add", it.toString())
+                            val target = playlist ?: api.playlistApi.change(PlaylistCommand.Create(list.name)).also { playlist = it }
+                            api.playlistApi.change(PlaylistCommand.Add(target, it))
                             added++
                         },
                         progress = { index, count -> message = "«${list.name}» · Трек $index из $count" },

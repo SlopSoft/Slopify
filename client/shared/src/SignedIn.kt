@@ -89,25 +89,15 @@ internal fun SignedIn(
     val removal = remember { DownloadRemoval(scope, storage) }
     val screenState = rememberSaveableStateHolder()
     var tab by remember { mutableStateOf(AppTab.Library) }
-    var artist by remember { mutableStateOf<String?>(null) }
-    var downloadPage by remember { mutableStateOf<DownloadPage?>(null) }
-    var album by remember { mutableStateOf<LibraryAlbum?>(null) }
-    var playlists by remember { mutableStateOf(false) }
-    var selectedList by remember { mutableStateOf<Long?>(null) }
+    var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
     var adding by remember { mutableStateOf<LibraryTrack?>(null) }
-    var waveLoading by remember { mutableStateOf(false) }
-    var waveError by remember { mutableStateOf<String?>(null) }
-    var showDownloads by remember { mutableStateOf(false) }
-    var albums by remember { mutableStateOf<List<LibraryAlbum>?>(null) }
-    var libraryError by remember { mutableStateOf<String?>(null) }
-    var refresh by remember { mutableStateOf(0) }
-    var photoRefresh by remember { mutableStateOf(0) }
+    val catalog = remember(api) { CatalogState(api::albums, onSessionExpired) }
+    val albums = catalog.albums
     val playlistImport =
         remember(api) {
-            PlaylistImport(scope, api, trackDownloads, onSessionExpired) { refresh++ }
+            PlaylistImport(scope, api, trackDownloads, onSessionExpired) { catalog.refresh() }
         }
-    var waveUnavailable by remember { mutableStateOf(false) }
-    var savedArtists by remember(refresh) { mutableStateOf(emptySet<String>()) }
+    var savedArtists by remember(catalog.revision) { mutableStateOf(emptySet<String>()) }
     val saving = remember { mutableStateListOf<SavingTrack>() }
     val reloadDownloads = remember { Mutex() }
     var downloadError by remember { mutableStateOf<String?>(null) }
@@ -119,7 +109,6 @@ internal fun SignedIn(
 
     fun finishAdding() {
         adding = null
-        if (selectedList == null) playlists = false
     }
 
     suspend fun albumCover(release: LibraryAlbum): ByteArray? {
@@ -183,7 +172,7 @@ internal fun SignedIn(
     LaunchedEffect(pins.ready, devices.connected) {
         if (pins.ready && devices.connected && pins.entries.any { it.id != LIKED }) {
             try {
-                pins.reconcile(api.playlists())
+                pins.reconcile(api.playlistApi.playlists())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -203,10 +192,15 @@ internal fun SignedIn(
 
     val player = remember(devices) { PlayerState { devices.select(null) } }
 
+    val wave =
+        remember(player, api) {
+            WaveState(player, { api.wave().map { albumTrack(it.album, it.track) } }, onSessionExpired)
+        }
+
     LaunchedEffect(devices.connected) {
         if (devices.connected) {
             ratings.runAction { ratings.refresh() }
-            if (libraryError != null || waveUnavailable) refresh++
+            if (catalog.error != null || wave.unavailable) catalog.refresh()
         }
     }
 
@@ -221,64 +215,11 @@ internal fun SignedIn(
         player.start(songs.map { albumTrack(it.album, it.track) }, index)
     }
 
-    suspend fun loadWave(expandPlayer: (() -> Unit)? = null) {
-        val previous = player.request
-        waveLoading = true
-        waveError = null
-        waveUnavailable = false
-        try {
-            val tracks = api.songs().map { albumTrack(it.album, it.track) }
-            if (player.request !== previous) return
-            if (expandPlayer == null) {
-                player.prepareWave(tracks)
-            } else if (tracks.isEmpty()) {
-                waveError = "Нет треков для «Волны». Добавьте музыку или снимите дизлайки."
-            } else {
-                player.start(tracks, wave = true)
-                expandPlayer()
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: SessionExpired) {
-            onSessionExpired()
-        } catch (_: Exception) {
-            waveUnavailable = true
-            if (expandPlayer != null) waveError = "Не удалось запустить Волну."
-        } finally {
-            waveLoading = false
-        }
-    }
+    LaunchedEffect(catalog.revision, player.request == null) { wave.prepare() }
 
-    LaunchedEffect(refresh, player.request == null) {
-        if (player.request == null) loadWave()
-    }
-
-    fun wave(expandPlayer: () -> Unit) {
-        val suggestion = player.waveSuggestion
-        if (suggestion != null) {
-            player.play(suggestion)
-            expandPlayer()
-        } else {
-            scope.launch { loadWave(expandPlayer) }
-        }
-    }
-
-    fun closePlaylists() {
-        playlists = false
-        selectedList = null
+    fun openLibrary(destination: LibraryRoute = LibraryRoute.Home) {
         adding = null
-    }
-
-    fun openLibrary(
-        release: LibraryAlbum? = null,
-        selectedArtist: String? = null,
-        page: DownloadPage? = null,
-    ) {
-        closePlaylists()
-        album = release
-        artist = selectedArtist
-        downloadPage = page
-        showDownloads = page != null
+        route = destination
         tab = AppTab.Library
     }
 
@@ -327,66 +268,18 @@ internal fun SignedIn(
         }
     }
 
-    LaunchedEffect(refresh, photoRefresh) {
-        libraryError = null
-        val loaded =
-            try {
-                api.albums()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpired) {
-                onSessionExpired()
-                return@LaunchedEffect
-            } catch (failure: SetupError) {
-                libraryError = failure.message
-                return@LaunchedEffect
-            } catch (_: Exception) {
-                libraryError = "Не удалось загрузить библиотеку."
-                return@LaunchedEffect
-            }
-        albums = loaded
-    }
+    LaunchedEffect(catalog.revision, catalog.photoRevision) { catalog.reload() }
 
     val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack(::belongsToAccount) }
-    val selectedAlbum = album
+    val current = route
+    val selectedList = (current as? LibraryRoute.Playlists)?.selected
     val inLibrary = tab == AppTab.Library
     val back: (() -> Unit)? =
         when {
-            tab == AppTab.Search && search.collection != null -> {
-                search::closeCollection
-            }
-
-            inLibrary && adding != null -> {
-                ::finishAdding
-            }
-
-            inLibrary && selectedList != null -> {
-                { selectedList = null }
-            }
-
-            inLibrary && playlists -> {
-                ::closePlaylists
-            }
-
-            inLibrary && downloadPage != null -> {
-                { downloadPage = null }
-            }
-
-            inLibrary && showDownloads -> {
-                { showDownloads = false }
-            }
-
-            inLibrary && selectedAlbum != null -> {
-                { album = null }
-            }
-
-            inLibrary && artist != null -> {
-                { artist = null }
-            }
-
-            else -> {
-                null
-            }
+            tab == AppTab.Search && search.collection != null -> search::closeCollection
+            !inLibrary -> null
+            adding != null -> ::finishAdding
+            else -> current.parent()?.let { parent -> { route = parent } }
         }
     AppLayout(
         desktop = desktop,
@@ -402,11 +295,11 @@ internal fun SignedIn(
                 track.downloadId?.let { storage.lyrics(it) }
             }
         },
-        suggestedTrack = player.waveSuggestion ?: localSuggestion.takeIf { waveUnavailable },
+        suggestedTrack = player.waveSuggestion ?: localSuggestion.takeIf { wave.unavailable },
         onSessionExpired = onSessionExpired,
         tab = tab,
         onTab = { next ->
-            if (next == AppTab.Library && artistImages.hasMissingPhotos) photoRefresh++
+            if (next == AppTab.Library && artistImages.hasMissingPhotos) catalog.refreshPhotos()
             if (next == AppTab.Library && tab == next) {
                 openLibrary()
             }
@@ -414,30 +307,24 @@ internal fun SignedIn(
         },
         desktopPlaylists = {
             PinnedPlaylists(pins, selectedList.takeIf { inLibrary && adding == null }) { id ->
-                openLibrary()
-                playlists = true
-                selectedList = id
+                openLibrary(LibraryRoute.Playlists(id))
             }
         },
         onBack = back,
         onOpen = { track, destination ->
             when {
-                track.downloadId != null -> openLibrary(page = track.downloadPage(destination))
-                destination is PlayerDestination.Artist -> openLibrary(selectedArtist = destination.name)
-                else -> openLibrary(release = track.album)
+                track.downloadId != null -> openLibrary(LibraryRoute.Downloads(track.downloadPage(destination)))
+                destination is PlayerDestination.Artist -> openLibrary(LibraryRoute.Artist(destination.name))
+                else -> openLibrary(track.album?.let { LibraryRoute.Album(it) } ?: LibraryRoute.Home)
             }
         },
     ) { expandPlayer ->
         ScreenBody(desktop, back) {
             val screenKey =
                 when {
-                    inLibrary && adding != null -> "add-to-playlist"
-                    inLibrary && playlists -> "playlists-$selectedList"
-                    inLibrary && downloadPage != null -> "download-$downloadPage"
-                    inLibrary && showDownloads -> "downloads"
-                    inLibrary && selectedAlbum != null -> "album-${selectedAlbum.id}"
-                    inLibrary && artist != null -> "artist-$artist"
-                    else -> tab.name
+                    !inLibrary -> tab.name
+                    adding != null -> "add-to-playlist"
+                    else -> current.screenKey
                 }
             screenState.SaveableStateProvider(screenKey) {
                 when (tab) {
@@ -448,7 +335,7 @@ internal fun SignedIn(
                             albums = albums.orEmpty(),
                             albumCover = ::albumCover,
                             artistImages = artistImages,
-                            onArtist = { openLibrary(selectedArtist = it) },
+                            onArtist = { openLibrary(LibraryRoute.Artist(it)) },
                             searchLibrary = { api.searchLibrary(it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
                             search = { query, collection -> api.search(query, collection) },
@@ -459,7 +346,7 @@ internal fun SignedIn(
                                         api.importTrack(track) { search.progress[track.id] = it }
                                     }
                                 } finally {
-                                    if (search.added.size > before) refresh++
+                                    if (search.added.size > before) catalog.refresh()
                                 }
                             },
                             loadCover = { api.searchCover(it) },
@@ -467,23 +354,23 @@ internal fun SignedIn(
                             onPlay = { track ->
                                 player.play(previewTrack(track))
                             },
-                            onOpen = { openLibrary(release = it) },
+                            onOpen = { openLibrary(LibraryRoute.Album(it)) },
                             onSessionExpired = onSessionExpired,
                         )
                     }
 
                     AppTab.Library -> {
                         when {
-                            playlists -> {
+                            adding != null || current is LibraryRoute.Playlists -> {
                                 Playlists(
-                                    api,
+                                    api.playlistApi,
                                     username,
                                     selected = selectedList.takeIf { adding == null },
                                     adding = adding,
                                     ratings = ratings,
                                     pins = pins,
                                     importer = playlistImport,
-                                    onSelect = { selectedList = it },
+                                    onSelect = { route = LibraryRoute.Playlists(it) },
                                     onAdded = ::finishAdding,
                                     onAdd = { adding = it },
                                     loadCover = ::albumCover,
@@ -496,10 +383,10 @@ internal fun SignedIn(
                                 )
                             }
 
-                            showDownloads -> {
+                            current is LibraryRoute.Downloads -> {
                                 OfflineLibrary(
                                     downloads,
-                                    downloadPage,
+                                    current.page,
                                     removal,
                                     {
                                         savedArtists = emptySet()
@@ -510,7 +397,8 @@ internal fun SignedIn(
                                 )
                             }
 
-                            selectedAlbum != null -> {
+                            current is LibraryRoute.Album -> {
+                                val selectedAlbum = current.album
                                 AlbumScreen(
                                     ratings = ratings,
                                     album = selectedAlbum,
@@ -519,46 +407,43 @@ internal fun SignedIn(
                                             { edit ->
                                                 api.editAlbum(selectedAlbum, edit)
                                                 player.prepareWave(emptyList())
-                                                albums = null
+                                                catalog.edited()
                                                 openLibrary()
-                                                refresh++
                                             }
                                         } else {
                                             null
                                         },
-                                    onArtist = { openLibrary(selectedArtist = it) },
+                                    onArtist = { openLibrary(LibraryRoute.Artist(it)) },
                                     loadTracks = { api.tracks(selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,
                                     saving = saving,
                                     downloadError = downloadError,
                                     onSave = { save(it.asFlow()) },
-                                    onAdd = {
-                                        adding = it
-                                        playlists = true
-                                    },
+                                    onAdd = { adding = it },
                                     onPlay = { tracks, index -> player.start(tracks.map { albumTrack(selectedAlbum, it) }, index) },
                                     onSessionExpired = onSessionExpired,
                                 )
                             }
 
                             else -> {
+                                val artist = (current as? LibraryRoute.Artist)?.name
                                 Library(
                                     albums,
                                     artist,
-                                    libraryError,
+                                    catalog.error,
                                     thumbnails,
                                     artistImages,
                                     loadCover = ::albumCover,
                                     onSessionExpired = onSessionExpired,
-                                    onRetry = { refresh++ },
-                                    onArtist = { openLibrary(selectedArtist = it) },
-                                    onAlbum = { album = it },
-                                    onPlaylists = { playlists = true },
-                                    onWave = { wave(expandPlayer) },
-                                    waveLoading = waveLoading,
-                                    waveError = waveError,
-                                    onDownloads = { showDownloads = true },
+                                    onRetry = { catalog.refresh() },
+                                    onArtist = { openLibrary(LibraryRoute.Artist(it)) },
+                                    onAlbum = { route = LibraryRoute.Album(it, artist) },
+                                    onPlaylists = { route = LibraryRoute.Playlists() },
+                                    onWave = { scope.launch { wave.play(expandPlayer) } },
+                                    waveLoading = wave.loading,
+                                    waveError = wave.error,
+                                    onDownloads = { route = LibraryRoute.Downloads() },
                                     saving = saving,
                                     artistSaved = artist in savedArtists,
                                     downloadError = downloadError,

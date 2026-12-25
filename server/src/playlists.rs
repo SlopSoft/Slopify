@@ -141,39 +141,77 @@ async fn edit(
     }
     let (key, value) = fields.into_iter().next().ok_or(INVALID)?;
     let (mut tx, owner) = access(&pool, &headers, id, true).await?;
-    let action = key.as_str();
-    if !owner && !matches!(action, "add" | "remove" | "up" | "down") {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    let change = parse_change(&key, &value, owner)?;
+    apply(&mut tx, id, change).await?;
+    tx.commit().await.map_err(|_| INTERNAL)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, PartialEq)]
+enum Change<'a> {
+    Rename(&'a str),
+    Delete,
+    Invite(&'a str),
+    Revoke(&'a str),
+    Add(i64),
+    Remove(i64),
+    Move { track: i64, up: bool },
+}
+
+// Only parse the payload after checking access, including for unknown commands.
+fn parse_change<'a>(action: &str, value: &'a str, owner: bool) -> Result<Change<'a>, StatusCode> {
     let track = || value.parse::<i64>().map_err(|_| INVALID);
-    let query = match action {
-        "rename" => sqlx::query("UPDATE playlists SET name=$2 WHERE id=$1")
+    match action {
+        "add" => Ok(Change::Add(track()?)),
+        "remove" => Ok(Change::Remove(track()?)),
+        "up" | "down" => Ok(Change::Move {
+            track: track()?,
+            up: action == "up",
+        }),
+        _ if !owner => Err(StatusCode::FORBIDDEN),
+        "rename" => Ok(Change::Rename(name(value)?)),
+        "delete" if value.is_empty() => Ok(Change::Delete),
+        "invite" => Ok(Change::Invite(value)),
+        "revoke" => Ok(Change::Revoke(value)),
+        _ => Err(INVALID),
+    }
+}
+
+async fn apply(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: i64,
+    change: Change<'_>,
+) -> Result<(), StatusCode> {
+    let query = match change {
+        Change::Rename(title) => sqlx::query("UPDATE playlists SET name=$2 WHERE id=$1")
             .bind(id)
-            .bind(name(&value)?),
-        "delete" if value.is_empty() => sqlx::query("DELETE FROM playlists WHERE id=$1").bind(id),
-        "invite" => sqlx::query(
+            .bind(title),
+        Change::Delete => sqlx::query("DELETE FROM playlists WHERE id=$1").bind(id),
+        Change::Invite(user) => sqlx::query(
             "INSERT INTO playlist_members SELECT $1,id FROM accounts
              WHERE username=$2 AND id<>(SELECT owner_id FROM playlists WHERE id=$1)
              ON CONFLICT DO NOTHING",
         )
         .bind(id)
-        .bind(&value),
-        "revoke" => sqlx::query(
+        .bind(user),
+        Change::Revoke(user) => sqlx::query(
             "DELETE FROM playlist_members WHERE playlist_id=$1
              AND account_id=(SELECT id FROM accounts WHERE username=$2)",
         )
         .bind(id)
-        .bind(&value),
-        "add" => sqlx::query(
+        .bind(user),
+        Change::Add(track) => sqlx::query(
             "INSERT INTO playlist_tracks(playlist_id,track_id) SELECT $1,id FROM tracks WHERE id=$2
              ON CONFLICT (playlist_id,track_id) DO NOTHING",
         )
         .bind(id)
-        .bind(track()?),
-        "remove" => sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2")
-            .bind(id)
-            .bind(track()?),
-        "up" | "down" => sqlx::query(
+        .bind(track),
+        Change::Remove(track) => {
+            sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2")
+                .bind(id)
+                .bind(track)
+        }
+        Change::Move { track, up } => sqlx::query(
             "WITH current_track AS (
                 SELECT position FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2
              ),
@@ -187,22 +225,93 @@ async fn edit(
              WHERE t.playlist_id=$1 AND t.position IN (c.position,n.position)",
         )
         .bind(id)
-        .bind(track()?)
-        .bind(action == "up"),
-        _ => return Err(INVALID),
+        .bind(track)
+        .bind(up),
     };
-    let result = query.execute(&mut *tx).await.map_err(|_| INTERNAL)?;
+    let result = query.execute(&mut **tx).await.map_err(|_| INTERNAL)?;
     if result.rows_affected() == 0 {
         return Err(StatusCode::CONFLICT);
     }
-    tx.commit().await.map_err(|_| INTERNAL)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog_fixture::{headers, seed};
+
+    #[test]
+    fn member_commands_preserve_permission_and_validation_order() {
+        assert_eq!(
+            parse_change("rename", "", false),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(parse_change("rename", "", true), Err(INVALID));
+        assert_eq!(
+            parse_change("unknown", "", false),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(parse_change("delete", "x", true), Err(INVALID));
+        assert_eq!(parse_change("add", "x", false), Err(INVALID));
+        assert_eq!(
+            parse_change("down", "42", false),
+            Ok(Change::Move {
+                track: 42,
+                up: false
+            })
+        );
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn revoked_member_cannot_edit_after_waiting_for_a_lock(pool: PgPool) {
+        seed(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO playlists(owner_id,name) VALUES (1,'Mix');
+             INSERT INTO playlist_members(playlist_id,account_id) VALUES (1,2);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (mut owner, _) = access(&pool, &headers("1"), 1, true).await.unwrap();
+        apply(&mut owner, 1, Change::Revoke("bob")).await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *owner)
+            .await
+            .unwrap();
+        let member = tokio::spawn(edit(
+            State(pool.clone()),
+            Path(1),
+            headers("2"),
+            Json(HashMap::from([("add".to_owned(), "1".to_owned())])),
+        ));
+        // Wait for the member's query to actually block before committing the revocation.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+                     AND $1=ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(pid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if blocked {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        owner.commit().await.unwrap();
+        assert_eq!(member.await.unwrap(), Err(StatusCode::NOT_FOUND));
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM playlist_tracks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
 
     #[test]
     fn playlist_names() {

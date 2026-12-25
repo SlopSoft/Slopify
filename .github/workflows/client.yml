@@ -39,3 +39,9 @@ jobs:
           # Kotlin Toolchain uses this URL for compiler artifacts and their checksums.
           KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://cache-redirector.jetbrains.com/maven-central
         run: ./kotlin build
+
+      - name: Run JVM tests
+        env:
+          JAVA_TOOL_OPTIONS: --enable-native-access=ALL-UNNAMED
+          KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://cache-redirector.jetbrains.com/maven-central
+        run: ./kotlin test -p jvm

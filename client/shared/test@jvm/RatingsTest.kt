@@ -17,9 +17,11 @@ class RatingsTest {
             request.use {
                 if (request.requestHeaders.getFirst("Authorization") != "Bearer token") {
                     request.sendResponseHeaders(401, -1)
-                } else if (request.requestURI.path == "/me/ratings") {
+                } else if (request.requestMethod == "GET" && request.requestURI.path == "/me/ratings") {
                     request.sendResponseHeaders(200, 0)
                     request.responseBody.write("""[{"id":7,"liked":false}]""".encodeToByteArray())
+                } else if (request.requestMethod != "POST" || request.requestHeaders.getFirst("Content-Type") != "application/json") {
+                    request.sendResponseHeaders(400, -1)
                 } else {
                     changes += request.requestBody.bufferedReader().readText()
                     request.sendResponseHeaders(if (request.requestURI.path == "/me/ratings/7") 204 else 401, -1)

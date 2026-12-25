@@ -10,8 +10,18 @@ permissions:
 
 jobs:
   clippy:
-    name: Rust Clippy
+    name: Rust build, Clippy and tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: server
@@ -29,6 +39,16 @@ jobs:
 
       - name: Run Clippy
         run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Build API and run unit tests
+        run: |
+          cargo +stable build --locked
+          cargo +stable test --locked
+
+      - name: Run SQLx tests on disposable PostgreSQL
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: cargo +stable test --locked -- --ignored
 
   downloader:
     name: Python checks

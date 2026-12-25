@@ -339,6 +339,62 @@ mod tests {
         headers
     }
 
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn rating_contract(pool: PgPool) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::{TcpListener, TcpStream},
+        };
+
+        seed(&pool).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, routes().with_state(pool))
+                .await
+                .unwrap();
+        });
+        let send = |request: &'static str, body: &'static str, user: char| async move {
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            let token = user.to_string().repeat(64);
+            let http = format!(
+                "{request} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(http.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            socket.read_to_string(&mut response).await.unwrap();
+            response
+        };
+        for (body, expected) in [
+            ("true", r#"[{"id":1,"liked":true}]"#),
+            ("false", r#"[{"id":1,"liked":false}]"#),
+            ("null", "[]"),
+        ] {
+            assert!(
+                send("POST /me/ratings/1", body, '1')
+                    .await
+                    .starts_with("HTTP/1.1 204 ")
+            );
+            let read = send("GET /me/ratings", "", '1').await;
+            assert!(read.starts_with("HTTP/1.1 200 "));
+            assert!(read.contains("cache-control: no-store"));
+            assert!(read.ends_with(expected));
+        }
+        assert!(
+            send("GET /me/ratings", "", '3')
+                .await
+                .starts_with("HTTP/1.1 401 ")
+        );
+        assert!(
+            send("POST /me/ratings/99", "true", '1')
+                .await
+                .starts_with("HTTP/1.1 404 ")
+        );
+        server.abort();
+    }
+
     async fn ids(response: impl IntoResponse) -> Vec<i64> {
         let bytes = axum::body::to_bytes(response.into_response().into_body(), 65536)
             .await

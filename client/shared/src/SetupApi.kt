@@ -286,11 +286,6 @@ internal class SetupApi {
         return required.boolean
     }
 
-    private fun apiEndpoint(
-        setup: Url,
-        path: String,
-    ): Url = Url(setup.toString().removeSuffix("/setup") + path)
-
     suspend fun musicLogin(
         endpoint: Url,
         token: String,
@@ -344,7 +339,7 @@ internal class SetupApi {
     suspend fun albums(
         endpoint: Url,
         token: String,
-    ): List<LibraryAlbum> = libraryResponse(endpoint, token, "/library/albums").map { album(it.jsonObject) }
+    ): List<LibraryAlbum> = client.libraryResponse(endpoint, token, "/library/albums").map { album(it.jsonObject) }
 
     private fun album(fields: JsonObject) =
         LibraryAlbum(
@@ -361,41 +356,21 @@ internal class SetupApi {
             fields["guest_artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
         )
 
-    suspend fun ratings(
+    fun ratings(
         endpoint: Url,
         token: String,
-    ): Map<Long, Boolean> =
-        libraryResponse(endpoint, token, "/me/ratings").associate {
-            val item = it.jsonObject
-            item.getValue("id").jsonPrimitive.long to item.getValue("liked").jsonPrimitive.boolean
-        }
-
-    suspend fun rate(
-        endpoint: Url,
-        token: String,
-        id: Long,
-        liked: Boolean?,
-    ) {
-        val response =
-            client.post(apiEndpoint(endpoint, "/me/ratings/$id")) {
-                bearerAuth(token)
-                contentType(ContentType.Application.Json)
-                setBody(liked.toString())
-            }
-        if (response.status == HttpStatusCode.Unauthorized) throw SessionExpired()
-        if (response.status != HttpStatusCode.NoContent) throw SetupError("Не удалось сохранить оценку.")
-    }
+    ) = RatingsApi(client, endpoint, token)
 
     suspend fun likedSongs(
         endpoint: Url,
         token: String,
-    ): List<Song> = libraryResponse(endpoint, token, "/me/liked").map { song(it.jsonObject) }
+    ): List<Song> = client.libraryResponse(endpoint, token, "/me/liked").map { song(it.jsonObject) }
 
     suspend fun playlists(
         endpoint: Url,
         token: String,
     ): List<Playlist> =
-        libraryResponse(endpoint, token, "/playlists").map {
+        client.libraryResponse(endpoint, token, "/playlists").map {
             val fields = it.jsonObject
             Playlist(
                 fields.getValue("id").jsonPrimitive.long,
@@ -409,7 +384,8 @@ internal class SetupApi {
         endpoint: Url,
         token: String,
         playlist: Long? = null,
-    ): List<Song> = libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map { song(it.jsonObject) }
+    ): List<Song> =
+        client.libraryResponse(endpoint, token, playlist?.let { "/playlists/$it" } ?: "/library/wave").map { song(it.jsonObject) }
 
     private fun song(item: JsonObject) = Song(album(item.getValue("album").jsonObject), libraryTrack(item))
 
@@ -806,7 +782,7 @@ internal class SetupApi {
         token: String,
         albumId: Long,
     ): List<LibraryTrack> =
-        libraryResponse(endpoint, token, "/library/albums/$albumId/tracks").map {
+        client.libraryResponse(endpoint, token, "/library/albums/$albumId/tracks").map {
             libraryTrack(it.jsonObject)
         }
 
@@ -822,19 +798,6 @@ internal class SetupApi {
                 .orEmpty(),
             track["artists"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
         )
-
-    private suspend fun libraryResponse(
-        endpoint: Url,
-        token: String,
-        path: String,
-    ) = client.get(apiEndpoint(endpoint, path)) { bearerAuth(token) }.let { response ->
-        when (response.status) {
-            HttpStatusCode.OK -> Json.parseToJsonElement(response.bodyAsText()).jsonArray
-            HttpStatusCode.Unauthorized -> throw SessionExpired()
-            HttpStatusCode.NotFound -> throw SetupError("Запрошенный раздел больше недоступен.")
-            else -> throw SetupError("Не удалось загрузить библиотеку. HTTP ${response.status.value}.")
-        }
-    }
 
     suspend fun login(
         endpoint: Url,
@@ -1070,5 +1033,23 @@ internal class SetupApi {
                 throw SetupError("Сервер вернул HTTP ${response.status.value} при создании приглашения.")
             }
         }
+    }
+}
+
+internal fun apiEndpoint(
+    setup: Url,
+    path: String,
+): Url = Url(setup.toString().removeSuffix("/setup") + path)
+
+internal suspend fun HttpClient.libraryResponse(
+    endpoint: Url,
+    token: String,
+    path: String,
+) = get(apiEndpoint(endpoint, path)) { bearerAuth(token) }.let { response ->
+    when (response.status) {
+        HttpStatusCode.OK -> Json.parseToJsonElement(response.bodyAsText()).jsonArray
+        HttpStatusCode.Unauthorized -> throw SessionExpired()
+        HttpStatusCode.NotFound -> throw SetupError("Запрошенный раздел больше недоступен.")
+        else -> throw SetupError("Не удалось загрузить библиотеку. HTTP ${response.status.value}.")
     }
 }

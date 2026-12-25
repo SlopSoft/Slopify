@@ -77,7 +77,11 @@ internal fun SignedIn(
 ) {
     val token = account.token
     val scope = rememberCoroutineScope()
-    val ratings = remember(endpoint, token) { Ratings(scope, api, endpoint, token, onSessionExpired) }
+    val ratings =
+        remember(endpoint, token) {
+            val remote = api.ratings(endpoint, token)
+            Ratings(scope, remote::ratings, remote::rate, onSessionExpired)
+        }
     RatingError(ratings)
     val trackDownloads = remember { TrackDownloads() }
     val search = remember { SearchState(scope, trackDownloads) }

@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         library::import_at_startup(&pool, roots.clone()),
     )
     .await?;
-    let imports = library::imports::routes(
+    let imports = library::imports::start(
         pool.clone(),
         env::var("SLOPIFY_DOWNLOADER_ENDPOINT").ok(),
         roots.local.clone(),
@@ -88,7 +88,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .merge(ratings::routes())
         .merge(invitations::routes())
         .merge(library::routes(roots))
-        .merge(imports)
+        .merge(library::imports::routes(imports))
         .with_state(pool);
     #[cfg(all(feature = "swagger", debug_assertions))]
     let app = app.merge(swagger::routes());

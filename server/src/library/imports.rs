@@ -56,7 +56,7 @@ const PREPARED_TRACK_LIMIT: usize = 8;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const BAD_GATEWAY: StatusCode = StatusCode::BAD_GATEWAY;
 
-struct Imports {
+pub(crate) struct Imports {
     downloader: DownloaderClient<Channel>,
     root: PathBuf,
     artist_updates: mpsc::Sender<i64>,
@@ -96,40 +96,14 @@ struct PreparedTrack {
     single: OnceCell<Single>,
 }
 
-pub(crate) async fn routes(
-    pool: PgPool,
-    endpoint: Option<String>,
-    root: Option<PathBuf>,
-) -> Result<Router<PgPool>, Box<dyn std::error::Error>> {
-    let (Some(endpoint), Some(root)) = (endpoint, root) else {
-        return Ok(Router::new());
+pub(crate) use startup::start;
+mod startup;
+
+pub(crate) fn routes(imports: Option<Arc<Imports>>) -> Router<PgPool> {
+    let Some(imports) = imports else {
+        return Router::new();
     };
-    let channel = Channel::from_shared(endpoint)?
-        .connect_timeout(Duration::from_secs(3))
-        .connect_lazy();
-    let stage = root.join(STAGING_DIR);
-    reset_staging(&stage).await?;
-    fs::create_dir_all(stage.join("prepared")).await?;
-    let (artist_updates, updates) = mpsc::channel(64);
-    let imports = Arc::new(Imports {
-        artist_updates,
-        downloader: DownloaderClient::new(channel).max_decoding_message_size(128 * 1024),
-        root,
-        searches: Semaphore::new(2),
-        connections: Semaphore::new(2),
-        downloads: DownloadSlots::new(),
-        previews: Semaphore::new(1),
-        thumbnails: Semaphore::new(1),
-        lyrics: Semaphore::new(2),
-        prepared: Mutex::new(VecDeque::new()),
-    });
-    tokio::spawn(artists::run(
-        pool.clone(),
-        imports.downloader.clone(),
-        updates,
-    ));
-    tokio::spawn(rotation::run(pool, imports.downloader.clone()));
-    Ok(Router::new()
+    Router::new()
         .route(
             "/library/tracks/{id}/lyrics",
             get(lyrics::get).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -151,7 +125,7 @@ pub(crate) async fn routes(
         )
         .route("/library/imports/{provider}/{id}", put(add))
         .layer(DefaultBodyLimit::max(2048))
-        .layer(Extension(imports)))
+        .layer(Extension(imports))
 }
 
 async fn music_session(pool: &PgPool, headers: &HeaderMap) -> Result<(i64, String), StatusCode> {

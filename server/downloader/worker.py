@@ -9,10 +9,10 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import downloader_pb2 as messages
 import downloader_pb2_grpc as service
@@ -24,18 +24,25 @@ from yt_dlp.utils import ExtractorError
 
 import catalog
 import lyrics
+import media
 import music_search
 import playlists
+import sources
 from login import MusicLogin
+from media import media_environment
+from sources import (
+    CHUNK_BYTES,
+    MAX_DURATION,
+    StreamDownloadFailed,
+    artist,
+    label,
+    title,
+)
 from vault import Vault
 
 log = logging.getLogger("slopify.downloader")
 
-MAX_DURATION = 20 * 60
-CHUNK_BYTES = 64 * 1024
 MAX_PHOTO_BYTES = 512 * 1024
-MAX_COVER_BYTES = 5 * 1024 * 1024
-MAX_YANDEX_BYTES = 32 * 1024 * 1024
 # 20 minutes at 320 kbps plus a 5 MiB cover and ID3 tags.
 MAX_AUDIO_BYTES = 52 * 1024 * 1024
 MAX_THUMBNAIL_BYTES = 96 * 1024
@@ -44,30 +51,6 @@ YTDLP = (
     "yt-dlp", "--ignore-config", "--config-locations", "-", "--no-cache-dir",
     "--no-plugin-dirs", "--no-js-runtimes", "--js-runtimes", "node",
 )
-FFMPEG = ("ffmpeg", "-nostdin", "-v", "error")
-MP3_VBR = ("-c:a", "libmp3lame", "-q:a", "0")
-
-
-def yandex_audio(track, root, context, deadline, limit):
-    deadline = min(deadline, time.monotonic() + 30)
-    for variant in catalog.audio_variants(track):
-        if not context.is_active() or time.monotonic() >= deadline:
-            break
-        # Release partial files before trying another variant.
-        with tempfile.TemporaryDirectory(dir=root) as directory:
-            source = Path(directory) / "source"
-            try:
-                if not (yield from catalog.download_audio(variant, source, MAX_YANDEX_BYTES, deadline, context.is_active)):
-                    continue
-                yield None
-                audio = verified_audio(source, variant.codec, track.duration_ms, deadline, limit)
-                if audio and audio.stat().st_size <= limit:
-                    return audio.rename(root / "yandex.mp3")
-            except Exception as error:
-                log.warning("service=downloader Yandex Music variant unavailable error=%s", type(error).__name__)
-    return None
-
-
 def report_transfer(transfer):
     while True:
         try:
@@ -80,81 +63,10 @@ def report_transfer(transfer):
         yield messages.DownloadPart(progress=progress)
 
 
-def alternate_stream(info):
-    # YouTube may advertise a second media node for the same signed stream.
-    url = urlsplit(info.get("url") or "")
-    if url.scheme != "https" or not re.fullmatch(r"rr[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com", url.netloc):
-        return None
-    params = parse_qs(url.query)
-    nodes = params.get("mn", [""])[0].split(",")
-    server = params.get("fvip", [""])[0]
-    if len(nodes) < 2 or not re.fullmatch(r"[0-9]{1,3}", server):
-        return None
-    if not re.fullmatch(r"sn-[a-z0-9-]{1,48}", nodes[-1]):
-        return None
-    host = f"rr{server}---{nodes[-1]}.googlevideo.com"
-    if host == url.netloc:
-        return None
-    stream = url._replace(netloc=host).geturl()
-    formats = [dict(f, url=stream) for f in info.get("formats", []) if f.get("url") == info["url"]]
-    return dict(info, url=stream, formats=formats) if formats else None
-
-
-def youtube_music_transfer(fetch, root, total):
-    # yt-dlp writes the HTTPS stream to a .part file before renaming it.
-    yield 0, total
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(fetch)
-        reported = 0
-        while not future.done():
-            try:
-                future.result(timeout=0.2)
-            except TimeoutError:
-                for path in root.glob("source.*.part"):
-                    with suppress(FileNotFoundError):
-                        size = path.stat().st_size
-                        if size != reported:
-                            reported = size
-                            yield size, total
-        future.result()
-    for path in root.glob("source.*"):
-        yield path.stat().st_size, total
-    yield None
-
-
-def verified_audio(source, codec, duration_ms, deadline, limit):
-    # Decode to count actual samples. A truncated file can still advertise the full duration.
-    output = source.with_suffix(".mp3")
-    args = ("-f", "mp3") if codec == "mp3" else ("-format_whitelist", "aac,mov,flac")
-    if codec == "mp3":
-        target = ("-f", "null", "-")
-    else:
-        bitrate = next(rate for rate in (320, 256, 224, 192, 160) if rate * (duration_ms + 100) // 8 < limit)
-        target = ("-c:a", "libmp3lame", "-b:a", f"{bitrate}k", "-fs", str(limit), str(output))
-    result = subprocess.run(
-        [*FFMPEG, "-xerror", "-protocol_whitelist", "file", *args, "-i", str(source),
-         "-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-progress", "pipe:1", *target],
-        capture_output=True, timeout=min(15, deadline - time.monotonic()),
-    )
-    times = re.findall(rb"^out_time_us=(\d+)$", result.stdout, re.MULTILINE)
-    if result.returncode or not times or abs(int(times[-1]) - duration_ms * 1000) > 500000:
-        return None
-    return source if codec == "mp3" else output
-
-
-def audio_parts(path):
+def audio_parts(path, active):
     with path.open("rb") as file:
-        while chunk := file.read(CHUNK_BYTES):
+        while active() and (chunk := file.read(CHUNK_BYTES)):
             yield messages.DownloadPart(audio=chunk)
-
-
-def media_environment():
-    # urllib consults NO_PROXY even when yt-dlp has an explicit HTTP proxy.
-    return {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
-
-
-class StreamDownloadFailed(Exception):
-    pass
 
 
 def run(context, deadline, *command, input_data=None, capture=False, retryable=False):
@@ -209,73 +121,6 @@ def proxy_config(value):
     # Keep destination DNS on the proxy for SOCKS5 URLs.
     proxy = proxy._replace(scheme="socks5h" if proxy.scheme == "socks5" else proxy.scheme)
     return proxy.geturl()
-
-
-def label(value, fallback):
-    if not isinstance(value, str):
-        return fallback
-    cleaned = "".join(
-        char if char.isprintable() and char not in "/\\" else " " for char in value
-    ).strip(" .")
-    return cleaned.encode()[:120].decode(errors="ignore").rstrip(" .") or fallback
-
-
-def title(info):
-    return label(info.get("track"), label(info.get("title"), "Без названия"))
-
-
-def artist_names(values):
-    if not isinstance(values, (list, tuple)):
-        return []
-    return list(dict.fromkeys(name for value in values if (name := label(value, ""))))
-
-
-def release_credit(performers, album_artists, fallback=""):
-    artists = artist_names(album_artists) or performers
-    return dict(artist=label(", ".join(artists), fallback), artists=artists,
-                track_artists=performers if performers != artists else [])
-
-
-def artist(info):
-    for field in ("artist", "uploader", "channel"):
-        if name := label(info.get(field), ""):
-            return name
-    return "YouTube Music"
-
-
-def year(info):
-    for value in (info.get("release_year"), str(info.get("upload_date"))[:4]):
-        if re.fullmatch(r"[0-9]{4}", str(value)) and int(value) > 0:
-            return int(value)
-    return time.gmtime().tm_year
-
-
-def music_release(video_id, proxy, root, deadline):
-    # Keep optional metadata failures independent of the audio download.
-    payload = json.dumps({"video_id": video_id, "proxy": proxy, "limit": MAX_COVER_BYTES}).encode()
-    with suppress(subprocess.TimeoutExpired):
-        subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("music_release.py"))],
-            input=payload, cwd=root, env=media_environment(), stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=min(12, deadline - time.monotonic()),
-        )
-    path = root / "release.json"
-    if not path.exists():
-        return None, None
-    data = json.loads(path.read_bytes())
-    names = artist_names(data["artists"])
-    album = label(data["album"], "")
-    title = label(data["title"], "")
-    if not names or not album or not title or not 1 <= data["number"] <= 32767:
-        return None, None
-    metadata = messages.TrackMetadata(
-        title=title, **release_credit(names, data.get("album_artists")),
-        album=album, year=data["year"], number=data["number"],
-    )
-    image = None
-    with suppress(OSError, subprocess.SubprocessError):
-        image = catalog.checked_cover((root / "release.jpg").read_bytes(), MAX_COVER_BYTES)
-    return metadata, image
 
 
 class LogFormatter(logging.Formatter):
@@ -582,104 +427,28 @@ class Downloader(service.DownloaderServicer):
         deadline = time.monotonic() + 140
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            audio = root / "track.mp3"
-            image = None
             if direct:
-                metadata = None
-                source = None
-                try:
-                    token = self.vault.access(request)
-                    match = catalog.direct_track(catalog.Client(token), request.yandex_id, request.album_id)
-                    if match and 0 < (match[0].duration_ms or 0) <= MAX_DURATION * 1000:
-                        track, album, number = match
-                        names = artist_names(track.artists_name())
-                        metadata = messages.TrackMetadata(
-                            title=label(catalog.full_title(track), ""),
-                            **release_credit(names, album.artists_name() if album.artists else [], ""),
-                            album=label(catalog.full_title(album), ""),
-                            year=album.year, number=number, yandex_id=str(track.id),
-                        )
-                        image = catalog.cover_bytes(album, MAX_COVER_BYTES)
-                except Exception as error:
-                    log.warning("service=downloader Yandex Music metadata unavailable error=%s", type(error).__name__)
-                if metadata:
-                    try:
-                        limit = MAX_YANDEX_BYTES - len(image or b"") - CHUNK_BYTES
-                        with self.yandex_downloads:
-                            source = yield from report_transfer(yandex_audio(track, root, context, deadline, limit))
-                    except Exception as error:
-                        log.warning("service=downloader Yandex Music audio unavailable error=%s", type(error).__name__)
-                if not source:
-                    context.abort(grpc.StatusCode.NOT_FOUND, "Full track unavailable on Yandex Music")
-                metadata.yandex_audio = True
-                encoding = ("-c:a", "copy")
+                transfer = sources.yandex(
+                    request.yandex_id, request.album_id, lambda: self.vault.access(request),
+                    root, deadline, context.is_active, self.yandex_downloads,
+                )
             else:
-                options = (
-                    "--no-playlist", "--dump-single-json", "--no-progress",
-                    "--socket-timeout", "10", "--retries", "4", "--extractor-retries", "1",
-                    "--max-filesize", "64M",
-                    "--match-filter", f"!is_live & duration > 0 & duration <= {MAX_DURATION}",
-                    "-f", "bestaudio[protocol=https]/best[protocol=https]",
+                transfer = sources.youtube(
+                    request.video_id, self.proxy, lambda *args: self.youtube_music(context, deadline, *args),
+                    root, deadline, context.is_active, self.youtube_music_downloads,
                 )
-                info = self.youtube_music(
-                    context, deadline, *options, "--simulate", "--",
-                    f"https://music.youtube.com/watch?v={request.video_id}",
-                )
-                metadata = messages.TrackMetadata(
-                    title=title(info), artist=artist(info), year=year(info),
-                    album=title(info), number=1, artists=artist_names(info.get("artists")),
-                )
-                if context.is_active():
-                    try:
-                        release, image = music_release(request.video_id, self.proxy, root, deadline)
-                        if release:
-                            metadata = release
-                    except (OSError, ValueError, TypeError, KeyError) as error:
-                        log.warning("service=downloader YouTube Music metadata unavailable error=%s", type(error).__name__)
-                # Reuse the resolved formats instead of extracting the video a second time.
-                details = root / "video.json"
-
-                def fetch():
-                    args = (*options, "--no-simulate", "-o", str(root / "source.%(ext)s"))
-                    for candidate in (info, alternate_stream(info)):
-                        if candidate is None:
-                            continue
-                        details.write_text(json.dumps(candidate))
-                        try:
-                            self.youtube_music(context, deadline, *args, "--load-info-json", str(details))
-                            return
-                        except StreamDownloadFailed:
-                            # Never resume a partial file across nodes or formats.
-                            for partial in root.glob("source.*"):
-                                partial.unlink()
-                    self.youtube_music(context, deadline, *args, "--",
-                                       f"https://music.youtube.com/watch?v={request.video_id}")
-
-                size = info.get("filesize")
-                total = size if isinstance(size, int) and 0 < size <= 64 * 1024 * 1024 else 0
-                with self.youtube_music_downloads:
-                    yield from report_transfer(youtube_music_transfer(fetch, root, total))
-                sources = list(root.glob("source.*"))
-                if len(sources) != 1:
-                    context.abort(grpc.StatusCode.NOT_FOUND, "YouTube Music did not return audio")
-                source = sources[0]
-                encoding = MP3_VBR
-            cover_input = ()
-            cover_map = ()
-            if image:
-                cover = root / "cover.jpg"
-                cover.write_bytes(image)
-                cover_input = ("-i", str(cover))
-                cover_map = ("-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic")
-            run(
-                context, deadline, *FFMPEG, "-protocol_whitelist", "file,pipe",
-                "-i", str(source), *cover_input, "-map", "0:a:0", *cover_map,
-                "-map_metadata", "-1", *encoding,
-                "-id3v2_version", "3", "-metadata", f"title={metadata.title}",
-                "-metadata", f"album={metadata.album}", "-metadata", f"artist={', '.join(metadata.track_artists) or metadata.artist}",
-                "-metadata", f"album_artist={metadata.artist}",
-                "-metadata", f"date={metadata.year}", "-metadata", f"track={metadata.number}", str(audio),
-            )
+            with closing(transfer):
+                source = yield from report_transfer(transfer)
+            if not context.is_active():
+                return
+            if source is None:
+                detail = "Full track unavailable on Yandex Music" if direct else "YouTube Music did not return audio"
+                context.abort(grpc.StatusCode.NOT_FOUND, detail)
+            audio = media.encode(source, root, lambda *args: run(context, deadline, *args))
+            if not context.is_active():
+                return
+            metadata = messages.TrackMetadata(**vars(source.metadata))
+            image = source.image
             audio_size = audio.stat().st_size
             if not 0 < audio_size <= MAX_AUDIO_BYTES:
                 context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Audio exceeds the size limit")
@@ -689,8 +458,10 @@ class Downloader(service.DownloaderServicer):
             yield messages.DownloadPart(metadata=metadata)
             if image:
                 for offset in range(0, len(image), CHUNK_BYTES):
+                    if not context.is_active():
+                        return
                     yield messages.DownloadPart(cover=image[offset:offset + CHUNK_BYTES])
-            yield from audio_parts(audio)
+            yield from audio_parts(audio, context.is_active)
 
 
 if __name__ == "__main__":

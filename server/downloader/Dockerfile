@@ -8,7 +8,7 @@ COPY downloader/pyproject.toml downloader/uv.lock ./
 FROM source AS lint
 RUN --mount=type=cache,id=slopify-uv,target=/root/.cache/uv \
     uv sync --locked --only-group dev
-COPY downloader/music_keys.py downloader/vault.py downloader/login.py downloader/playlists.py downloader/lyrics.py downloader/catalog.py downloader/music_search.py downloader/music_release.py downloader/worker.py downloader/test_worker.py ./
+COPY downloader/music_keys.py downloader/vault.py downloader/login.py downloader/playlists.py downloader/lyrics.py downloader/catalog.py downloader/music_search.py downloader/music_release.py downloader/sources.py downloader/media.py downloader/worker.py downloader/test_sources.py downloader/test_media.py downloader/test_worker.py ./
 RUN .venv/bin/ruff check
 
 FROM source AS build
@@ -25,12 +25,12 @@ FROM base AS app
 RUN apk add --no-cache ffmpeg nodejs
 COPY --from=runtime /app/ /app/
 COPY --from=build /app/downloader_pb2.py /app/downloader_pb2_grpc.py ./
-COPY downloader/music_keys.py downloader/vault.py downloader/login.py downloader/playlists.py downloader/lyrics.py downloader/catalog.py downloader/music_search.py downloader/music_release.py downloader/worker.py ./
+COPY downloader/music_keys.py downloader/vault.py downloader/login.py downloader/playlists.py downloader/lyrics.py downloader/catalog.py downloader/music_search.py downloader/music_release.py downloader/sources.py downloader/media.py downloader/worker.py ./
 ENV PATH="/app/.venv/bin:$PATH"
 USER 65532:65532
 
 FROM app AS test
-COPY downloader/test_worker.py ./
+COPY downloader/test_sources.py downloader/test_media.py downloader/test_worker.py ./
 RUN .venv/bin/python -m unittest -q
 
 FROM app AS release

@@ -89,8 +89,8 @@ internal class PlayerTrack(
     val cacheId: String? = null,
     val cache: suspend (TrackAudio.Remote) -> Unit = {},
     val libraryId: Long? = null,
-    val previewId: String? = null,
-    val fallbackId: String? = null,
+    val previewId: RecordingRef? = null,
+    val fallbackId: RecordingRef? = null,
     val downloadId: String? = null,
     val album: LibraryAlbum? = null,
     val downloadedAlbumId: Long? = null,
@@ -186,8 +186,8 @@ internal class PlayerState(
         if (track.previewId != null) {
             return buildJsonObject {
                 put("id", id)
-                put("preview", track.previewId)
-                track.fallbackId?.let { put("fallback", it) }
+                put("preview", track.previewId.path)
+                track.fallbackId?.let { put("fallback", it.path) }
             }
         }
         if (original.size !in 1..4096 || original.any { it.libraryId == null }) return null

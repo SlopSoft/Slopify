@@ -41,7 +41,7 @@ class CatalogApiTest {
                 assertEquals(songs, api.wave())
                 assertEquals(songs, api.playlistApi.playlistTracks(8))
                 assertEquals(songs, api.playlistApi.likedSongs())
-                assertEquals(songs, api.searchLibrary("Group"))
+                assertEquals(songs, api.search.library("Group"))
                 assertEquals(songs, api.transferQueue(JsonArray(listOf(JsonPrimitive(2), JsonPrimitive(3)))))
             }
             assertEquals(

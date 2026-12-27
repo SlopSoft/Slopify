@@ -146,9 +146,7 @@ internal fun previewFromQueue(
     queue: JsonObject,
     source: JsonObject,
 ): SearchTrack {
-    val id = queue.text("preview")
-    require(onlineId.matches(id) && (id.startsWith("youtube_music/") || id.startsWith("yandex/")))
-    val fallback = queue["fallback"]?.jsonPrimitive?.content
-    require(fallback == null || (fallback.startsWith("youtube_music/") && onlineId.matches(fallback)))
-    return SearchTrack(id, source.text("title"), source.text("artist"), source.text("album"), fallback = fallback)
+    val recording = RecordingRef(queue.text("preview"))
+    val fallback = queue["fallback"]?.let { requireNotNull(fallbackRecording(it.jsonPrimitive.content)) }
+    return SearchTrack(recording, source.text("title"), source.text("artist"), source.text("album"), fallback = fallback)
 }

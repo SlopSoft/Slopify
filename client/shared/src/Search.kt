@@ -39,10 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,12 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_download
@@ -73,79 +64,6 @@ import slopsoft.slopify.resources.ic_yandex_music
 import slopsoft.slopify.resources.ic_youtube_music
 import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
 
-private suspend fun importWithRetry(add: suspend () -> LibraryAlbum): LibraryAlbum {
-    var busyDelay = 1_000L
-    var retriedFetch = false
-    while (true) {
-        try {
-            return add()
-        } catch (busy: ImportBusy) {
-            if (busyDelay > 8_000L) throw busy
-            delay(busyDelay)
-            busyDelay *= 2
-        } catch (failure: RecordingFetchFailed) {
-            if (retriedFetch) throw failure
-            retriedFetch = true
-            delay(1_000)
-        }
-    }
-}
-
-internal class SearchState(
-    val scope: CoroutineScope,
-    private val downloads: TrackDownloads = TrackDownloads(),
-) {
-    var request: Job? = null
-    val expanded = mutableStateMapOf<SearchKind, Boolean>()
-    var query by mutableStateOf("")
-    var loadingCollection by mutableStateOf(false)
-    val pending = mutableStateMapOf<String, SearchTrack>()
-    val progress = mutableStateMapOf<String, ImportProgress>()
-    var results by mutableStateOf<SearchResults?>(null)
-    var collection by mutableStateOf<SearchTrack?>(null)
-    var tracks by mutableStateOf<List<SearchTrack>?>(null)
-    val added = mutableStateMapOf<String, LibraryAlbum>()
-    var error by mutableStateOf<String?>(null)
-
-    suspend fun importTracks(
-        selection: List<SearchTrack>,
-        add: suspend (SearchTrack) -> LibraryAlbum,
-    ) {
-        val queue = selection.distinctBy { it.id }.filter { it.id !in added && it.id !in pending }
-        if (queue.isEmpty()) return
-        pending.putAll(queue.associateBy { it.id })
-        var unavailable = 0
-        var busy: ImportBusy? = null
-        try {
-            downloads.collect(queue.asFlow()) { track ->
-                if (busy != null) return@collect
-                progress[track.id] = ImportProgress()
-                try {
-                    added[track.id] = importWithRetry { add(track) }
-                } catch (failure: ImportBusy) {
-                    // Let the other active request finish before offering a retry.
-                    busy = failure
-                } catch (failure: RecordingError) {
-                    if (selection.size == 1) throw failure
-                    unavailable++
-                } finally {
-                    progress.remove(track.id)
-                }
-            }
-            busy?.let { throw it }
-            if (unavailable > 0) throw SetupError("Не удалось скачать треков: $unavailable из ${queue.size}.")
-        } finally {
-            queue.forEach { pending.remove(it.id) }
-        }
-    }
-
-    fun closeCollection() {
-        collection = null
-        tracks = null
-        error = null
-    }
-}
-
 @Composable
 internal fun Search(
     ratings: Ratings,
@@ -154,10 +72,7 @@ internal fun Search(
     albumCover: suspend (LibraryAlbum) -> ByteArray?,
     artistImages: ArtistImages,
     onArtist: (String) -> Unit,
-    searchLibrary: suspend (String) -> List<Song>,
     playSongs: (List<Song>, Int) -> Unit,
-    search: suspend (String, SearchTrack?) -> OnlineResults,
-    add: suspend (List<SearchTrack>) -> Unit,
     loadCover: suspend (SearchTrack) -> ByteArray?,
     selectedPreview: String?,
     onPlay: (SearchTrack) -> Unit,
@@ -166,60 +81,13 @@ internal fun Search(
 ) {
     val focus = LocalFocusManager.current
     val results = state.results
-    val canSearch =
-        state.query.isNotBlank() && !state.loadingCollection && (results?.loading != true || state.query.trim() != results.query)
     val thumbnails = remember { AlbumThumbnails() }
     val listState = key(results) { rememberLazyListState() }
 
-    suspend fun runRequest(action: suspend () -> Unit) {
-        state.error = null
-        try {
-            action()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: SessionExpired) {
-            onSessionExpired()
-        } catch (failure: SetupError) {
-            state.error = failure.message
-        } catch (_: Exception) {
-            state.error = "Не удалось связаться с сервером. Попробуйте ещё раз."
-        }
-    }
-
-    fun download(selection: List<SearchTrack>) {
-        state.scope.launch {
-            runRequest { add(selection) }
-        }
-    }
-
     fun submit() {
-        if (!canSearch) return
-        focus.clearFocus()
-        state.request?.cancel()
-        state.closeCollection()
-        state.expanded.clear()
-        val submitted = SearchResults(state.query.trim())
-        state.results = submitted
-        state.request =
-            state.scope.launch {
-                runRequest { submitted.load(searchLibrary) { search(it, null) } }
-            }
-    }
-
-    fun openCollection(item: SearchTrack) {
-        if (state.loadingCollection || results == null) return
-        state.loadingCollection = true
-        state.scope.launch {
-            try {
-                runRequest {
-                    val tracks = search(results.query, item).items
-                    val matches = results.online.filter { it.fallback != null }.associateBy { it.id }
-                    state.tracks = tracks.map { matches[it.id] ?: it }
-                    state.collection = item
-                }
-            } finally {
-                state.loadingCollection = false
-            }
+        if (state.canSearch) {
+            focus.clearFocus()
+            state.submit()
         }
     }
 
@@ -240,7 +108,7 @@ internal fun Search(
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 modifier = Modifier.weight(1f),
             )
-            FilledIconButton(enabled = canSearch, onClick = { submit() }, modifier = Modifier.size(52.dp)) {
+            FilledIconButton(enabled = state.canSearch, onClick = { submit() }, modifier = Modifier.size(52.dp)) {
                 Icon(painterResource(Res.drawable.ic_search), contentDescription = "Найти")
             }
         }
@@ -268,7 +136,7 @@ internal fun Search(
                     is SearchHit.Track -> playSongs(results.songs, hit.index)
                     is SearchHit.Album -> onOpen(hit.album)
                     is SearchHit.Artist -> onArtist(hit.title)
-                    is SearchHit.Online -> if (hit.kind == SearchKind.Track) onPlay(hit.item) else openCollection(hit.item)
+                    is SearchHit.Online -> if (hit.kind == SearchKind.Track) onPlay(hit.item) else state.openCollection(hit.item)
                 }
             }
             val playable = hit.kind == SearchKind.Track
@@ -292,7 +160,7 @@ internal fun Search(
                     Text(hit.subtitle, maxLines = if (playable) 1 else 2, overflow = TextOverflow.Ellipsis)
                 },
                 trailingContent = {
-                    val release = song?.album ?: online?.let { state.added[it.id] }
+                    val release = song?.album ?: online?.let { state.imports.added[it.id] }
                     if (release != null) {
                         Row {
                             IconButton(onClick = { onOpen(release) }) {
@@ -301,23 +169,24 @@ internal fun Search(
                             if (song != null) RatingMenu(ratings, song.track)
                         }
                     } else if (online != null && playable) {
-                        DownloadAction(online, state) { download(listOf(online)) }
+                        DownloadAction(online, state) { state.download(listOf(online)) }
                     }
                 },
             ) { TrackTitle(hit.title, song?.track?.providers ?: online?.providers.orEmpty()) }
         }
 
-        val collection = state.collection
-        if (collection != null) {
+        val opened = state.collection
+        if (opened != null) {
+            val collection = opened.item
             Text(collection.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (collection.artistPlaylist) Text("Плейлист артиста · ${collection.artist} · ${collection.source}")
-            val tracks = state.tracks.orEmpty()
+            val tracks = opened.tracks
             if (collection.kind == SearchKind.Album && tracks.isNotEmpty()) {
-                val count = tracks.count { it.id in state.added }
-                val downloading = tracks.any { it.id in state.pending }
+                val count = tracks.count { it.id in state.imports.added }
+                val downloading = tracks.any { it.id in state.imports.pending }
                 Button(
                     enabled = !downloading && count < tracks.size,
-                    onClick = { download(tracks) },
+                    onClick = { state.download(tracks) },
                 ) {
                     Text(
                         when {
@@ -427,14 +296,28 @@ private fun SearchPlaceholders() {
     }
 }
 
+internal val ImportProgress.fraction: Float?
+    get() = if (!processing && total > 0) (received.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
+
+internal val ImportProgress.label: String
+    get() {
+        val percent = fraction
+        return when {
+            processing -> "Обработка аудио"
+            percent != null -> "${(percent * 100).toInt()} %"
+            received > 0 -> "${received / 1024} КиБ"
+            else -> "Подготовка загрузки"
+        }
+    }
+
 @Composable
 private fun DownloadAction(
     track: SearchTrack,
     state: SearchState,
     download: () -> Unit,
 ) {
-    if (track.id in state.pending) {
-        val progress = state.progress[track.id]
+    if (track.id in state.imports.pending) {
+        val progress = state.imports.progress[track.id]
         val fraction = progress?.fraction
         Box(
             Modifier.size(48.dp).semantics { contentDescription = progress?.label ?: "В очереди" },

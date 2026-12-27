@@ -1,6 +1,10 @@
 package slopsoft.slopify
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -12,7 +16,7 @@ import kotlin.test.assertTrue
 class SearchResultsTest {
     private val album = LibraryAlbum(1, "Лето", "Море", 2026, false)
     private val song = Song(album, LibraryTrack(2, "Синее море", 1))
-    private val online = SearchTrack("yandex/1-1", "Море", "Волны", "Яндекс Музыка")
+    private val online = SearchTrack(onlineReference("yandex/1-1"), "Море", "Волны", "Яндекс Музыка")
 
     @Test
     fun combinesSourcesAndRanksExactTitlesFirst() =
@@ -28,8 +32,8 @@ class SearchResultsTest {
     @Test
     fun showsMatchesFromBothCatalogsAndRanksArtistWithAlbum() =
         runBlocking {
-            val albums = (1..5).map { SearchTrack("album/$it", "Плохие манеры", "Другой", "Яндекс Музыка") }
-            val release = SearchTrack("album/MPREb_nIXBtlD5Ypv", "Плохие манеры", "Сметана band", "YouTube Music")
+            val albums = (1..5).map { SearchTrack(onlineReference("album/$it"), "Плохие манеры", "Другой", "Яндекс Музыка") }
+            val release = SearchTrack(onlineReference("album/MPREb_nIXBtlD5Ypv"), "Плохие манеры", "Сметана band", "YouTube Music")
 
             suspend fun hits(query: String): List<SearchHit> {
                 val results = SearchResults(query)
@@ -78,4 +82,70 @@ class SearchResultsTest {
             }
         }
     }
+
+    @Test
+    fun cancellationStopsBothSourcesAndClearsLoading() =
+        runBlocking {
+            val results = SearchResults("море")
+            val library = CompletableDeferred<Unit>()
+            val network = CompletableDeferred<Unit>()
+            val job =
+                launch {
+                    results.load(
+                        {
+                            library.complete(Unit)
+                            awaitCancellation()
+                        },
+                        {
+                            network.complete(Unit)
+                            awaitCancellation()
+                        },
+                    )
+                }
+            library.await()
+            network.await()
+            job.cancelAndJoin()
+            assertFalse(results.loading)
+            assertEquals(null, results.libraryError)
+            assertEquals(null, results.onlineError)
+        }
+
+    @Test
+    fun collectionRetryKeepsFallbackAndClosesWithoutLosingResults() =
+        runBlocking {
+            val release = SearchTrack(CollectionRef("album/2"), "Album", "Artist", "Source")
+            val merged = online.copy(fallback = RecordingRef("youtube_music/abcdefghijk"))
+            var attempts = 0
+            val state =
+                SearchState(
+                    CoroutineScope(coroutineContext + Dispatchers.Unconfined),
+                    SearchImports(),
+                    searchLibrary = { listOf(song) },
+                    search = { query, ref ->
+                        assertEquals("море", query)
+                        if (ref == null) {
+                            OnlineResults(listOf(release, merged), "")
+                        } else {
+                            assertEquals(release.ref, ref)
+                            if (++attempts == 1) throw SetupError("Повторите запрос")
+                            OnlineResults(listOf(online), "")
+                        }
+                    },
+                    importTrack = { _, _ -> error("Unexpected import") },
+                    expired = { error("Session expired") },
+                    refresh = {},
+                )
+            state.query = " море "
+            state.submit()
+            val results = state.results
+            state.openCollection(release)
+            assertEquals("Повторите запрос", state.error)
+            assertFalse(state.loadingCollection)
+            state.openCollection(release)
+            assertEquals(null, state.error)
+            assertEquals(listOf(merged), state.collection?.tracks)
+            state.closeCollection()
+            assertEquals(null, state.collection)
+            assertEquals(results, state.results)
+        }
 }

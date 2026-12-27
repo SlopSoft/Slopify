@@ -21,11 +21,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal data class ImportedRecording(
-    val album: LibraryAlbum,
-    val trackId: Long?,
-)
-
 internal data class ProviderPlaylist(
     val provider: String,
     val id: String,
@@ -35,17 +30,17 @@ internal data class ProviderPlaylist(
 
 internal data class ProviderPlaylists(
     val lists: List<ProviderPlaylist>,
-    val tracks: List<String>,
+    val tracks: List<RecordingRef>,
     val unavailable: Int,
 )
 
 internal suspend fun importPlaylist(
     source: ProviderPlaylists,
-    resolve: suspend (String) -> Long?,
-    add: suspend (Long) -> Unit,
+    resolve: suspend (RecordingRef) -> CatalogTrackId?,
+    add: suspend (CatalogTrackId) -> Unit,
     progress: (Int, Int) -> Unit,
 ): Int {
-    val added = mutableSetOf<Long>()
+    val added = mutableSetOf<CatalogTrackId>()
     val tracks = source.tracks.distinct()
     for ((index, id) in tracks.withIndex()) {
         progress(index + 1, tracks.size)
@@ -74,7 +69,7 @@ internal class PlaylistImport(
     var job by mutableStateOf<Job?>(null)
         private set
 
-    suspend fun lists(provider: String) = api.providerPlaylists(provider).lists
+    suspend fun lists(provider: String) = api.search.providerPlaylists(provider).lists
 
     fun start(list: ProviderPlaylist) {
         if (job != null) return
@@ -83,18 +78,18 @@ internal class PlaylistImport(
             scope.launch {
                 var added = 0
                 try {
-                    val source = api.providerPlaylists(list.provider, list.id)
+                    val source = api.search.providerPlaylists(list.provider, list.id)
                     val total = source.tracks.size + source.unavailable
                     var playlist: Long? = null
                     importPlaylist(
                         source,
                         resolve = {
-                            downloads.downloadOne { api.importRecording(it).trackId }
+                            downloads.downloadOne { api.search.importRecording(it).trackId }
                                 ?: throw SetupError("Обновите сервер Slopify.")
                         },
                         add = {
                             val target = playlist ?: api.playlistApi.change(PlaylistCommand.Create(list.name)).also { playlist = it }
-                            api.playlistApi.change(PlaylistCommand.Add(target, it))
+                            api.playlistApi.change(PlaylistCommand.Add(target, it.value))
                             added++
                         },
                         progress = { index, count -> message = "«${list.name}» · Трек $index из $count" },

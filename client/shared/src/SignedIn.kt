@@ -84,7 +84,6 @@ internal fun SignedIn(
         }
     RatingError(ratings)
     val trackDownloads = remember { TrackDownloads() }
-    val search = remember { SearchState(scope, trackDownloads) }
     val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
     val removal = remember { DownloadRemoval(scope, storage) }
     val screenState = rememberSaveableStateHolder()
@@ -92,6 +91,19 @@ internal fun SignedIn(
     var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
     var adding by remember { mutableStateOf<LibraryTrack?>(null) }
     val catalog = remember(api) { CatalogState(api::albums, onSessionExpired) }
+    val search =
+        remember(api) {
+            val remote = api.search
+            SearchState(
+                scope,
+                SearchImports(trackDownloads),
+                remote::library,
+                remote::online,
+                remote::importTrack,
+                onSessionExpired,
+                catalog::refresh,
+            )
+        }
     val albums = catalog.albums
     val playlistImport =
         remember(api) {
@@ -145,12 +157,12 @@ internal fun SignedIn(
             title = track.title,
             artist = track.artist,
             collection = track.source,
-            previewId = track.id,
+            previewId = track.ref as RecordingRef,
             fallbackId = track.fallback,
-            cover = { api.searchCover(track) },
+            cover = { api.search.cover(track) },
             load = { file, progress ->
                 storage.loadPreview(checkNotNull(file)) { write ->
-                    api.downloadSearchAudio(track, progress, write)
+                    api.search.downloadPreview(track, progress, write)
                 }
             },
         )
@@ -336,21 +348,13 @@ internal fun SignedIn(
                             albumCover = ::albumCover,
                             artistImages = artistImages,
                             onArtist = { openLibrary(LibraryRoute.Artist(it)) },
-                            searchLibrary = { api.searchLibrary(it) },
                             playSongs = { songs, index -> playSongs(songs, index) },
-                            search = { query, collection -> api.search(query, collection) },
-                            add = { selection ->
-                                val before = search.added.size
-                                try {
-                                    search.importTracks(selection) { track ->
-                                        api.importTrack(track) { search.progress[track.id] = it }
-                                    }
-                                } finally {
-                                    if (search.added.size > before) catalog.refresh()
-                                }
-                            },
-                            loadCover = { api.searchCover(it) },
-                            selectedPreview = player.request?.track?.previewId,
+                            loadCover = { api.search.cover(it) },
+                            selectedPreview =
+                                player.request
+                                    ?.track
+                                    ?.previewId
+                                    ?.path,
                             onPlay = { track ->
                                 player.play(previewTrack(track))
                             },

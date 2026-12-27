@@ -8,7 +8,6 @@ import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
-import io.ktor.client.request.preparePut
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
@@ -17,91 +16,18 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.contentType
-import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
-import io.ktor.utils.io.readLineStrict
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
-
-private const val MAX_PREVIEW_BYTES = 52 * 1024 * 1024
-
-internal enum class SearchKind(
-    val label: String,
-) {
-    Track("Треки"),
-    Album("Альбомы"),
-    Artist("Артисты"),
-}
-
-internal data class OnlineResults(
-    val items: List<SearchTrack>,
-    val unavailable: String,
-)
-
-internal data class SearchTrack(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val source: String,
-    val album: String = "",
-    val coverUrl: String = "",
-    val fallback: String? = null,
-) {
-    val artistPlaylist = id.startsWith("album/VLPL")
-
-    val providers =
-        buildSet {
-            if (id.startsWith("yandex/")) add("yandex_music")
-            if (id.startsWith("youtube_music/") || fallback != null) add("youtube_music")
-        }
-
-    val kind =
-        when (id.substringBefore('/')) {
-            "artist" -> SearchKind.Artist
-            "album" -> SearchKind.Album
-            else -> SearchKind.Track
-        }
-}
-
-internal fun onlineResults(body: String): OnlineResults {
-    val root = Json.parseToJsonElement(body).jsonObject
-    val items =
-        root.getValue("results").jsonArray.map { element ->
-            val item = element.jsonObject
-
-            fun field(name: String) = item[name]?.jsonPrimitive?.content.orEmpty()
-            val id = field("id")
-            require(onlineId.matches(id))
-            SearchTrack(
-                id,
-                field("title"),
-                field("artist"),
-                field("source"),
-                field("album"),
-                field("cover_url"),
-                field("fallback").takeIf { id.startsWith("yandex/") && it.startsWith("youtube_music/") && onlineId.matches(it) },
-            )
-        }
-    return OnlineResults(items, root.getValue("unavailable").jsonPrimitive.content)
-}
-
-internal val onlineId =
-    Regex(
-        "youtube_music/[A-Za-z0-9_-]{11}|yandex/[0-9]{1,32}-[0-9]{1,32}|(artist|album)/[0-9]{1,32}|" +
-            "artist/UC[A-Za-z0-9_-]{22}|album/MPRE[A-Za-z0-9_-]{1,60}|album/VLPL[A-Za-z0-9_-]{32}",
-    )
-private val yandexCover = Regex("https://(avatars|music-avatars[.]music)[.]yandex[.]net/get-music-content/[a-zA-Z0-9._/-]+/600x600")
 
 internal sealed interface TrackAudio {
     data class Local(
@@ -123,43 +49,6 @@ internal sealed interface TrackAudio {
             count: Int,
         ): ByteArray = cachedFile?.readRange(start, count) ?: read(start, count)
     }
-}
-
-internal open class RecordingError(
-    message: String,
-) : SetupError(message)
-
-internal class TrackUnavailable : RecordingError("Полная версия трека недоступна.")
-
-internal class ImportBusy : SetupError("Сервер занят. Попробуйте ещё раз чуть позже.")
-
-internal class RecordingFetchFailed : RecordingError("Сервис сейчас недоступен.")
-
-internal suspend fun <T> SearchTrack.withFallback(action: suspend (String) -> T): T {
-    for (candidate in listOfNotNull(id, fallback)) {
-        try {
-            return action(candidate)
-        } catch (_: TrackUnavailable) {
-            continue
-        }
-    }
-    throw TrackUnavailable()
-}
-
-internal data class ImportProgress(
-    val received: Long = 0,
-    val total: Long = 0,
-    val processing: Boolean = false,
-) {
-    val fraction = if (!processing && total > 0) (received.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
-
-    val label =
-        when {
-            processing -> "Обработка аудио"
-            fraction != null -> "${(fraction * 100).toInt()} %"
-            received > 0 -> "${received / 1024} КиБ"
-            else -> "Подготовка загрузки"
-        }
 }
 
 internal class SessionApi(
@@ -243,209 +132,15 @@ internal class SessionApi(
 
     suspend fun albums(): List<LibraryAlbum> = client.libraryResponse(endpoint, token, "/library/albums").map { album(it.jsonObject) }
 
+    val search = SearchApi(client, endpoint, token, ::cover)
     val playlistApi = PlaylistApi(client, endpoint, token)
     val ratings = RatingsApi(client, endpoint, token)
 
     suspend fun wave(): List<Song> = client.libraryResponse(endpoint, token, "/library/wave").map { song(it.jsonObject) }
 
-    suspend fun searchLibrary(query: String): List<Song> =
-        Json.parseToJsonElement(searchResults("/library/search", query)).jsonArray.map { song(it.jsonObject) }
-
-    suspend fun search(
-        query: String,
-        collection: SearchTrack?,
-    ): OnlineResults {
-        val kind = collection?.id?.substringBefore('/') ?: "all"
-        val value = collection?.id?.substringAfter('/') ?: query
-        return onlineResults(searchResults("/search/online", value, kind))
-    }
-
-    private suspend fun searchResults(
-        path: String,
-        query: String,
-        kind: String? = null,
-    ): String {
-        val fields =
-            buildJsonObject {
-                put("query", query)
-                if (kind != null) put("kind", kind)
-                if (kind == "all") put("artist_playlists", "true")
-            }
-        val response =
-            client.post(apiEndpoint(endpoint, path)) {
-                bearerAuth(token)
-                contentType(ContentType.Application.Json)
-                setBody(fields.toString())
-            }
-        return when (response.sessionStatus) {
-            HttpStatusCode.OK -> response.bodyAsText()
-            HttpStatusCode.NotFound -> throw SetupError("Поиск на этом сервере недоступен.")
-            else -> throw importError(response.sessionStatus)
-        }
-    }
-
-    suspend fun providerPlaylists(
-        provider: String,
-        playlist: String = "",
-    ): ProviderPlaylists {
-        val lists = mutableListOf<ProviderPlaylist>()
-        val tracks = mutableListOf<String>()
-        val pages = mutableSetOf<String>()
-        var page = ""
-        var unavailable = 0
-        do {
-            if (!pages.add(page) || pages.size > 200) throw SetupError("Не удалось получить весь список.")
-            val body =
-                buildJsonObject {
-                    put("provider", provider)
-                    put("playlist", playlist)
-                    put("page", page)
-                }
-            val response =
-                client.post(apiEndpoint(endpoint, "/me/playlists")) {
-                    bearerAuth(token)
-                    contentType(ContentType.Application.Json)
-                    setBody(body.toString())
-                }
-            if (response.sessionStatus.value == 428) throw SetupError("Подключите сервис в настройках.")
-            if (response.sessionStatus != HttpStatusCode.OK) throw importError(response.sessionStatus)
-            val data = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            for (entry in data.getValue("playlists").jsonArray) {
-                val fields = entry.jsonObject
-                lists +=
-                    ProviderPlaylist(
-                        provider,
-                        fields.getValue("id").jsonPrimitive.content,
-                        fields
-                            .getValue("name")
-                            .jsonPrimitive.content
-                            .filterNot { it.isISOControl() }
-                            .trim()
-                            .ifBlank { "Плейлист" },
-                        fields.getValue("count").jsonPrimitive.int,
-                    )
-            }
-            for (entry in data.getValue("tracks").jsonArray) {
-                val id = entry.jsonPrimitive.content
-                require(onlineId.matches(id) && (id.startsWith("youtube_music/") || id.startsWith("yandex/")))
-                tracks += id
-            }
-            unavailable += data.getValue("unavailable").jsonPrimitive.int
-            page = data.getValue("next").jsonPrimitive.content
-        } while (page.isNotEmpty())
-        return ProviderPlaylists(lists, tracks, unavailable)
-    }
-
-    suspend fun importTrack(
-        track: SearchTrack,
-        onProgress: (ImportProgress) -> Unit,
-    ): LibraryAlbum = track.withFallback { id -> importRecording(id, onProgress).album }
-
-    suspend fun importRecording(
-        id: String,
-        onProgress: (ImportProgress) -> Unit = {},
-    ): ImportedRecording {
-        onProgress(ImportProgress())
-        return client
-            .preparePut(apiEndpoint(endpoint, "/library/imports/$id")) {
-                bearerAuth(token)
-                importTimeout()
-            }.execute { response ->
-                when (response.sessionStatus) {
-                    HttpStatusCode.OK -> readImport(response.bodyAsChannel(), onProgress)
-                    HttpStatusCode.NotFound -> throw TrackUnavailable()
-                    else -> throw importError(response.sessionStatus)
-                }
-            }
-    }
-
-    private suspend fun readImport(
-        channel: ByteReadChannel,
-        onProgress: (ImportProgress) -> Unit,
-    ): ImportedRecording {
-        while (true) {
-            val line = channel.readLineStrict(16_384) ?: throw SetupError("Загрузка прервалась.")
-            val event = Json.parseToJsonElement(line).jsonObject
-            event["album"]?.let { return ImportedRecording(album(it.jsonObject), event["track_id"]?.jsonPrimitive?.long) }
-            event["error"]?.let {
-                val status = HttpStatusCode.fromValue(it.jsonPrimitive.int)
-                if (status == HttpStatusCode.NotFound) throw TrackUnavailable()
-                throw importError(status)
-            }
-            onProgress(
-                ImportProgress(
-                    event.getValue("received").jsonPrimitive.long,
-                    event.getValue("total").jsonPrimitive.long,
-                    event.getValue("processing").jsonPrimitive.boolean,
-                ),
-            )
-        }
-    }
-
-    suspend fun downloadSearchAudio(
-        track: SearchTrack,
-        progress: DownloadProgress,
-        write: (ByteArray, Int) -> Unit,
-    ) = track.withFallback { id ->
-        client
-            .prepareGet(apiEndpoint(endpoint, "/search/$id/audio")) {
-                bearerAuth(token)
-                importTimeout()
-            }.execute { response ->
-                when (response.sessionStatus) {
-                    HttpStatusCode.OK -> Unit
-                    HttpStatusCode.NotFound -> throw TrackUnavailable()
-                    else -> throw importError(response.sessionStatus)
-                }
-                val channel = response.bodyAsChannel()
-                val buffer = ByteArray(64 * 1024)
-                val size = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L
-                if (size > MAX_PREVIEW_BYTES) throw SetupError("Аудиофайл слишком большой.")
-                var total = 0
-                progress.update(0, size)
-                while (true) {
-                    val count = channel.readAvailable(buffer, 0, buffer.size)
-                    if (count < 0) break
-                    total += count
-                    if (total > MAX_PREVIEW_BYTES) throw SetupError("Аудиофайл слишком большой.")
-                    write(buffer, count)
-                    progress.update(total.toLong(), size)
-                }
-                if (size > 0 && total.toLong() != size) throw SetupError("Загрузка аудиофайла прервалась.")
-                if (total == 0) throw SetupError("Аудиофайл недоступен.")
-            }
-    }
-
-    private fun importError(status: HttpStatusCode): Exception =
-        when (status) {
-            HttpStatusCode.Unauthorized -> SessionExpired()
-            HttpStatusCode.Conflict -> RecordingError("В библиотеке уже есть релиз с таким названием, исполнителем и годом.")
-            HttpStatusCode.TooManyRequests -> ImportBusy()
-            HttpStatusCode.BadGateway -> RecordingFetchFailed()
-            HttpStatusCode.ServiceUnavailable -> SetupError("Сервис сейчас недоступен.")
-            HttpStatusCode.GatewayTimeout -> SetupError("Сервер не успел обработать запрос. Попробуйте ещё раз.")
-            else -> SetupError("Не удалось обработать запрос. HTTP ${status.value}.")
-        }
-
     suspend fun cover(albumId: Long): ByteArray? = cover("/library/albums/$albumId/cover")
 
     suspend fun artistPhoto(artistId: Long): ByteArray? = cover("/library/artists/$artistId/photo")
-
-    suspend fun searchCover(track: SearchTrack): ByteArray? {
-        if (track.id.startsWith("youtube_music/") ||
-            track.id.startsWith("album/MPRE") ||
-            track.artistPlaylist ||
-            (track.kind == SearchKind.Artist && track.coverUrl.isEmpty())
-        ) {
-            return cover("/search/${track.id}/cover")
-        }
-        if (!yandexCover.matches(track.coverUrl)) return null
-        return client.prepareGet(track.coverUrl).execute { response ->
-            val length = response.headers[HttpHeaders.ContentLength]?.toIntOrNull()
-            if (response.status != HttpStatusCode.OK || length == null || length !in 1..MAX_COVER_BYTES) return@execute null
-            response.bodyAsChannel().readByteArray(length)
-        }
-    }
 
     private suspend fun cover(path: String): ByteArray? =
         client

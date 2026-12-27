@@ -86,13 +86,6 @@ internal fun ArtistLine(
     }
 }
 
-internal class SavingTrack(
-    val id: Long,
-    val artist: String? = null,
-) {
-    val progress = DownloadProgress()
-}
-
 internal class ArtistImages(
     albums: List<LibraryAlbum>,
     private val loadPhoto: suspend (Long) -> ByteArray?,

@@ -30,7 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,11 +47,8 @@ import androidx.compose.ui.unit.sp
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.painterResource
 import slopsoft.slopify.resources.Res
 import slopsoft.slopify.resources.ic_back
@@ -110,9 +106,20 @@ internal fun SignedIn(
             PlaylistImport(scope, api, trackDownloads, onSessionExpired) { catalog.refresh() }
         }
     var savedArtists by remember(catalog.revision) { mutableStateOf(emptySet<String>()) }
-    val saving = remember { mutableStateListOf<SavingTrack>() }
-    val reloadDownloads = remember { Mutex() }
-    var downloadError by remember { mutableStateOf<String?>(null) }
+    val saves =
+        remember(api, username) {
+            SaveTracks(
+                scope,
+                trackDownloads,
+                storage,
+                { storage.trackId(endpoint, username, it) },
+                api::audio,
+                api::download,
+                api::lyrics,
+                onDownloadsChanged,
+                onSessionExpired,
+            )
+        }
     val savedIds = remember(downloads) { downloads.mapTo(mutableSetOf()) { it.id } }
 
     fun isSaved(track: LibraryTrack) = storage.trackId(endpoint, username, track.id) in savedIds
@@ -235,51 +242,6 @@ internal fun SignedIn(
         tab = AppTab.Library
     }
 
-    fun save(
-        songs: Flow<Song>,
-        downloadArtist: String? = null,
-    ) {
-        downloadError = null
-        scope.launch {
-            try {
-                try {
-                    trackDownloads.collect(songs) { (release, track) ->
-                        val id = storage.trackId(endpoint, username, track.id)
-                        if (id in savedIds || saving.any { it.id == track.id }) return@collect
-                        val current = SavingTrack(track.id, downloadArtist)
-                        saving.add(current)
-                        try {
-                            val audio = api.audio(track.id)
-                            storage.save(id, release, track, audio) { write -> api.download(audio, write, current.progress) }
-                            try {
-                                storage.offline.lyrics(id) { api.lyrics(track.id) }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (expired: SessionExpired) {
-                                throw expired
-                            } catch (_: Exception) {
-                                // Keep the downloaded audio. Opening the lyrics can retry later.
-                            }
-                        } finally {
-                            saving.remove(current)
-                        }
-                    }
-                } finally {
-                    reloadDownloads.withLock { onDownloadsChanged(storage.offline.downloads()) }
-                }
-                if (downloadArtist != null) savedArtists += downloadArtist
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpired) {
-                onSessionExpired()
-            } catch (failure: SetupError) {
-                downloadError = failure.message
-            } catch (_: Exception) {
-                downloadError = "Не удалось сохранить трек на устройстве."
-            }
-        }
-    }
-
     LaunchedEffect(catalog.revision, catalog.photoRevision) { catalog.reload() }
 
     val localSuggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack(::belongsToAccount) }
@@ -380,9 +342,9 @@ internal fun SignedIn(
                                     loadCover = ::albumCover,
                                     isSaved = ::isSaved,
                                     onPlay = { songs, index -> playSongs(songs, index) },
-                                    onSave = { save(it.asFlow()) },
-                                    saving = saving,
-                                    downloadError = downloadError,
+                                    onSave = { saves.save(it.asFlow(), savedIds) },
+                                    saving = saves.saving,
+                                    downloadError = saves.error,
                                     onSessionExpired = onSessionExpired,
                                 )
                             }
@@ -421,9 +383,9 @@ internal fun SignedIn(
                                     loadTracks = { api.tracks(selectedAlbum.id) },
                                     loadCover = { albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,
-                                    saving = saving,
-                                    downloadError = downloadError,
-                                    onSave = { save(it.asFlow()) },
+                                    saving = saves.saving,
+                                    downloadError = saves.error,
+                                    onSave = { saves.save(it.asFlow(), savedIds) },
                                     onAdd = { adding = it },
                                     onPlay = { tracks, index -> player.start(tracks.map { albumTrack(selectedAlbum, it) }, index) },
                                     onSessionExpired = onSessionExpired,
@@ -448,11 +410,11 @@ internal fun SignedIn(
                                     waveLoading = wave.loading,
                                     waveError = wave.error,
                                     onDownloads = { route = LibraryRoute.Downloads() },
-                                    saving = saving,
+                                    saving = saves.saving,
                                     artistSaved = artist in savedArtists,
-                                    downloadError = downloadError,
+                                    downloadError = saves.error,
                                     onSaveArtist = { name, releases ->
-                                        save(releases.artistSongs(name) { api.tracks(it) }, name)
+                                        saves.save(releases.artistSongs(name) { api.tracks(it) }, savedIds, name) { savedArtists += name }
                                     },
                                 )
                             }

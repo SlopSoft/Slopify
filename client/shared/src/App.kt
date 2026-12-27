@@ -104,7 +104,7 @@ fun App(
         storage.loadPlaybackSettings()
     }
     LaunchedEffect(storage, offline, step) {
-        downloads = storage.downloads()
+        downloads = storage.offline.downloads()
     }
 
     LaunchedEffect(access) { access.restore() }

@@ -84,8 +84,8 @@ internal fun SignedIn(
         }
     RatingError(ratings)
     val trackDownloads = remember { TrackDownloads() }
-    val thumbnails = remember(endpoint, username, storage.coverGeneration) { AlbumThumbnails() }
-    val removal = remember { DownloadRemoval(scope, storage) }
+    val thumbnails = remember(endpoint, username, storage.cache.coverGeneration) { AlbumThumbnails() }
+    val removal = remember { DownloadRemoval(scope, storage.offline) }
     val screenState = rememberSaveableStateHolder()
     var tab by remember { mutableStateOf(AppTab.Library) }
     var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
@@ -125,7 +125,7 @@ internal fun SignedIn(
 
     suspend fun albumCover(release: LibraryAlbum): ByteArray? {
         if (!release.hasCover) return null
-        return storage.albumCover(endpoint, username, release.id, release.revision) { api.cover(release.id) }
+        return storage.cache.albumCover(endpoint, username, release.id, release.revision) { api.cover(release.id) }
     }
 
     val artistImages =
@@ -148,7 +148,7 @@ internal fun SignedIn(
             cacheId = id,
             load = { _, _ -> api.audio(track.id) },
             cover = { albumCover(release) },
-            cache = { storage.cache(id, it, api) },
+            cache = { storage.cache.store(id, it) { write -> api.download(it, write) } },
         )
     }
 
@@ -161,7 +161,7 @@ internal fun SignedIn(
             fallbackId = track.fallback,
             cover = { api.search.cover(track) },
             load = { file, progress ->
-                storage.loadPreview(checkNotNull(file)) { write ->
+                storage.previews.load(checkNotNull(file)) { write ->
                     api.search.downloadPreview(track, progress, write)
                 }
             },
@@ -250,9 +250,9 @@ internal fun SignedIn(
                         saving.add(current)
                         try {
                             val audio = api.audio(track.id)
-                            storage.save(id, release, track, audio, api, current.progress)
+                            storage.save(id, release, track, audio) { write -> api.download(audio, write, current.progress) }
                             try {
-                                storage.lyrics(id) { api.lyrics(track.id) }
+                                storage.offline.lyrics(id) { api.lyrics(track.id) }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (expired: SessionExpired) {
@@ -265,7 +265,7 @@ internal fun SignedIn(
                         }
                     }
                 } finally {
-                    reloadDownloads.withLock { onDownloadsChanged(storage.downloads()) }
+                    reloadDownloads.withLock { onDownloadsChanged(storage.offline.downloads()) }
                 }
                 if (downloadArtist != null) savedArtists += downloadArtist
             } catch (cancelled: CancellationException) {
@@ -302,9 +302,9 @@ internal fun SignedIn(
         loadLyrics = { track ->
             val id = track.libraryId
             if (id != null) {
-                storage.lyrics(storage.trackId(endpoint, username, id)) { api.lyrics(id) }
+                storage.offline.lyrics(storage.trackId(endpoint, username, id)) { api.lyrics(id) }
             } else {
-                track.downloadId?.let { storage.lyrics(it) }
+                track.downloadId?.let { storage.offline.lyrics(it) }
             }
         },
         suggestedTrack = player.waveSuggestion ?: localSuggestion.takeIf { wave.unavailable },
@@ -518,7 +518,7 @@ internal fun GuestDownloads(
 ) {
     val player = remember { PlayerState() }
     val scope = rememberCoroutineScope()
-    val removal = remember { DownloadRemoval(scope, storage) }
+    val removal = remember { DownloadRemoval(scope, storage.offline) }
     val suggestion = remember(downloads) { downloads.randomOrNull()?.playerTrack() }
     var page by remember { mutableStateOf<DownloadPage?>(null) }
     val back: () -> Unit = { if (page == null) onBack() else page = null }
@@ -755,7 +755,7 @@ private fun LyricsSettings(storage: AppStorage) {
 
 @Composable
 private fun CacheSettings(storage: AppStorage) {
-    val size by storage.cacheSize.collectAsState(initial = null)
+    val size by storage.cache.size.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     var clearing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
@@ -783,7 +783,7 @@ private fun CacheSettings(storage: AppStorage) {
             }
             Box {
                 TextButton(onClick = { selecting = true }, enabled = !clearing && !saving) {
-                    Text("Общий лимит кеша · ${cacheSizeLabel(storage.cacheLimit)}")
+                    Text("Общий лимит кеша · ${cacheSizeLabel(storage.cache.limit)}")
                 }
                 DropdownMenu(expanded = selecting, onDismissRequest = { selecting = false }) {
                     cacheLimits.forEach { limit ->
@@ -795,7 +795,7 @@ private fun CacheSettings(storage: AppStorage) {
                                 limitFailed = false
                                 scope.launch {
                                     try {
-                                        storage.saveCacheLimit(limit)
+                                        storage.cache.saveLimit(limit)
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (_: Exception) {
@@ -821,7 +821,7 @@ private fun CacheSettings(storage: AppStorage) {
                     failed = false
                     scope.launch {
                         try {
-                            storage.clearCache()
+                            storage.cache.clear()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {

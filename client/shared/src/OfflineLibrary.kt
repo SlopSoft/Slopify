@@ -34,7 +34,7 @@ import slopsoft.slopify.resources.ic_play
 
 internal class DownloadRemoval(
     private val scope: CoroutineScope,
-    private val storage: AppStorage,
+    private val offline: OfflineTracks,
 ) {
     var removing by mutableStateOf(false)
         private set
@@ -50,7 +50,7 @@ internal class DownloadRemoval(
         error = null
         scope.launch {
             try {
-                storage.removeDownload(id)
+                offline.removeDownload(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -58,7 +58,7 @@ internal class DownloadRemoval(
             } finally {
                 removing = false
             }
-            onChange(storage.downloads())
+            onChange(offline.downloads())
         }
     }
 }

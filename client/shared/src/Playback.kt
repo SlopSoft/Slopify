@@ -443,7 +443,7 @@ internal class BufferedTrack(
             }
         if (source is TrackAudio.Local) return source
         check(source is TrackAudio.Remote)
-        return storage.cached(checkNotNull(track.cacheId), source) ?: source
+        return storage.cache.cached(checkNotNull(track.cacheId), source) ?: source
     }
 
     suspend fun prefetch() {
@@ -490,10 +490,10 @@ private fun rememberSlot(
     standby: Boolean,
     onSessionExpired: () -> Unit,
 ): PlaybackSlot {
-    val slot = remember { PlaybackSlot(createPlayback(storage.cacheLimit)) }
+    val slot = remember { PlaybackSlot(createPlayback(storage.cache.limit)) }
     val playback = slot.playback
     val track = request.track
-    val file = remember { track.previewId?.let { storage.previewFile() } }
+    val file = remember { track.previewId?.let { storage.previews.create() } }
     val expireSession by rememberUpdatedState(onSessionExpired)
     DisposableEffect(playback) {
         onDispose {

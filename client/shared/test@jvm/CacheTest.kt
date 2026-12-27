@@ -27,43 +27,43 @@ class CacheTest {
     private fun withStorage(test: suspend (AppStorage, File) -> Unit) {
         val root = createTempDirectory("slopify-cache").toFile()
         try {
-            runBlocking { test(storage(root), root) }
+            runBlocking { test(openStorage(root), root) }
         } finally {
             root.deleteRecursively()
         }
     }
 
-    private fun storage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
+    private fun openStorage(root: File) = AppStorage(AppFile(root.resolve("data")), AppFile(root.resolve("cache")), DesktopSessionVault)
 
     @Test
     fun sharedLimitPersistsAndShrinkingItEvictsOldestFiles() =
-        withStorage { settings, root ->
+        withStorage { storage, root ->
             val mib = 1024L * 1024
-            settings.loadPlaybackSettings()
-            assertEquals(1024 * mib, settings.cacheLimit)
+            storage.loadPlaybackSettings()
+            assertEquals(1024 * mib, storage.cache.limit)
             val dir = root.resolve("cache/audio").apply { mkdirs() }
             val oldest = dir.resolve("old.mp3")
             val recent = dir.resolve("recent.mp3")
             for (file in listOf(oldest, recent)) RandomAccessFile(file, "rw").use { it.setLength(80 * mib) }
             assertTrue(oldest.setLastModified(1000L))
             val preview = dir.resolve("preview-current.mp3").apply { writeText("playing") }
-            settings.albumCover(endpoint, "user", 1) { cover }
-            settings.saveCacheLimit(128 * mib)
-            assertEquals(CacheSize(80 * mib, cover.size.toLong()), settings.cacheSize.first())
+            storage.cache.albumCover(endpoint, "user", 1) { cover }
+            storage.cache.saveLimit(128 * mib)
+            assertEquals(CacheSize(80 * mib, cover.size.toLong()), storage.cache.size.first())
             assertTrue(recent.exists() && !oldest.exists())
             assertEquals("playing", preview.readText())
-            val restored = storage(root)
+            val restored = openStorage(root)
             restored.loadPlaybackSettings()
-            assertEquals(128 * mib, restored.cacheLimit)
-            restored.saveCacheLimit(8 * 1024 * mib)
-            settings.loadPlaybackSettings()
-            assertEquals(8 * 1024 * mib, settings.cacheLimit)
+            assertEquals(128 * mib, restored.cache.limit)
+            restored.cache.saveLimit(8 * 1024 * mib)
+            storage.loadPlaybackSettings()
+            assertEquals(8 * 1024 * mib, storage.cache.limit)
             root.resolve("data/cache-settings.json").writeText("""{"audioBytes":268435456}""")
-            settings.loadPlaybackSettings()
-            assertEquals(256 * mib, settings.cacheLimit)
+            storage.loadPlaybackSettings()
+            assertEquals(256 * mib, storage.cache.limit)
             root.resolve("data/cache-settings.json").writeText("""{"totalBytes":-1}""")
-            settings.loadPlaybackSettings()
-            assertEquals(1024 * mib, settings.cacheLimit)
+            storage.loadPlaybackSettings()
+            assertEquals(1024 * mib, storage.cache.limit)
         }
 
     @Test
@@ -96,7 +96,7 @@ class CacheTest {
                                 loads++
                                 TrackAudio.Remote(url, "token", payload.size.toLong(), "revision") { _, _ -> byteArrayOf(42) }
                             },
-                            cache = { storage.cache("$id", it, api) },
+                            cache = { storage.cache.store("$id", it) { write -> api.download(it, write) } },
                         )
                     }
                 player.start(songs, 2)
@@ -105,14 +105,19 @@ class CacheTest {
                 for (entry in entries) entry.prefetch()
                 server.stop(0)
                 assertEquals(listOf("/3", "/4", "/2"), requests)
-                assertEquals(3L * payload.size, storage.cacheSize.first().audio)
+                assertEquals(
+                    3L * payload.size,
+                    storage.cache.size
+                        .first()
+                        .audio,
+                )
                 for (entry in entries) {
                     val local = entry.audio() as TrackAudio.Local
                     assertContentEquals(payload, File(local.path).readBytes())
                 }
                 assertEquals(3, loads)
                 assertContentEquals(payload.copyOfRange(120_000, 120_010), active.readBuffered(120_000, 10))
-                storage.clearCache()
+                storage.cache.clear()
                 assertEquals(active, entries.first().audio())
                 assertContentEquals(byteArrayOf(42), active.readBuffered(0, 1))
             } finally {
@@ -123,17 +128,17 @@ class CacheTest {
 
     @Test
     fun keepsLyricsOnlyWithDownloads() =
-        withStorage { settings, root ->
+        withStorage { storage, root ->
             val text = """{"duration":120,"synced":false,"text":"Verse"}"""
-            assertEquals(text, settings.lyrics("one") { text })
-            assertNull(settings.lyrics("one"))
+            assertEquals(text, storage.offline.lyrics("one") { text })
+            assertNull(storage.offline.lyrics("one"))
             val downloads = root.resolve("data/downloads")
             downloads.mkdirs()
             downloads.resolve("one.json").writeText("{}")
-            assertEquals(text, settings.lyrics("one") { text })
-            assertEquals(text, storage(root).lyrics("one") { error("Offline") })
-            settings.removeDownload("one")
-            assertNull(settings.lyrics("one"))
+            assertEquals(text, storage.offline.lyrics("one") { text })
+            assertEquals(text, openStorage(root).offline.lyrics("one") { error("Offline") })
+            storage.offline.removeDownload("one")
+            assertNull(storage.offline.lyrics("one"))
         }
 
     @Test
@@ -143,7 +148,7 @@ class CacheTest {
             assertEquals(LyricsPreferences(100, true), storage.settings.lyricsPreferences)
             storage.settings.saveLyricsPreferences(LyricsPreferences(130, false))
             storage.settings.saveCrossfade(3)
-            val restored = storage(root)
+            val restored = openStorage(root)
             restored.loadPlaybackSettings()
             assertEquals(LyricsPreferences(130, false), restored.settings.lyricsPreferences)
             root.resolve("data/lyrics-settings.json").writeText("""{"fontPercent":999,"centered":"invalid"}""")
@@ -158,7 +163,7 @@ class CacheTest {
             storage.loadPlaybackSettings()
             assertEquals(1, storage.settings.crossfadeSeconds)
             storage.settings.saveCrossfade(0)
-            val restored = storage(root)
+            val restored = openStorage(root)
             restored.loadPlaybackSettings()
             assertEquals(0, restored.settings.crossfadeSeconds)
             root.resolve("data/playback.json").writeText("""{"crossfadeSeconds":99}""")
@@ -195,9 +200,9 @@ class CacheTest {
                     val audio = TrackAudio.Remote(url, "token", 1, null) { _, _ -> error("Unexpected range request") }
                     val artists = if (id == 2) listOf("Artist", "Guest, Jr.") else emptyList()
                     val track = LibraryTrack(id.toLong(), "Track $id", id, artists = artists)
-                    storage.save("$id", album, track, audio, api, DownloadProgress())
+                    storage.save("$id", album, track, audio) { write -> api.download(audio, write, DownloadProgress()) }
                 }
-                val downloads = storage.downloads()
+                val downloads = storage.offline.downloads()
                 assertEquals(listOf("1", "2"), downloads.map { it.id })
                 assertEquals(listOf("Artist"), downloads.map { it.artist }.distinct())
                 assertEquals(listOf("Artist", "Guest, Jr."), downloads.last().track.artists)
@@ -211,23 +216,23 @@ class CacheTest {
 
     @Test
     fun coversPersistAndAreScopedToServerUserAndAlbum() =
-        withStorage { cache, root ->
-            cache.albumCover(endpoint, "user", 1) { cover }
-            val reopened = storage(root)
-            assertContentEquals(cover, reopened.albumCover(endpoint, "user", 1) { error("Unexpected request") })
-            assertNull(reopened.albumCover(endpoint, "other", 1) { null })
-            assertNull(reopened.albumCover(endpoint, "user", 2) { null })
-            assertNull(reopened.albumCover(Url("https://other.example.org/setup"), "user", 1) { null })
+        withStorage { storage, root ->
+            storage.cache.albumCover(endpoint, "user", 1) { cover }
+            val reopened = openStorage(root)
+            assertContentEquals(cover, reopened.cache.albumCover(endpoint, "user", 1) { error("Unexpected request") })
+            assertNull(reopened.cache.albumCover(endpoint, "other", 1) { null })
+            assertNull(reopened.cache.albumCover(endpoint, "user", 2) { null })
+            assertNull(reopened.cache.albumCover(Url("https://other.example.org/setup"), "user", 1) { null })
             val file = root.resolve("cache/covers").listFiles()!!.single()
             assertTrue(file.setLastModified(1L))
             val updated = byteArrayOf(4, 5)
-            assertContentEquals(updated, reopened.albumCover(endpoint, "user", 1) { updated })
-            assertEquals(CacheSize(0, 2), reopened.cacheSize.first())
+            assertContentEquals(updated, reopened.cache.albumCover(endpoint, "user", 1) { updated })
+            assertEquals(CacheSize(0, 2), reopened.cache.size.first())
         }
 
     @Test
     fun coversCanExceedFormerLimitAndEvictAnOlderTrack() =
-        withStorage { cache, root ->
+        withStorage { storage, root ->
             val mib = 1024L * 1024
             val dir = root.resolve("cache/covers").apply { mkdirs() }
             repeat(17) { index ->
@@ -236,24 +241,29 @@ class CacheTest {
             val track = root.resolve("cache/audio").apply { mkdirs() }.resolve("old.mp3")
             RandomAccessFile(track, "rw").use { it.setLength(60 * mib) }
             assertTrue(track.setLastModified(1000L))
-            cache.saveCacheLimit(128 * mib)
-            assertEquals(128 * mib, cache.cacheSize.first().total)
-            cache.albumCover(endpoint, "user", 1) { cover }
+            storage.cache.saveLimit(128 * mib)
+            assertEquals(
+                128 * mib,
+                storage.cache.size
+                    .first()
+                    .total,
+            )
+            storage.cache.albumCover(endpoint, "user", 1) { cover }
             assertTrue(!track.exists())
-            assertEquals(CacheSize(0, 68 * mib + cover.size), cache.cacheSize.first())
-            assertContentEquals(cover, cache.albumCover(endpoint, "user", 1) { error("Unexpected request") })
+            assertEquals(CacheSize(0, 68 * mib + cover.size), storage.cache.size.first())
+            assertContentEquals(cover, storage.cache.albumCover(endpoint, "user", 1) { error("Unexpected request") })
         }
 
     @Test
     fun audioAndConcurrentCoverWritesShareSpace() =
-        withStorage { cache, root ->
+        withStorage { storage, root ->
             val limit = 128L * 1024 * 1024
             val dir = root.resolve("cache/covers").apply { mkdirs() }
             val oldest = dir.resolve("old.cover").apply { writeBytes(cover) }
             assertTrue(oldest.setLastModified(1000L))
             val track = root.resolve("cache/audio").apply { mkdirs() }.resolve("track.mp3")
             RandomAccessFile(track, "rw").use { it.setLength(limit - cover.size) }
-            cache.saveCacheLimit(limit)
+            storage.cache.saveLimit(limit)
             val setup = SetupApi()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             val started = CompletableDeferred<Unit>()
@@ -270,15 +280,15 @@ class CacheTest {
                 val url = Url("http://127.0.0.1:${server.address.port}/")
                 val audio = TrackAudio.Remote(url, "token", 3, "revision") { _, _ -> error("Unexpected range request") }
                 kotlinx.coroutines.coroutineScope {
-                    val download = async { cache.cache("new", audio, api) }
+                    val download = async { storage.cache.store("new", audio) { write -> api.download(audio, write) } }
                     started.await()
                     assertTrue(!oldest.exists())
                     assertTrue(track.exists())
-                    cache.albumCover(endpoint, "user", 1) { cover }
+                    storage.cache.albumCover(endpoint, "user", 1) { cover }
                     finish.countDown()
                     download.await()
                 }
-                assertEquals(CacheSize(3, 3), cache.cacheSize.first())
+                assertEquals(CacheSize(3, 3), storage.cache.size.first())
             } finally {
                 finish.countDown()
                 server.stop(0)
@@ -288,41 +298,124 @@ class CacheTest {
 
     @Test
     fun clearingRemovesCachedAudioAndCoversOnly() =
-        withStorage { cache, root ->
+        withStorage { storage, root ->
             val audio = root.resolve("cache/audio").apply { mkdirs() }
             val saved = root.resolve("data/downloads").apply { mkdirs() }.resolve("saved.mp3")
             saved.writeText("saved")
             val preview = audio.resolve("preview-playing.mp3")
             preview.writeText("playing")
             audio.resolve("cached.mp3").writeText("audio")
-            cache.albumCover(endpoint, "user", 1) { cover }
-            assertEquals(CacheSize(5, 3), cache.cacheSize.first())
-            cache.clearCache()
-            assertEquals(0L, cache.cacheSize.first().total)
+            storage.cache.albumCover(endpoint, "user", 1) { cover }
+            assertEquals(CacheSize(5, 3), storage.cache.size.first())
+            storage.cache.clear()
+            assertEquals(
+                0L,
+                storage.cache.size
+                    .first()
+                    .total,
+            )
             assertEquals("saved", saved.readText())
             assertEquals("playing", preview.readText())
-            assertNull(cache.albumCover(endpoint, "user", 1) { null })
+            assertNull(storage.cache.albumCover(endpoint, "user", 1) { null })
         }
 
     @Test
     fun clearingDuringCoverRequestDoesNotRestoreTheFile() =
-        withStorage { cache, _ ->
+        withStorage { storage, _ ->
             kotlinx.coroutines.coroutineScope {
                 val started = CompletableDeferred<Unit>()
                 val finish = CompletableDeferred<Unit>()
                 val request =
                     async {
-                        cache.albumCover(endpoint, "user", 1) {
+                        storage.cache.albumCover(endpoint, "user", 1) {
                             started.complete(Unit)
                             finish.await()
                             cover
                         }
                     }
                 started.await()
-                cache.clearCache()
+                storage.cache.clear()
                 finish.complete(Unit)
                 assertContentEquals(cover, request.await())
-                assertEquals(0L, cache.cacheSize.first().total)
+                assertEquals(
+                    0L,
+                    storage.cache.size
+                        .first()
+                        .total,
+                )
             }
+        }
+
+    @Test
+    fun legacyDownloadMatchesOnlyItsAccountSizeAndRevision() =
+        withStorage { storage, root ->
+            val dir = root.resolve("data/downloads").apply { mkdirs() }
+            val id = AppFile(dir).hash("$endpoint\nuser\n7")
+            dir.resolve("$id.mp3").writeBytes(cover)
+            dir.resolve("$id.json").writeText(
+                """{"trackId":7,"track":"Song","number":1,"album":"Album","artist":"Artist","size":3,"revision":"v1"}""",
+            )
+            val saved = storage.offline.downloads().single()
+            assertEquals(7L, saved.track.id)
+            assertNull(saved.albumId)
+
+            fun audio(
+                revision: String?,
+                size: Long = 3,
+            ) = TrackAudio.Remote(endpoint, "token", size, revision) { _, _ -> error("Offline") }
+            assertEquals(saved.audio, storage.cache.cached(storage.trackId(endpoint, "user", 7), audio("v1")))
+            assertNull(storage.cache.cached(storage.trackId(endpoint, "other", 7), audio("v1")))
+            assertNull(storage.cache.cached(storage.trackId(Url("https://other.example.org"), "user", 7), audio("v1")))
+            assertNull(storage.cache.cached(id, audio("v2")))
+            assertNull(storage.cache.cached(id, audio(null)))
+            assertNull(storage.cache.cached(id, audio("v1", 4)))
+        }
+
+    @Test
+    fun clearingCacheDuringSavePreservesBothCopiedAndIncomingTracks() =
+        withStorage { storage, root ->
+            val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
+            val audio = TrackAudio.Remote(endpoint, "token", 3, "v1") { _, _ -> error("Offline") }
+            storage.cache.store("one", audio) { write -> write(cover, cover.size) }
+            storage.save("one", album, LibraryTrack(1, "First", 1), audio) { error("Expected cache hit") }
+            val preview = storage.previews.create()
+            storage.previews.load(preview) { write -> write(cover, cover.size) }
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            kotlinx.coroutines.withTimeout(5000) {
+                val save =
+                    async {
+                        storage.save("two", album, LibraryTrack(2, "Second", 2), audio) { write ->
+                            started.complete(Unit)
+                            finish.await()
+                            write(cover, cover.size)
+                        }
+                    }
+                started.await()
+                storage.cache.clear()
+                assertEquals(
+                    0L,
+                    storage.cache.size
+                        .first()
+                        .total,
+                )
+                assertEquals(
+                    "one",
+                    storage.offline
+                        .downloads()
+                        .single()
+                        .id,
+                )
+                assertContentEquals(cover, preview.readBytes())
+                finish.complete(Unit)
+                save.await()
+            }
+            val offline = openStorage(root).offline
+            assertEquals(listOf("one", "two"), offline.downloads().map { it.id })
+            for (saved in offline.downloads()) {
+                assertContentEquals(cover, File(saved.audio.path).readBytes())
+                offline.removeDownload(saved.id)
+            }
+            assertTrue(root.resolve("data/downloads").listFiles()!!.isEmpty())
         }
 }

@@ -78,7 +78,7 @@ internal fun AppLayout(
     suggestedTrack: PlayerTrack?,
     devices: Devices? = null,
     ratings: Ratings? = null,
-    loadLyrics: suspend (PlayerTrack) -> String? = { track -> track.downloadId?.let { storage.lyrics(it) } },
+    loadLyrics: suspend (PlayerTrack) -> String? = { track -> track.downloadId?.let { storage.offline.lyrics(it) } },
     onSessionExpired: () -> Unit = {},
     tab: AppTab? = null,
     onTab: ((AppTab) -> Unit)? = null,

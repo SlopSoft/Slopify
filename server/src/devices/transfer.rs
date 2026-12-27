@@ -1,4 +1,5 @@
 use super::*;
+use crate::library::external::Recording;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_TRACKS: usize = 4096;
@@ -72,16 +73,13 @@ fn valid_queue(queue: &Value) -> bool {
         return fields
             .keys()
             .all(|k| matches!(k.as_str(), "id" | "preview" | "fallback"))
-            && preview.split_once('/').is_some_and(|(provider, id)| {
-                crate::library::imports::import_key(provider, id).is_ok()
-            })
-            && (queue.get("fallback").is_none()
-                || queue["fallback"]
-                    .as_str()
-                    .and_then(|v| v.strip_prefix("youtube_music/"))
-                    .is_some_and(|id| {
-                        crate::library::imports::import_key("youtube_music", id).is_ok()
-                    }));
+            && Recording::parse(preview).is_some()
+            && fields.get("fallback").is_none_or(|value| {
+                matches!(
+                    value.as_str().and_then(Recording::parse),
+                    Some(Recording::Youtube(_))
+                )
+            });
     }
     let Some(tracks) = queue["tracks"].as_array() else {
         return false;
@@ -237,6 +235,24 @@ pub(super) async fn queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_accepts_recordings_only_and_checks_the_fallback() {
+        let mut offer: Value =
+            r#"{"id":42,"preview":"yandex/12-34","fallback":"youtube_music/abcdefghijk"}"#
+                .parse()
+                .unwrap();
+        assert!(valid_queue(&offer));
+        for invalid in ["yandex/12-34", "album/2", "youtube_music/../abcdefgh"] {
+            offer["fallback"] = invalid.into();
+            assert!(!valid_queue(&offer));
+        }
+        offer.as_object_mut().unwrap().remove("fallback");
+        for invalid in ["12", "artist/2", "album/MPRE123", "yandex/12-34/audio"] {
+            offer["preview"] = invalid.into();
+            assert!(!valid_queue(&offer));
+        }
+    }
 
     #[test]
     fn queue_order_must_be_a_permutation_even_when_tracks_repeat() {

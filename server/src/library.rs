@@ -13,6 +13,7 @@ use sqlx::{PgPool, types::JsonValue};
 use crate::session::authenticated_username;
 
 mod edit;
+pub(crate) mod external;
 pub(crate) mod imports;
 pub(crate) use edit::recover;
 

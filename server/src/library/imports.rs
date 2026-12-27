@@ -27,6 +27,7 @@ use tonic::{Code, Request, Streaming, transport::Channel};
 
 use super::{
     DOWNLOAD_PREFIX, MediaRoots, STAGING_DIR,
+    external::{Recording, catalog_id, video_id, yandex_ids, youtube_collection, youtube_id_chars},
     media::{MAX_COVER_BYTES, open},
     scan::{check_cover, check_mp3},
 };
@@ -552,7 +553,9 @@ async fn preview(
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
-    let id = import_key(&provider, &id)?;
+    let id = Recording::new(&provider, &id)
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?
+        .import_key();
     let _permit = imports.previews.try_acquire().map_err(busy)?;
     let (file, metadata) = match existing_import(&pool, &imports, &id).await? {
         Some(single) => {
@@ -598,7 +601,7 @@ async fn thumbnail(
             thumbnail.video_id = id;
             MAX_THUMBNAIL_BYTES
         }
-        "album" | "artist" if online::youtube_collection(&provider, &id) => {
+        "album" | "artist" if youtube_collection(&provider, &id) => {
             thumbnail.browse_id = id;
             artists::LIMIT
         }
@@ -649,7 +652,9 @@ async fn add(
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let (account_id, _) = music_session(&pool, &headers).await?;
-    let id = import_key(&provider, &id)?;
+    let id = Recording::new(&provider, &id)
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?
+        .import_key();
     let (tx, rx) = mpsc::channel(8);
     // Finish publishing even if the HTTP client cancels or disconnects.
     tokio::spawn(async move {
@@ -685,37 +690,6 @@ async fn add(
         .header("x-accel-buffering", "no")
         .body(Body::from_stream(ReceiverStream::new(rx)))
         .map_err(internal)
-}
-
-fn catalog_id(id: &str) -> bool {
-    (1..=32).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
-}
-
-pub(crate) fn import_key(provider: &str, id: &str) -> Result<String, StatusCode> {
-    match provider {
-        "youtube_music" if video_id(id) => Ok(id.to_owned()),
-        "yandex"
-            if id
-                .split_once('-')
-                .is_some_and(|(t, a)| catalog_id(t) && catalog_id(a)) =>
-        {
-            Ok(format!("yandex:{id}"))
-        }
-        _ => Err(StatusCode::UNPROCESSABLE_ENTITY),
-    }
-}
-
-fn yandex_ids(key: &str) -> Option<(&str, &str)> {
-    key.strip_prefix("yandex:")?.split_once('-')
-}
-
-fn video_id(id: &str) -> bool {
-    id.len() == 11 && youtube_id_chars(id)
-}
-
-fn youtube_id_chars(id: &str) -> bool {
-    id.bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn busy(_: tokio::sync::TryAcquireError) -> StatusCode {

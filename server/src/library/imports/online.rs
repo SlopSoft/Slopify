@@ -2,17 +2,8 @@ use std::collections::HashSet;
 
 use super::*;
 
-pub(super) fn youtube_collection(kind: &str, id: &str) -> bool {
-    let valid = match kind {
-        "artist" => id.starts_with("UC") && id.len() == 24,
-        "album" => {
-            (id.starts_with("MPRE") && (5..=64).contains(&id.len()))
-                || (id.starts_with("VLPL") && id.len() == 36)
-        }
-        _ => false,
-    };
-    valid && youtube_id_chars(id)
-}
+mod matching;
+use matching::Item;
 
 pub(super) async fn search(
     State(pool): State<PgPool>,
@@ -62,15 +53,35 @@ pub(super) async fn search(
         timeout(SEARCH_TIMEOUT, yandex),
         timeout(SEARCH_TIMEOUT, youtube_music)
     );
-    let music = music.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
-    let videos = videos.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    let playlists = fields.get("artist_playlists").is_some_and(|v| v == "true");
+    let (results, missing) = combine(
+        kind == "all",
+        playlists,
+        music.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT)),
+        videos.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT)),
+    )?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(HashMap::from([
+            ("results", JsonValue::Array(results)),
+            ("unavailable", missing.into()),
+        ])),
+    ))
+}
+
+fn combine(
+    all: bool,
+    playlists: bool,
+    music: Result<Vec<proto::YandexTrack>, StatusCode>,
+    videos: Result<proto::SearchResponse, StatusCode>,
+) -> Result<(Vec<JsonValue>, &'static str), StatusCode> {
     if let Err(status) = &music
-        && (kind != "all" || videos.is_err())
+        && (!all || videos.is_err())
     {
         return Err(*status);
     }
     if let Err(status) = &videos
-        && youtube_only
+        && !all
     {
         return Err(*status);
     }
@@ -83,17 +94,10 @@ pub(super) async fn search(
     };
     let youtube = videos.unwrap_or_default();
     let mut results = merge(music.unwrap_or_default(), youtube.results);
-    if kind == "all" {
-        let playlists = fields.get("artist_playlists").is_some_and(|v| v == "true");
+    if all {
         append_collections(&mut results, youtube.collections, playlists);
     }
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(HashMap::from([
-            ("results", JsonValue::Array(results)),
-            ("unavailable", missing.into()),
-        ])),
-    ))
+    Ok((results, missing))
 }
 
 fn append_collections(
@@ -129,101 +133,109 @@ fn append_collections(
     }
 }
 
-fn normalized(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+fn yandex_item(item: proto::YandexTrack) -> Option<Item> {
+    if !catalog_id(&item.id) {
+        return None;
+    }
+    let id = match item.kind.as_str() {
+        "track" if catalog_id(&item.album_id) => format!("yandex/{}-{}", item.id, item.album_id),
+        "artist" | "album" => format!("{}/{}", item.kind, item.id),
+        _ => return None,
+    };
+    Some(Item {
+        id,
+        source: "Яндекс Музыка",
+        title: item.title,
+        artist: item.artist,
+        album: Some(item.album),
+        cover_url: Some(item.cover_url),
+        duration_ms: (item.kind == "track").then_some(item.duration_ms),
+        fallback: None,
+    })
 }
 
-fn same_recording(track: &proto::YandexTrack, video: &proto::SearchResult) -> bool {
-    if track.kind != "track"
-        || video.duration_ms == 0
-        || track.duration_ms.abs_diff(video.duration_ms) > 2000
-    {
-        return false;
+fn youtube_item(video: proto::SearchResult) -> Option<Item> {
+    video_id(&video.video_id).then(|| Item {
+        id: format!("youtube_music/{}", video.video_id),
+        source: "YouTube Music",
+        title: video.title,
+        artist: video.artist,
+        album: None,
+        cover_url: None,
+        duration_ms: Some(video.duration_ms),
+        fallback: None,
+    })
+}
+
+fn result_json(item: Item) -> JsonValue {
+    let mut fields = JsonValue::Object(
+        [
+            ("id".into(), item.id.into()),
+            ("title".into(), item.title.into()),
+            ("artist".into(), item.artist.into()),
+            ("source".into(), item.source.into()),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    for (name, value) in [
+        ("album", item.album),
+        ("cover_url", item.cover_url),
+        ("fallback", item.fallback),
+    ] {
+        if let Some(value) = value {
+            fields[name] = value.into();
+        }
     }
-    let artist = normalized(&track.artist);
-    if normalized(video.artist.trim_end_matches(" - Topic")) != artist {
-        return false;
-    }
-    let title = normalized(&video.title);
-    let title = title.strip_suffix(" (official audio)").unwrap_or(&title);
-    let expected = normalized(&track.title);
-    title == expected
-        || [" - ", " — ", " – "]
-            .iter()
-            .any(|sep| title == format!("{artist}{sep}{expected}"))
+    fields
 }
 
 fn merge(music: Vec<proto::YandexTrack>, videos: Vec<proto::SearchResult>) -> Vec<JsonValue> {
-    let mut seen = HashSet::new();
-    let mut results = Vec::new();
-    let mut tracks = Vec::new();
-    for item in &music {
-        if !catalog_id(&item.id) {
-            continue;
-        }
-        let id = match item.kind.as_str() {
-            "track" if catalog_id(&item.album_id) => {
-                format!("yandex/{}-{}", item.id, item.album_id)
-            }
-            "artist" | "album" => format!("{}/{}", item.kind, item.id),
-            _ => continue,
-        };
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if item.kind == "track" {
-            tracks.push((results.len(), item));
-        }
-        results.push(JsonValue::Object(
-            [
-                ("id".into(), id.into()),
-                ("title".into(), item.title.clone().into()),
-                ("artist".into(), item.artist.clone().into()),
-                ("album".into(), item.album.clone().into()),
-                ("source".into(), "Яндекс Музыка".into()),
-                ("cover_url".into(), item.cover_url.clone().into()),
-            ]
-            .into_iter()
-            .collect(),
-        ));
-    }
-    for video in videos {
-        let id = format!("youtube_music/{}", video.video_id);
-        if !video_id(&video.video_id) || !seen.insert(id.clone()) {
-            continue;
-        }
-        let mut matches = tracks
-            .iter()
-            .filter(|(_, track)| same_recording(track, &video));
-        if let Some((index, _)) = matches.next()
-            && matches.next().is_none()
-        {
-            if results[*index].get("fallback").is_none() {
-                results[*index]["fallback"] = id.into();
-            }
-            continue;
-        }
-        results.push(JsonValue::Object(
-            [
-                ("id".into(), id.into()),
-                ("title".into(), video.title.into()),
-                ("artist".into(), video.artist.into()),
-                ("source".into(), "YouTube Music".into()),
-            ]
-            .into_iter()
-            .collect(),
-        ));
-    }
-    results
+    matching::merge(
+        music.into_iter().filter_map(yandex_item),
+        videos.into_iter().filter_map(youtube_item),
+    )
+    .into_iter()
+    .map(result_json)
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_global_search_can_fall_back_to_a_partial_result() {
+        let videos = proto::SearchResponse {
+            results: vec![proto::SearchResult {
+                video_id: "abcdefghijk".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let error = StatusCode::GATEWAY_TIMEOUT;
+        let (items, missing) = combine(true, false, Err(error), Ok(videos)).unwrap();
+        assert_eq!(missing, "Яндекс Музыка");
+        assert_eq!(items[0]["id"], "youtube_music/abcdefghijk");
+        assert!(items[0].get("album").is_none());
+        let music = vec![proto::YandexTrack {
+            kind: "album".into(),
+            id: "2".into(),
+            ..Default::default()
+        }];
+        let (items, missing) = combine(true, false, Ok(music), Err(error)).unwrap();
+        assert_eq!(missing, "YouTube Music");
+        assert_eq!(items[0]["id"], "album/2");
+        assert_eq!(
+            combine(true, false, Err(error), Err(BAD_GATEWAY)),
+            Err(error)
+        );
+        assert_eq!(combine(false, false, Ok(vec![]), Err(error)), Err(error));
+        assert_eq!(
+            combine(false, false, Err(error), Ok(Default::default())),
+            Err(error)
+        );
+    }
 
     #[test]
     fn keeps_versions_separate_and_merges_only_unique_matches() {
@@ -308,18 +320,5 @@ mod tests {
             results[2]["id"],
             "album/VLPL5S2j3s2lDU7x3owkkD3S6VJM2F-7FOM3"
         );
-    }
-
-    #[test]
-    fn validates_external_ids_before_using_them_as_paths() {
-        assert_eq!(import_key("yandex", "12-34").unwrap(), "yandex:12-34");
-        assert!(import_key("yandex", "../34").is_err());
-        assert!(import_key("youtube_music", "12-34").is_err());
-        assert!(import_key("youtube", "abcdefghijk").is_err());
-        assert_eq!(
-            import_key("youtube_music", "abcdefghijk").unwrap(),
-            "abcdefghijk"
-        );
-        assert!(import_key("unknown", "abcdefghijk").is_err());
     }
 }

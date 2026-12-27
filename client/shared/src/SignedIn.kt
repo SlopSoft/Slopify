@@ -660,9 +660,9 @@ private fun CrossfadeSettings(storage: AppStorage) {
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val slider =
-        remember(storage.crossfadeSeconds) {
+        remember(storage.settings.crossfadeSeconds) {
             SliderState(
-                value = storage.crossfadeSeconds.toFloat(),
+                value = storage.settings.crossfadeSeconds.toFloat(),
                 steps = MAX_CROSSFADE_SECONDS - 1,
                 trackRange = 0f..MAX_CROSSFADE_SECONDS.toFloat(),
             )
@@ -682,11 +682,11 @@ private fun CrossfadeSettings(storage: AppStorage) {
                     saving = true
                     failed = false
                     try {
-                        storage.saveCrossfade(slider.value.roundToInt())
+                        storage.settings.saveCrossfade(slider.value.roundToInt())
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        slider.value = storage.crossfadeSeconds.toFloat()
+                        slider.value = storage.settings.crossfadeSeconds.toFloat()
                         failed = true
                     } finally {
                         saving = false
@@ -700,7 +700,7 @@ private fun CrossfadeSettings(storage: AppStorage) {
 
 @Composable
 private fun LyricsSettings(storage: AppStorage) {
-    val preferences = storage.lyricsPreferences
+    val preferences = storage.settings.lyricsPreferences
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -718,7 +718,7 @@ private fun LyricsSettings(storage: AppStorage) {
             saving = true
             failed = false
             try {
-                storage.saveLyricsPreferences(updated)
+                storage.settings.saveLyricsPreferences(updated)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

@@ -81,7 +81,7 @@ fun App(
         themeSaveError = false
         scope.launch {
             try {
-                storage.saveTheme(updated)
+                storage.settings.saveTheme(updated)
                 colors = updated
                 if (accentChanged) onAccentChanged(updated.accent)
             } catch (cancelled: CancellationException) {
@@ -99,7 +99,7 @@ fun App(
     }
 
     LaunchedEffect(storage) {
-        colors = storage.theme()
+        colors = storage.settings.theme()
         onAccentChanged(colors.accent)
         storage.loadPlaybackSettings()
     }

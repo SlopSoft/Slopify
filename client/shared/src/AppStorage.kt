@@ -2,9 +2,7 @@ package slopsoft.slopify
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -16,13 +14,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -43,6 +38,7 @@ internal class AppStorage(
     cacheDir: AppFile,
     vault: SessionVault,
 ) {
+    val settings = AppSettings(dataDir)
     val sessions = SessionStore(dataDir.resolve("connection.json"), vault)
 
     fun deviceFile(
@@ -336,79 +332,18 @@ internal class AppStorage(
         }
     }
 
-    private val playbackSettings = dataDir.resolve("playback.json")
-    var crossfadeSeconds by mutableIntStateOf(1)
-        private set
-
-    private val lyricsSettings = dataDir.resolve("lyrics-settings.json")
-    var lyricsPreferences by mutableStateOf(LyricsPreferences())
-        private set
-
     suspend fun loadPlaybackSettings() {
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 cacheMutex.withLock {
-                    val values = readJson(cacheSettings)
+                    val values = readStorageJson(cacheSettings)
                     val saved = (values.string("totalBytes") ?: values.string("audioBytes"))?.toLongOrNull()
                     cacheLimit = saved?.takeIf { it in cacheLimits } ?: DEFAULT_CACHE_LIMIT
                     makeRoom(0)
                 }
             }
         }
-        lyricsPreferences =
-            withContext(Dispatchers.IO) {
-                val values = readJson(lyricsSettings)
-                val defaults = LyricsPreferences()
-                LyricsPreferences(
-                    values.string("fontPercent")?.toIntOrNull()?.takeIf { it in lyricsFontRange } ?: defaults.fontPercent,
-                    values.string("centered")?.toBooleanStrictOrNull() ?: defaults.centered,
-                )
-            }
-        crossfadeSeconds =
-            withContext(Dispatchers.IO) {
-                readJson(playbackSettings).string("crossfadeSeconds")?.toIntOrNull()?.takeIf { it in 0..MAX_CROSSFADE_SECONDS } ?: 1
-            }
-    }
-
-    suspend fun saveLyricsPreferences(preferences: LyricsPreferences) {
-        withContext(Dispatchers.IO) {
-            val values =
-                buildJsonObject {
-                    put("fontPercent", preferences.fontPercent)
-                    put("centered", preferences.centered)
-                }
-            lyricsSettings.writeText(values.toString())
-        }
-        lyricsPreferences = preferences
-    }
-
-    suspend fun saveCrossfade(seconds: Int) {
-        require(seconds in 0..MAX_CROSSFADE_SECONDS)
-        withContext(Dispatchers.IO) {
-            playbackSettings.writeText(buildJsonObject { put("crossfadeSeconds", seconds) }.toString())
-        }
-        crossfadeSeconds = seconds
-    }
-
-    suspend fun theme(): ThemeColors =
-        withContext(Dispatchers.IO) {
-            val defaults = ThemeColors()
-            val values = readJson(dataDir.resolve("theme.json"))
-            ThemeColors(
-                background = values.color("background") ?: defaults.background,
-                accent = values.color("accent") ?: defaults.accent,
-            )
-        }
-
-    suspend fun saveTheme(colors: ThemeColors) {
-        withContext(Dispatchers.IO) {
-            val values =
-                buildJsonObject {
-                    put("background", colors.background)
-                    put("accent", colors.accent)
-                }
-            dataDir.resolve("theme.json").writeText(values.toString())
-        }
+        settings.loadPlaybackSettings()
     }
 
     private fun findCache(
@@ -431,14 +366,14 @@ internal class AppStorage(
         val revision = audio.revision ?: return null
         val file = downloadDir.resolve("$id.mp3")
         if (file.size != audio.size) return null
-        val details = readJson(downloadDir.resolve("$id.json"))
+        val details = readStorageJson(downloadDir.resolve("$id.json"))
         return file.takeIf { details.string("revision") == revision }
     }
 
     private fun readDownload(id: String): DownloadedTrack? {
         val file = downloadDir.resolve("$id.mp3")
         if (!file.exists || file.size <= 0) return null
-        val values = readJson(downloadDir.resolve("$id.json"))
+        val values = readStorageJson(downloadDir.resolve("$id.json"))
         if (values.string("size")?.toLongOrNull() != file.size) return null
         return DownloadedTrack(
             id = id,
@@ -455,13 +390,6 @@ internal class AppStorage(
             audio = TrackAudio.Local(file.absolutePath),
         )
     }
-
-    private fun readJson(file: AppFile): JsonObject =
-        runCatching { Json.parseToJsonElement(file.readText()).jsonObject }.getOrElse { JsonObject(emptyMap()) }
-
-    private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-
-    private fun JsonObject.color(key: String): Int? = string(key)?.toIntOrNull()?.takeIf { it in 0..0xFFFFFF }
 }
 
 internal data class DownloadedTrack(
@@ -471,11 +399,6 @@ internal data class DownloadedTrack(
     val artist: String,
     val audio: TrackAudio.Local,
     val albumId: Long? = null,
-)
-
-internal data class ThemeColors(
-    val background: Int = 0x000000,
-    val accent: Int = 0xFF963F,
 )
 
 internal expect class AppFile {

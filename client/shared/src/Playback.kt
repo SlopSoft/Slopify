@@ -345,7 +345,7 @@ internal fun rememberPlayerControls(
     val request = player.request ?: return PlayerControls(null, PlaybackProgress(), null, { player.play(track) }, {})
     var progress by remember(request) { mutableStateOf(PlaybackProgress()) }
     var seekVersion by remember(request) { mutableStateOf(0) }
-    val seconds = storage.crossfadeSeconds
+    val seconds = storage.settings.crossfadeSeconds
     val upcoming = if (progress.shouldPreload(seconds)) player.upcoming else null
     val next = remember(request, upcoming, seconds, seekVersion) { upcoming?.let { PlaybackRequest(it) } }
 

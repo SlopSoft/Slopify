@@ -138,32 +138,32 @@ class CacheTest {
 
     @Test
     fun lyricsPreferencesDefaultToCenteredAndSurviveRestart() =
-        withStorage { settings, root ->
-            settings.loadPlaybackSettings()
-            assertEquals(LyricsPreferences(100, true), settings.lyricsPreferences)
-            settings.saveLyricsPreferences(LyricsPreferences(130, false))
-            settings.saveCrossfade(3)
+        withStorage { storage, root ->
+            storage.loadPlaybackSettings()
+            assertEquals(LyricsPreferences(100, true), storage.settings.lyricsPreferences)
+            storage.settings.saveLyricsPreferences(LyricsPreferences(130, false))
+            storage.settings.saveCrossfade(3)
             val restored = storage(root)
             restored.loadPlaybackSettings()
-            assertEquals(LyricsPreferences(130, false), restored.lyricsPreferences)
+            assertEquals(LyricsPreferences(130, false), restored.settings.lyricsPreferences)
             root.resolve("data/lyrics-settings.json").writeText("""{"fontPercent":999,"centered":"invalid"}""")
             restored.loadPlaybackSettings()
-            assertEquals(LyricsPreferences(100, true), restored.lyricsPreferences)
-            assertEquals(3, restored.crossfadeSeconds)
+            assertEquals(LyricsPreferences(100, true), restored.settings.lyricsPreferences)
+            assertEquals(3, restored.settings.crossfadeSeconds)
         }
 
     @Test
     fun restoresLocalCrossfadeAndRejectsInvalidDurations() =
-        withStorage { settings, root ->
-            settings.loadPlaybackSettings()
-            assertEquals(1, settings.crossfadeSeconds)
-            settings.saveCrossfade(0)
+        withStorage { storage, root ->
+            storage.loadPlaybackSettings()
+            assertEquals(1, storage.settings.crossfadeSeconds)
+            storage.settings.saveCrossfade(0)
             val restored = storage(root)
             restored.loadPlaybackSettings()
-            assertEquals(0, restored.crossfadeSeconds)
+            assertEquals(0, restored.settings.crossfadeSeconds)
             root.resolve("data/playback.json").writeText("""{"crossfadeSeconds":99}""")
             restored.loadPlaybackSettings()
-            assertEquals(1, restored.crossfadeSeconds)
+            assertEquals(1, restored.settings.crossfadeSeconds)
         }
 
     @Test

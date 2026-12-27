@@ -154,7 +154,7 @@ internal fun AppLayout(
                 sheet,
                 devices,
                 ratings,
-                storage.lyricsPreferences,
+                storage.settings.lyricsPreferences,
                 loadLyrics,
                 onSessionExpired,
             ) { destination ->

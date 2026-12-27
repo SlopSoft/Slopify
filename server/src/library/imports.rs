@@ -35,9 +35,11 @@ use crate::session::{SessionUse, authenticated_username, session_identity};
 
 mod accounts;
 mod grpc;
+mod prepare;
 mod provider_playlists;
 use accounts::{YANDEX, YOUTUBE, credential, music_session};
 use grpc::upstream;
+use prepare::{DownloadSlots, PreparedTrack, prepare_track};
 
 mod artists;
 mod lyrics;
@@ -56,9 +58,7 @@ use proto::{
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(12);
 const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(150);
-const MAX_AUDIO_BYTES: u64 = 52 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: usize = 96 * 1024;
-const PREPARED_TRACK_LIMIT: usize = 8;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const BAD_GATEWAY: StatusCode = StatusCode::BAD_GATEWAY;
 
@@ -73,33 +73,6 @@ pub(crate) struct Imports {
     thumbnails: Semaphore,
     lyrics: Semaphore,
     prepared: Mutex<VecDeque<(String, Arc<PreparedTrack>)>>,
-}
-
-struct DownloadSlots {
-    youtube_music: Semaphore,
-    yandex: Semaphore,
-}
-
-impl DownloadSlots {
-    fn new() -> Self {
-        Self {
-            youtube_music: Semaphore::new(2),
-            yandex: Semaphore::new(2),
-        }
-    }
-
-    fn for_track(&self, id: &str) -> &Semaphore {
-        if yandex_ids(id).is_some() {
-            &self.yandex
-        } else {
-            &self.youtube_music
-        }
-    }
-}
-
-struct PreparedTrack {
-    directory: PathBuf,
-    single: OnceCell<Single>,
 }
 
 pub(crate) use startup::start;
@@ -123,7 +96,7 @@ pub(crate) fn routes(imports: Option<Arc<Imports>>) -> Router<PgPool> {
         .route("/me/playlists", post(provider_playlists::list))
         .route(
             "/search/{provider}/{id}/audio",
-            get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+            get(prepare::preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
         .route(
             "/search/{provider}/{id}/cover",
@@ -219,48 +192,6 @@ async fn search(
         })
         .collect();
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(results)))
-}
-
-async fn preview(
-    State(pool): State<PgPool>,
-    Extension(imports): Extension<Arc<Imports>>,
-    Path((provider, id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-    let (account_id, _) = music_session(&pool, &headers).await?;
-    let id = Recording::new(&provider, &id)
-        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?
-        .import_key();
-    let _permit = imports.previews.try_acquire().map_err(busy)?;
-    let (file, metadata) = match existing_import(&pool, &imports, &id).await? {
-        Some(single) => {
-            let roots = MediaRoots {
-                local: Some(imports.root.clone()),
-                archive: None,
-            };
-            open(&roots, &single.audio_path()).await?
-        }
-        None => {
-            let prepared = prepare_track(&pool, &imports, &id, account_id, None).await?;
-            let single = prepared.single.get().ok_or(INTERNAL)?;
-            let file = File::open(prepared.directory.join(single.filename()))
-                .await
-                .map_err(internal)?;
-            let metadata = file.metadata().await.map_err(internal)?;
-            (file, metadata)
-        }
-    };
-    let size = metadata.len();
-    Response::builder()
-        .header(header::CONTENT_TYPE, "audio/mpeg")
-        .header(header::CONTENT_LENGTH, size)
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .body(Body::from_stream(ReaderStream::with_capacity(
-            file.take(size),
-            64 * 1024,
-        )))
-        .map_err(internal)
 }
 
 async fn thumbnail(
@@ -455,7 +386,7 @@ async fn import_track(
         }
     }
     let prepared = prepare_track(pool, imports, id, account_id, Some(updates)).await?;
-    let single = prepared.single.get().ok_or(INTERNAL)?;
+    let single = prepared.metadata()?;
     // Another request may have published the same recording while we downloaded.
     let _guard = super::PUBLICATION.lock().await;
     if let Some(album) = existing_album(pool, imports, id).await? {
@@ -561,59 +492,6 @@ async fn existing_import(
         return Ok(Some(single));
     }
     Ok(None)
-}
-
-async fn prepare_track(
-    pool: &PgPool,
-    imports: &Arc<Imports>,
-    id: &str,
-    account_id: i64,
-    updates: Option<&Updates>,
-) -> Result<Arc<PreparedTrack>, StatusCode> {
-    // Finish eviction and update the map even if the initiating client disconnects.
-    let cache = imports.clone();
-    let video = format!("{account_id}-{id}");
-    let track = tokio::spawn(async move {
-        let mut entries = cache.prepared.lock().await;
-        let track = if let Some(index) = entries.iter().position(|(key, _)| key == &video) {
-            entries.remove(index).ok_or(INTERNAL)?.1
-        } else {
-            if entries.len() >= PREPARED_TRACK_LIMIT {
-                let index = entries
-                    .iter()
-                    .position(|(_, track)| Arc::strong_count(track) == 1)
-                    .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
-                reset_staging(&entries[index].1.directory)
-                    .await
-                    .map_err(internal)?;
-                entries.remove(index);
-            }
-            Arc::new(PreparedTrack {
-                directory: cache.root.join(STAGING_DIR).join("prepared").join(&video),
-                single: OnceCell::new(),
-            })
-        };
-        entries.push_back((video, track.clone()));
-        Ok::<_, StatusCode>(track)
-    })
-    .await
-    .map_err(internal)??;
-    timeout(
-        DOWNLOAD_TIMEOUT,
-        track.single.get_or_try_init(|| async {
-            reset_staging(&track.directory).await.map_err(internal)?;
-            fs::create_dir(&track.directory).await.map_err(internal)?;
-            download_to_stage(
-                download(pool, imports, id, account_id).await?,
-                &track.directory,
-                updates,
-            )
-            .await
-        }),
-    )
-    .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
-    Ok(track)
 }
 
 async fn reset_staging(path: &FilePath) -> io::Result<()> {
@@ -732,113 +610,6 @@ async fn publish_track(
             .map_err(internal)?;
     }
     index_single(pool, root, id, single).await
-}
-
-async fn download(
-    pool: &PgPool,
-    imports: &Arc<Imports>,
-    id: &str,
-    account_id: i64,
-) -> Result<Streaming<DownloadPart>, StatusCode> {
-    let (track, album) = yandex_ids(id).unwrap_or_default();
-    let mut request = Request::new(DownloadRequest {
-        video_id: if track.is_empty() {
-            id.to_owned()
-        } else {
-            String::new()
-        },
-        yandex_id: track.to_owned(),
-        album_id: album.to_owned(),
-        credential: if track.is_empty() {
-            None
-        } else {
-            credential(pool, imports, account_id).await?
-        },
-        account_id,
-    });
-    request.set_timeout(DOWNLOAD_TIMEOUT);
-    imports
-        .downloader
-        .clone()
-        .download(request)
-        .await
-        .map(tonic::Response::into_inner)
-        .map_err(upstream)
-}
-
-async fn download_to_stage(
-    mut stream: Streaming<DownloadPart>,
-    stage: &FilePath,
-    updates: Option<&Updates>,
-) -> Result<Single, StatusCode> {
-    let meta = loop {
-        match stream
-            .message()
-            .await
-            .map_err(upstream)?
-            .and_then(|part| part.part)
-        {
-            Some(Part::Metadata(meta)) => break meta,
-            Some(Part::Progress(progress)) => {
-                if let Some(tx) = updates {
-                    // A slow client must not delay the download or publication.
-                    let _ = tx.try_send(Ok(event([
-                        ("received", progress.received.into()),
-                        ("total", progress.total.into()),
-                        ("processing", progress.processing.into()),
-                    ])));
-                }
-            }
-            _ => return Err(BAD_GATEWAY),
-        }
-    };
-    let single = Single::from_metadata(meta)?;
-    let cover_path = stage.join("cover.jpg");
-    let audio_path = stage.join(single.filename());
-    let mut cover = None;
-    let mut audio = File::create_new(&audio_path).await.map_err(internal)?;
-    let mut cover_bytes = 0;
-    let mut audio_bytes = 0;
-    while let Some(part) = stream.message().await.map_err(upstream)? {
-        let (chunk, file, size, limit) = match part.part {
-            Some(Part::Cover(bytes)) if !bytes.is_empty() => {
-                if cover.is_none() {
-                    cover = Some(File::create_new(&cover_path).await.map_err(internal)?);
-                }
-                (
-                    bytes,
-                    cover.as_mut().ok_or(INTERNAL)?,
-                    &mut cover_bytes,
-                    MAX_COVER_BYTES,
-                )
-            }
-            Some(Part::Audio(bytes)) => (bytes, &mut audio, &mut audio_bytes, MAX_AUDIO_BYTES),
-            _ => return Err(BAD_GATEWAY),
-        };
-        *size += chunk.len() as u64;
-        if *size > limit {
-            return Err(BAD_GATEWAY);
-        }
-        file.write_all(&chunk).await.map_err(internal)?;
-    }
-    if let Some(cover) = cover {
-        cover.sync_all().await.map_err(internal)?;
-    }
-    audio.sync_all().await.map_err(internal)?;
-    tokio::task::spawn_blocking(move || {
-        check_mp3(&audio_path)?;
-        if cover_bytes > 0 {
-            check_cover(&cover_path, "image/jpeg")?;
-        }
-        Ok::<_, io::Error>(())
-    })
-    .await
-    .map_err(internal)?
-    .map_err(|error| {
-        crate::logging::log!("Invalid media from YouTube Music downloader: {error}");
-        BAD_GATEWAY
-    })?;
-    Ok(single)
 }
 
 async fn index_single(
@@ -978,22 +749,6 @@ async fn link_source(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn download_slots_are_independent_per_service() {
-        let slots = DownloadSlots::new();
-        let youtube_music = slots.for_track("abcdefghijk");
-        let yandex = slots.for_track("yandex:12-34");
-        let _first = youtube_music.try_acquire().unwrap();
-        let second = youtube_music.try_acquire().unwrap();
-        let _third = yandex.try_acquire().unwrap();
-        let _fourth = yandex.try_acquire().unwrap();
-        assert!(slots.for_track("12345678901").try_acquire().is_err());
-        assert!(slots.for_track("yandex:13-34").try_acquire().is_err());
-        drop(second);
-        assert!(youtube_music.try_acquire().is_ok());
-        assert!(yandex.try_acquire().is_err());
-    }
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]

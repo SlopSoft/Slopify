@@ -26,7 +26,7 @@ pub(crate) async fn start(
 }
 
 impl Imports {
-    fn new(channel: Channel, root: PathBuf, artist_updates: mpsc::Sender<i64>) -> Self {
+    pub(super) fn new(channel: Channel, root: PathBuf, artist_updates: mpsc::Sender<i64>) -> Self {
         Self {
             artist_updates,
             downloader: DownloaderClient::new(channel).max_decoding_message_size(128 * 1024),

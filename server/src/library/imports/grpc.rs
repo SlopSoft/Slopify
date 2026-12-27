@@ -88,3 +88,30 @@ pub(super) async fn playlists(
     .into_inner();
     Ok(result)
 }
+
+pub(super) async fn download(
+    client: &DownloaderClient<Channel>,
+    id: &str,
+    account_id: i64,
+    credential: Option<proto::Credential>,
+) -> Result<Streaming<DownloadPart>, StatusCode> {
+    let (track, album) = yandex_ids(id).unwrap_or_default();
+    let mut request = Request::new(DownloadRequest {
+        video_id: if track.is_empty() {
+            id.to_owned()
+        } else {
+            String::new()
+        },
+        yandex_id: track.to_owned(),
+        album_id: album.to_owned(),
+        credential: if track.is_empty() { None } else { credential },
+        account_id,
+    });
+    request.set_timeout(DOWNLOAD_TIMEOUT);
+    client
+        .clone()
+        .download(request)
+        .await
+        .map(tonic::Response::into_inner)
+        .map_err(upstream)
+}

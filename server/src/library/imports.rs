@@ -33,6 +33,12 @@ use super::{
 };
 use crate::session::{SessionUse, authenticated_username, session_identity};
 
+mod accounts;
+mod grpc;
+mod provider_playlists;
+use accounts::{YANDEX, YOUTUBE, credential, music_session};
+use grpc::upstream;
+
 mod artists;
 mod lyrics;
 mod online;
@@ -111,10 +117,10 @@ pub(crate) fn routes(imports: Option<Arc<Imports>>) -> Router<PgPool> {
         .route("/search", post(search))
         .route("/search/online", post(online::search))
         .route("/search/yandex", post(search_yandex))
-        .route("/me/yandex", post(music_login))
-        .route("/me/youtube", post(music_login))
-        .route("/oauth/google", get(google_callback))
-        .route("/me/playlists", post(provider_playlists))
+        .route("/me/yandex", post(accounts::music_login))
+        .route("/me/youtube", post(accounts::music_login))
+        .route("/oauth/google", get(accounts::google_callback))
+        .route("/me/playlists", post(provider_playlists::list))
         .route(
             "/search/{provider}/{id}/audio",
             get(preview).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -126,311 +132,6 @@ pub(crate) fn routes(imports: Option<Arc<Imports>>) -> Router<PgPool> {
         .route("/library/imports/{provider}/{id}", put(add))
         .layer(DefaultBodyLimit::max(2048))
         .layer(Extension(imports))
-}
-
-async fn music_session(pool: &PgPool, headers: &HeaderMap) -> Result<(i64, String), StatusCode> {
-    session_identity(pool, headers, SessionUse::Music).await
-}
-
-const YOUTUBE: &str = "youtube_music";
-const YANDEX: &str = "yandex_music";
-
-async fn google_callback(
-    Extension(imports): Extension<Arc<Imports>>,
-    axum::extract::RawQuery(query): axum::extract::RawQuery,
-) -> Result<impl IntoResponse, StatusCode> {
-    let query = query
-        .filter(|q| q.len() <= 4096)
-        .ok_or(StatusCode::BAD_REQUEST)?;
-    let _permit = imports.connections.try_acquire().map_err(busy)?;
-    let status = timeout(
-        SEARCH_TIMEOUT,
-        imports
-            .downloader
-            .clone()
-            .google_callback(proto::CallbackRequest { query }),
-    )
-    .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-    .map_err(upstream)?
-    .into_inner();
-    if status.state != "pending" {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    Ok((
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        format!(
-            "Введите код {} в приложении Slopify на устройстве, где начали вход. Никому не передавайте этот код.",
-            status.user_code
-        ),
-    ))
-}
-
-fn valid_yandex_playlist(playlist: &str, page: &str) -> bool {
-    page.is_empty() && (matches!(playlist, "" | "likes") || catalog_id(playlist))
-}
-
-async fn provider_playlists(
-    State(pool): State<PgPool>,
-    Extension(imports): Extension<Arc<Imports>>,
-    headers: HeaderMap,
-    Json(fields): Json<HashMap<String, String>>,
-) -> Result<impl IntoResponse, StatusCode> {
-    let (account_id, _) = music_session(&pool, &headers).await?;
-    let provider = match fields.get("provider").map(String::as_str) {
-        Some(YOUTUBE) => YOUTUBE,
-        Some(YANDEX) => YANDEX,
-        _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
-    };
-    let playlist = fields.get("playlist").cloned().unwrap_or_default();
-    let page = fields.get("page").cloned().unwrap_or_default();
-    if provider == YANDEX && !valid_yandex_playlist(&playlist, &page) {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    let credential = connection(
-        pool,
-        imports.clone(),
-        account_id,
-        "internal".into(),
-        "resolve".into(),
-        provider,
-    )
-    .await?
-    .credential
-    .ok_or(StatusCode::PRECONDITION_REQUIRED)?;
-    let _permit = imports.searches.try_acquire().map_err(busy)?;
-    let mut request = Request::new(proto::PlaylistRequest {
-        account_id,
-        credential: Some(credential),
-        provider: provider.into(),
-        playlist,
-        page,
-    });
-    request.set_timeout(SEARCH_TIMEOUT);
-    let result = timeout(
-        SEARCH_TIMEOUT,
-        imports
-            .downloader
-            .clone()
-            .max_decoding_message_size(1024 * 1024)
-            .playlists(request),
-    )
-    .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-    .map_err(upstream)?
-    .into_inner();
-    let lists = result
-        .playlists
-        .into_iter()
-        .map(|list| {
-            JsonValue::Object(
-                [
-                    ("id".into(), list.id.into()),
-                    ("name".into(), list.name.into()),
-                    ("count".into(), list.count.into()),
-                ]
-                .into_iter()
-                .collect(),
-            )
-        })
-        .collect();
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(HashMap::from([
-            ("playlists", JsonValue::Array(lists)),
-            ("tracks", result.tracks.into()),
-            ("unavailable", result.unavailable.into()),
-            ("next", result.next.into()),
-        ])),
-    ))
-}
-
-fn google_login_action(action: &str) -> bool {
-    if let Some(port) = action.strip_prefix("desktop:") {
-        return catalog_id(port) && port.len() <= 5 && port.parse::<u16>().is_ok_and(|n| n >= 1024);
-    }
-    if let Some((state, code)) = action
-        .strip_prefix("complete:")
-        .and_then(|s| s.split_once(':'))
-    {
-        return state.len() == 43
-            && youtube_id_chars(state)
-            && !code.is_empty()
-            && code.len() <= 1024
-            && code.bytes().all(|b| b.is_ascii_graphic());
-    }
-    action
-        .strip_prefix("confirm:")
-        .is_some_and(|pin| pin.len() == 8 && catalog_id(pin))
-}
-
-async fn music_login(
-    uri: axum::http::Uri,
-    State(pool): State<PgPool>,
-    Extension(imports): Extension<Arc<Imports>>,
-    headers: HeaderMap,
-    Json(fields): Json<HashMap<String, String>>,
-) -> Result<impl IntoResponse, StatusCode> {
-    let (account_id, session) = music_session(&pool, &headers).await?;
-    let provider = if uri.path().ends_with("/youtube") {
-        YOUTUBE
-    } else {
-        YANDEX
-    };
-    let action = fields
-        .get("action")
-        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
-    if !matches!(
-        action.as_str(),
-        "status" | "start" | "poll" | "cancel" | "disconnect"
-    ) && !(provider == YOUTUBE && google_login_action(action))
-    {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    let status = connection(pool, imports, account_id, session, action.clone(), provider).await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(HashMap::from([
-            ("state", JsonValue::from(status.state)),
-            ("code", status.user_code.into()),
-            ("interval", status.interval.into()),
-            ("remaining", status.remaining.into()),
-        ])),
-    ))
-}
-
-// A refresh token may be single-use. Serialize changes for this account, even
-// across API instances. Finish saving the response if an HTTP client leaves.
-async fn connection(
-    pool: PgPool,
-    imports: Arc<Imports>,
-    account_id: i64,
-    session: String,
-    action: String,
-    provider: &'static str,
-) -> Result<proto::LoginStatus, StatusCode> {
-    tokio::spawn(crate::logging::action(
-        format!(
-            "update_connection account_id={account_id} provider={provider} operation={}",
-            action.split(':').next().unwrap_or_default()
-        ),
-        update_connection(pool, imports, account_id, session, action, provider),
-    ))
-    .await
-    .map_err(internal)?
-}
-
-async fn update_connection(
-    pool: PgPool,
-    imports: Arc<Imports>,
-    account_id: i64,
-    session: String,
-    action: String,
-    provider: &'static str,
-) -> Result<proto::LoginStatus, StatusCode> {
-    let _permit = imports.connections.try_acquire().map_err(busy)?;
-    let mut tx = pool.begin().await.map_err(internal)?;
-    sqlx::query("SELECT pg_advisory_xact_lock(-$1::bigint)")
-        .bind(account_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    let credential: Option<proto::Credential> = sqlx::query_as(
-        "SELECT encrypted_token, nonce, key_version,
-                COALESCE(extract(epoch FROM expires_at)::bigint, 0) AS expires_at
-         FROM provider_tokens WHERE account_id = $1 AND provider = $2",
-    )
-    .bind(account_id)
-    .bind(provider)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(internal)?;
-    // A public catalog request must never retrieve another session's pending code.
-    if action == "resolve" && credential.is_none() {
-        return Ok(proto::LoginStatus::default());
-    }
-    let mut request = Request::new(proto::LoginRequest {
-        action: if action == "resolve" {
-            "status".into()
-        } else {
-            action.clone()
-        },
-        account_id,
-        session,
-        credential: credential.clone(),
-    });
-    request.set_timeout(SEARCH_TIMEOUT);
-    let status = timeout(SEARCH_TIMEOUT, async {
-        let mut client = imports.downloader.clone();
-        if provider == YOUTUBE {
-            client.google_login(request).await
-        } else {
-            client.yandex_login(request).await
-        }
-    })
-    .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-    .map_err(upstream)?
-    .into_inner();
-    if (action == "disconnect" && matches!(status.state.as_str(), "idle" | "desktop"))
-        || status.state == "expired"
-    {
-        sqlx::query("DELETE FROM provider_tokens WHERE account_id=$1 AND provider=$2")
-            .bind(account_id)
-            .bind(provider)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-    } else if status.state == "connected" {
-        let saved = status.credential.as_ref().ok_or(BAD_GATEWAY)?;
-        if credential.as_ref() != Some(saved) {
-            sqlx::query(
-                "INSERT INTO provider_tokens
-                     (account_id, provider, encrypted_token, nonce, key_version, expires_at)
-                 VALUES ($1, $6, $2, $3, $4, to_timestamp(NULLIF($5::bigint, 0)))
-                 ON CONFLICT (account_id, provider) DO UPDATE SET
-                     encrypted_token = EXCLUDED.encrypted_token, nonce = EXCLUDED.nonce,
-                     key_version = EXCLUDED.key_version, expires_at = EXCLUDED.expires_at",
-            )
-            .bind(account_id)
-            .bind(&saved.encrypted_token)
-            .bind(&saved.nonce)
-            .bind(saved.key_version)
-            .bind(saved.expires_at)
-            .bind(provider)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-        }
-    } else if action == "resolve" {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    }
-    tx.commit().await.map_err(internal)?;
-    Ok(status)
-}
-
-async fn credential(
-    pool: &PgPool,
-    imports: &Arc<Imports>,
-    account_id: i64,
-) -> Result<Option<proto::Credential>, StatusCode> {
-    Ok(connection(
-        pool.clone(),
-        imports.clone(),
-        account_id,
-        "internal".into(),
-        "resolve".into(),
-        YANDEX,
-    )
-    .await?
-    .credential)
 }
 
 fn search_request(
@@ -668,16 +369,6 @@ async fn add(
 
 fn busy(_: tokio::sync::TryAcquireError) -> StatusCode {
     StatusCode::TOO_MANY_REQUESTS
-}
-
-fn upstream(error: tonic::Status) -> StatusCode {
-    match error.code() {
-        Code::InvalidArgument => StatusCode::UNPROCESSABLE_ENTITY,
-        Code::NotFound => StatusCode::NOT_FOUND,
-        Code::DeadlineExceeded | Code::Cancelled => StatusCode::GATEWAY_TIMEOUT,
-        Code::ResourceExhausted | Code::FailedPrecondition => StatusCode::SERVICE_UNAVAILABLE,
-        _ => BAD_GATEWAY,
-    }
 }
 
 fn internal(error: impl std::fmt::Display) -> StatusCode {
@@ -1289,32 +980,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_google_actions_accept_only_ports_and_bounded_callbacks() {
-        assert!(google_login_action("desktop:43210"));
-        assert!(!google_login_action("desktop:80"));
-        assert!(!google_login_action("desktop:65536"));
-        assert!(!google_login_action("desktop:example.org:9000"));
-        let prefix = format!("complete:{}:", "a".repeat(43));
-        assert!(google_login_action(&format!("{prefix}4/code")));
-        assert!(!google_login_action(&prefix));
-        assert!(!google_login_action("complete:bad:code"));
-        assert!(!google_login_action(&format!(
-            "{prefix}{}",
-            "a".repeat(1025)
-        )));
-    }
-
-    #[test]
-    fn yandex_playlist_selection_accepts_likes_and_numeric_ids() {
-        for id in ["", "likes", "42"] {
-            assert!(valid_yandex_playlist(id, ""));
-            assert!(!valid_yandex_playlist(id, "next"));
-        }
-        assert!(!valid_yandex_playlist("likes/42", ""));
-        assert!(!valid_yandex_playlist("other", ""));
-    }
-
-    #[test]
     fn download_slots_are_independent_per_service() {
         let slots = DownloadSlots::new();
         let youtube_music = slots.for_track("abcdefghijk");
@@ -1328,36 +993,6 @@ mod tests {
         drop(second);
         assert!(youtube_music.try_acquire().is_ok());
         assert!(yandex.try_acquire().is_err());
-    }
-
-    #[sqlx::test]
-    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
-    async fn music_account_from_session(pool: PgPool) {
-        sqlx::raw_sql(
-            "INSERT INTO accounts(username,password_hash,is_admin) VALUES ('alice','x',true),('bob','x',false);
-             INSERT INTO sessions(token_hash,account_id)
-             SELECT sha256(convert_to(repeat(id::text,64),'UTF8')),id FROM accounts;",
-        ).execute(&pool).await.unwrap();
-        let mut headers = HeaderMap::new();
-        assert_eq!(
-            music_session(&pool, &headers).await,
-            Err(StatusCode::UNAUTHORIZED)
-        );
-        sqlx::query("INSERT INTO sessions(token_hash, account_id) VALUES (sha256(convert_to(repeat('3',64),'UTF8')),2)")
-            .execute(&pool).await.unwrap();
-        let mut sessions = Vec::new();
-        for (id, expected) in [("1", 1), ("2", 2), ("3", 2)] {
-            let token = id.repeat(64);
-            headers.insert(
-                header::AUTHORIZATION,
-                format!("Bearer {token}").parse().unwrap(),
-            );
-            let (account, session) = music_session(&pool, &headers).await.unwrap();
-            assert_eq!(account, expected);
-            assert_ne!(session, token);
-            assert!(!sessions.contains(&session));
-            sessions.push(session);
-        }
     }
 
     #[sqlx::test]

@@ -608,3 +608,11 @@ private fun playbackTime(milliseconds: Long): String {
     val seconds = milliseconds / 1000
     return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
+
+private val RepeatMode.label: String
+    get() =
+        when (this) {
+            RepeatMode.Off -> "Выкл."
+            RepeatMode.All -> "Все"
+            RepeatMode.One -> "Один"
+        }

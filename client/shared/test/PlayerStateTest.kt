@@ -97,4 +97,17 @@ class PlayerStateTest {
         assertSame(tracks.last(), player.request?.track)
         assertFalse(player.canNext)
     }
+
+    @Test
+    fun unshufflePreservesTheSelectedOccurrenceEvenForTheSameInstance() {
+        val repeated = tracks.first()
+        player.start(listOf(repeated, tracks[1], repeated, tracks[2]), 2)
+        val current = player.request
+        player.shuffle()
+        player.shuffle()
+        assertSame(current, player.request)
+        assertSame(tracks[2], player.upcoming)
+        player.move(-1)
+        assertSame(tracks[1], player.request?.track)
+    }
 }

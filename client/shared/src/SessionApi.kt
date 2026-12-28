@@ -19,8 +19,6 @@ import io.ktor.http.contentType
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -56,35 +54,7 @@ internal class SessionApi(
     val endpoint: Url,
     private val token: String,
 ) {
-    suspend fun deviceRequest(
-        action: String,
-        body: JsonObject,
-    ): JsonObject? {
-        val response =
-            client.post(apiEndpoint(endpoint, "/player/$action")) {
-                bearerAuth(token)
-                contentType(ContentType.Application.Json)
-                deviceTimeout()
-                setBody(body.toString())
-            }
-        return when (response.sessionStatus) {
-            HttpStatusCode.OK -> Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            HttpStatusCode.Accepted -> null
-            else -> throw SetupError("Устройство недоступно.")
-        }
-    }
-
-    suspend fun transferQueue(ids: JsonArray): List<Song> {
-        val response =
-            client.post(apiEndpoint(endpoint, "/player/queue")) {
-                bearerAuth(token)
-                contentType(ContentType.Application.Json)
-                deviceTimeout()
-                setBody(ids.toString())
-            }
-        if (response.sessionStatus != HttpStatusCode.OK) throw SetupError("Очередь недоступна.")
-        return Json.parseToJsonElement(response.bodyAsText()).jsonArray.map { song(it.jsonObject) }
-    }
+    val devices = DeviceApi(client, endpoint, token)
 
     suspend fun musicLogin(
         action: String,

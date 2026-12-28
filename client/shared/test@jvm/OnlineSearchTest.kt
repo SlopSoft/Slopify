@@ -245,22 +245,32 @@ class OnlineSearchTest {
     @Test
     fun transferredPreviewUsesOnlyValidatedRecordings() {
         val source =
-            buildJsonObject {
-                put("title", "Song")
-                put("artist", "Artist")
-                put("album", "Source")
-            }
+            DevicePlayback(
+                1,
+                "Song",
+                "Artist",
+                "Source",
+                0,
+                PlaybackStatus.Playing,
+                PlaybackProgress(),
+                false,
+                false,
+                false,
+                RepeatMode.Off,
+            )
 
         fun preview(
             id: String,
             fallback: String,
-        ) = previewFromQueue(
-            buildJsonObject {
-                put("preview", id)
-                put("fallback", fallback)
-            },
-            source,
-        )
+        ): SearchTrack {
+            val offer =
+                buildJsonObject {
+                    put("id", 1L)
+                    put("preview", id)
+                    put("fallback", fallback)
+                }.queueOffer()
+            return (offer as QueueOffer.Preview).track(source)
+        }
         val backup = "youtube_music/abcdefghijk"
         assertEquals(onlineResults(response).items.last().providers, preview("yandex/3-2", backup).providers)
         for (invalid in listOf("album/2", "artist/3", "7", "../setup", "yandex/3-2/extra")) {

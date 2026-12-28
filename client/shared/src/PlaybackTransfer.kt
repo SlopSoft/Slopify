@@ -1,152 +1,171 @@
 package slopsoft.slopify
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import kotlin.math.abs
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 internal const val TRANSFER_POLL_MS = 80L
 
+private sealed interface TransferState {
+    val id: Long
+
+    class Offering(
+        val queue: QueueOffer,
+    ) : TransferState {
+        override val id get() = queue.id
+    }
+
+    class Waiting(
+        override val id: Long,
+        val follow: String?,
+    ) : TransferState
+
+    class Receiving(
+        override val id: Long,
+        val seek: TimeMark? = null,
+    ) : TransferState
+
+    class Positioned(
+        override val id: Long,
+    ) : TransferState
+
+    class Accepted(
+        override val id: Long,
+    ) : TransferState
+}
+
 internal class PlaybackTransfer(
-    private val loadQueue: suspend (JsonObject, JsonObject) -> List<PlayerTrack>,
+    private val clock: TimeSource = TimeSource.Monotonic,
+    private val loadQueue: suspend (QueueOffer, DevicePlayback) -> List<PlayerTrack>,
 ) {
-    var active: Long? = null
-        private set
-    private var following: String? = null
-    private var offer: JsonObject? = null
-    private var receiving: Long? = null
-    private var accepted: Long? = null
-    private var cancel: Long? = null
-    private var seekStarted: TimeSource.Monotonic.ValueTimeMark? = null
-    private var started = false
+    private var state: TransferState? = null
+    private var cancelled: Long? = null
+    val active get() = state?.id
 
-    fun report(body: JsonObjectBuilder) {
-        body.put("supports_transfer", true)
-        offer?.let { body.put("offer", it) }
-        receiving?.let { body.put("receiving", it) }
-        accepted?.let { body.put("accepted", it) }
-        cancel?.let { body.put("cancel", it) }
-    }
+    fun report(): TransferReport =
+        when (val current = state) {
+            is TransferState.Offering -> TransferReport(offer = current.queue)
+            is TransferState.Receiving, is TransferState.Positioned -> TransferReport(receiving = current.id)
+            is TransferState.Accepted -> TransferReport(receiving = current.id, accepted = current.id)
+            else -> TransferReport(cancel = cancelled)
+        }
 
-    private fun reset() {
-        active = null
-        following = null
-        offer = null
-        receiving = null
-        accepted = null
-        cancel = null
-        seekStarted = null
-        started = false
-    }
+    private val preparing get() = state is TransferState.Receiving || state is TransferState.Positioned
 
     fun disconnected(player: PlayerState) {
-        if (receiving != null && accepted == null) fail(player)
+        if (preparing) fail(player)
     }
 
     fun fail(player: PlayerState) {
-        val id = active
-        receiving?.let(player::release)
-        reset()
-        cancel = id
+        cancelled = active
+        reset(player)
+    }
+
+    private fun reset(player: PlayerState) {
+        if (preparing) active?.let(player::release)
+        state = null
     }
 
     suspend fun update(
-        event: JsonObject?,
+        event: TransferEvent?,
         peers: List<RemoteDevice>,
         self: String?,
         player: PlayerState,
         local: PlayerControls?,
         select: (String?) -> Unit,
     ) {
+        cancelled = null
         if (event == null) {
-            // The source may have already cleared the transfer before a third controller polls again.
-            val destination = peers.firstOrNull { it.id == following && it.playback != null && it.playback.number("revision") == active }
-            if (destination != null) select(destination.id)
+            // A third controller can miss Follow if the source has already released its revision.
+            val follow = (state as? TransferState.Waiting)?.follow
+            val destination = peers.firstOrNull { it.id == follow && it.playback?.revision == active }
             val interrupted = active != null && destination == null
-            if (interrupted && accepted == null) receiving?.let(player::release)
-            reset()
+            reset(player)
+            if (destination != null) select(destination.id)
             if (interrupted) throw SetupError("Перенос прерван.")
             return
         }
-        val id = event.number("id")
+        val (id, source, target, revision) = event.request
         if (active != id) {
-            if (accepted == null) receiving?.let(player::release)
-            reset()
+            reset(player)
+            state = TransferState.Waiting(id, null)
         }
-        active = id
-        offer = null
-        when (event.text("phase")) {
-            "offer" -> {
-                require(player.request?.revision == event.number("revision"))
-                offer = player.offer(id) ?: throw SetupError("Эту очередь нельзя перенести.")
+        when (event.phase) {
+            TransferPhase.Offer -> {
+                require(player.request?.revision == revision)
+                val queue = player.offer(id) ?: throw SetupError("Эту очередь нельзя перенести.")
+                state = TransferState.Offering(queue)
             }
 
-            "prepare" -> {
-                val source = checkNotNull(peers.find { it.id == event.text("source") }?.playback)
-                if (receiving != id) {
-                    val before = player.request
-                    val queue = event.getValue("queue").jsonObject
-                    val tracks = loadQueue(queue, source)
-                    require(player.request === before)
-                    player.receive(id, tracks, queue, source)
-                    receiving = id
-                    return
-                }
-                require(player.request?.revision == id && local?.error == null)
-                if (local == null || !local.canSeek) return
-                val playing = source.text("status") == "Playing"
-                if (!started) {
-                    val position = event.number("position")
-                    // The paused destination resumes only after checking the seek on the next sync.
-                    val seekTo = (position + if (playing) TRANSFER_POLL_MS else 0L).coerceAtMost(local.progress.durationMillis - 1)
-                    if (seekStarted == null) {
-                        local.seek(seekTo)
-                        seekStarted = TimeSource.Monotonic.markNow()
-                        return
-                    }
-                    val actual = local.sample?.invoke() ?: local.progress
-                    if (actual.durationMillis <= 0 || abs(actual.positionMillis - position) > 350) {
-                        check(checkNotNull(seekStarted).elapsedNow().inWholeSeconds < 4)
-                        if (actual.durationMillis > 0) local.seek(seekTo)
-                        return
-                    }
-                    started = true
-                }
-                if ((local.status == PlaybackStatus.Playing) != playing) {
-                    local.toggle()
-                    return
-                }
-                accepted = id
+            TransferPhase.Prepare -> {
+                val playback = checkNotNull(peers.find { it.id == source }?.playback)
+                require(playback.revision == revision)
+                prepare(event, playback, player, local)
             }
 
-            "wait" -> {
-                if (self != event.text("source") && self != event.text("target")) following = event.text("target")
+            TransferPhase.Wait -> {
+                state = TransferState.Waiting(id, target.takeIf { self != source && self != target })
             }
 
-            "finish", "follow" -> {
-                if (event.text("phase") == "finish") {
-                    if (player.request?.revision != event.number("revision")) return
-                    player.release(event.number("revision"))
-                }
-                select(event.text("target"))
-                reset()
+            TransferPhase.Finish -> {
+                state = null
+                if (player.request?.revision != revision) return
+                player.release(revision)
+                select(target)
             }
 
-            "done" -> {
-                reset()
+            TransferPhase.Follow -> {
+                state = null
+                select(target)
+            }
+
+            TransferPhase.Done -> {
+                state = null
             }
         }
     }
-}
 
-internal fun previewFromQueue(
-    queue: JsonObject,
-    source: JsonObject,
-): SearchTrack {
-    val recording = RecordingRef(queue.text("preview"))
-    val fallback = queue["fallback"]?.let { requireNotNull(fallbackRecording(it.jsonPrimitive.content)) }
-    return SearchTrack(recording, source.text("title"), source.text("artist"), source.text("album"), fallback = fallback)
+    private suspend fun prepare(
+        event: TransferEvent,
+        source: DevicePlayback,
+        player: PlayerState,
+        local: PlayerControls?,
+    ) {
+        val id = event.request.id
+        val current = state
+        if (current is TransferState.Waiting) {
+            val offer = requireNotNull(event.queue)
+            require(offer.id == id)
+            val before = player.request
+            val tracks = loadQueue(offer, source)
+            require(player.request === before)
+            player.receive(tracks, offer, source)
+            state = TransferState.Receiving(id)
+            return
+        }
+        require(player.request?.revision == id && local?.error == null)
+        if (local == null || !local.canSeek) return
+        val playing = source.status == PlaybackStatus.Playing
+        if (current is TransferState.Receiving) {
+            val target = (event.position + if (playing) TRANSFER_POLL_MS else 0L).coerceIn(0, local.progress.durationMillis - 1)
+            if (current.seek == null) {
+                local.seek(target)
+                state = TransferState.Receiving(id, clock.markNow())
+                return
+            }
+            val actual = local.sample?.invoke() ?: local.progress
+            require(player.request?.revision == id)
+            if (actual.durationMillis <= 0 || abs(actual.positionMillis - event.position) > 350) {
+                check(current.seek.elapsedNow().inWholeSeconds < 4)
+                if (actual.durationMillis > 0) local.seek(target)
+                return
+            }
+            state = TransferState.Positioned(id)
+        }
+        if ((local.status == PlaybackStatus.Playing) != playing) {
+            local.toggle()
+            return
+        }
+        state = TransferState.Accepted(id)
+    }
 }

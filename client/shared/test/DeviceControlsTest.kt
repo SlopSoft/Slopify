@@ -1,8 +1,5 @@
 package slopsoft.slopify
 
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,19 +25,12 @@ class DeviceControlsTest {
                 player = player,
             )
         val request = checkNotNull(player.request)
-        val device =
-            RemoteDevice(
-                buildJsonObject {
-                    put("id", "laptop")
-                    put("name", "Ноутбук")
-                    put("playback", playbackState(request, local))
-                },
-            )
+        val device = RemoteDevice("laptop", "Ноутбук", true, playbackState(request, local))
         val remote =
-            device.controls {
-                assertEquals(JsonPrimitive("laptop"), it["target"])
-                assertEquals(JsonPrimitive(request.revision), it["revision"])
-                local.applyCommand(it)
+            device.controls { target, command ->
+                assertEquals("laptop", target)
+                assertEquals(request.revision, command.revision)
+                local.applyCommand(command, request)
             }
         assertEquals("First", device.title)
         assertEquals("Ноутбук", remote.deviceName)
@@ -72,7 +62,7 @@ class DeviceControlsTest {
         source.move(1)
         val request = checkNotNull(source.request)
         val controls = PlayerControls(PlaybackStatus.Playing, PlaybackProgress(3000, 90000), null, {}, {}, source)
-        target.receive(42, tracks, checkNotNull(source.offer(42)), playbackState(request, controls))
+        target.receive(tracks, checkNotNull(source.offer(42)), playbackState(request, controls))
         assertTrue(checkNotNull(target.request).startPaused)
         assertTrue(target.shuffled)
         assertEquals(RepeatMode.All, target.repeatMode)

@@ -94,7 +94,7 @@ internal fun AppLayout(
     val remote = devices?.remote
     val track =
         if (remote != null) {
-            remember(remote.id, remote.playback?.get("revision")) { remote.track(devices::cover) }
+            remember(remote.id, remote.playback?.revision) { remote.track(devices::cover) }
         } else {
             localTrack
         }

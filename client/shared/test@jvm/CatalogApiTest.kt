@@ -2,8 +2,6 @@ package slopsoft.slopify
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,7 +40,7 @@ class CatalogApiTest {
                 assertEquals(songs, api.playlistApi.playlistTracks(8))
                 assertEquals(songs, api.playlistApi.likedSongs())
                 assertEquals(songs, api.search.library("Group"))
-                assertEquals(songs, api.transferQueue(JsonArray(listOf(JsonPrimitive(2), JsonPrimitive(3)))))
+                assertEquals(songs, api.devices.queue(listOf(2L, 3L)))
             }
             assertEquals(
                 listOf(

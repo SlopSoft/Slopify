@@ -83,7 +83,7 @@ class WaveTest {
         source.start(tracks, wave = true)
         val controls = PlayerControls(PlaybackStatus.Playing, PlaybackProgress(0, 90000), null, {}, {}, source)
         val player = PlayerState()
-        player.receive(42, tracks, checkNotNull(source.offer(42)), playbackState(checkNotNull(source.request), controls))
+        player.receive(tracks, checkNotNull(source.offer(42)), playbackState(checkNotNull(source.request), controls))
         player.excludeFromWave(player.waveDislikes { it == 2L })
         assertSame(tracks[1], player.request?.track)
         assertSame(tracks[1], player.upcoming)

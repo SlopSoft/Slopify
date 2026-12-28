@@ -3,14 +3,6 @@ package slopsoft.slopify
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 
 internal class PlayerState(
     private val onStart: () -> Unit = {},
@@ -59,48 +51,36 @@ internal class PlayerState(
         select(PlaybackQueue(tracks, index = at, wave = wave))
     }
 
-    fun offer(id: Long): JsonObject? {
+    fun offer(id: Long): QueueOffer? {
         val track = request?.track ?: return null
-        if (track.previewId != null) {
-            return buildJsonObject {
-                put("id", id)
-                put("preview", track.previewId.path)
-                track.fallbackId?.let { put("fallback", it.path) }
-            }
-        }
-        val original = queue.tracks
-        if (original.size !in 1..4096 || original.any { it.libraryId == null }) return null
-        return buildJsonObject {
-            put("id", id)
-            putJsonArray("tracks") { original.forEach { add(checkNotNull(it.libraryId)) } }
-            putJsonArray("order") { queue.order.forEach { add(it) } }
-            put("index", queue.index)
-            if (queue.wave) put("wave", true)
-        }
+        if (track.previewId != null) return QueueOffer.Preview(id, track.previewId, track.fallbackId)
+        if (queue.tracks.size !in 1..MAX_TRANSFER_TRACKS) return null
+        val ids = queue.tracks.map { it.libraryId ?: return null }
+        return QueueOffer.Library(id, ids, queue.order, queue.index, queue.wave)
     }
 
     fun receive(
-        id: Long,
         tracks: List<PlayerTrack>,
-        offer: JsonObject,
-        source: JsonObject,
+        offer: QueueOffer,
+        source: DevicePlayback,
     ) {
-        val order = offer["order"]?.jsonArray?.map { it.jsonPrimitive.int } ?: listOf(0)
-        val at = offer["index"]?.jsonPrimitive?.int ?: 0
-        require(order.sorted() == tracks.indices.toList() && at in tracks.indices)
-        val mode = RepeatMode.valueOf(source.getValue("repeat").jsonPrimitive.content)
-        onStart()
-        preparedWave = emptyList()
+        when (offer) {
+            is QueueOffer.Library -> require(tracks.map { it.libraryId } == offer.tracks)
+            is QueueOffer.Preview -> require(tracks.single().previewId == offer.recording)
+        }
+        val library = offer as? QueueOffer.Library
         val received =
             PlaybackQueue(
                 tracks,
-                order,
-                at,
-                wave = offer["wave"]?.jsonPrimitive?.content == "true",
-                shuffled = source.getValue("shuffle").jsonPrimitive.content == "true",
-                repeat = mode,
+                library?.order ?: listOf(0),
+                library?.index ?: 0,
+                wave = library?.wave == true,
+                shuffled = source.shuffle,
+                repeat = source.repeat,
             )
-        select(received, PlaybackRequest(received.current, id, startPaused = true))
+        onStart()
+        preparedWave = emptyList()
+        select(received, PlaybackRequest(received.current, offer.id, startPaused = true))
     }
 
     fun release(revision: Long) {

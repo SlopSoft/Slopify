@@ -26,116 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
-import kotlinx.serialization.json.put
 import kotlin.random.Random
-
-internal fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
-
-internal fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.long
-
-internal fun playbackState(
-    request: PlaybackRequest,
-    controls: PlayerControls,
-): JsonObject {
-    val track = request.track
-    val player = checkNotNull(controls.player)
-    return buildJsonObject {
-        put("revision", request.revision)
-        put("title", track.title.take(512))
-        put("artist", track.artist.take(512))
-        put("album", track.collection.take(512))
-        put("cover", track.album?.takeIf { it.hasCover }?.id ?: 0L)
-        put("status", if (controls.error != null) "Failed" else controls.status?.name ?: "Loading")
-        put("position", controls.progress.positionMillis.coerceAtLeast(0))
-        put("duration", controls.progress.durationMillis.coerceAtLeast(0))
-        put("next", player.canNext)
-        put("previous", player.canPrevious)
-        put("shuffle", player.shuffled)
-        put("repeat", player.repeatMode.name)
-    }
-}
-
-internal fun PlayerControls.applyCommand(command: JsonObject) {
-    when (command.text("action")) {
-        "pause" -> if (status == PlaybackStatus.Playing) toggle()
-        "play" -> if (error != null || (status != PlaybackStatus.Playing && status != PlaybackStatus.Loading)) toggle()
-        "seek" -> if (canSeek) seek(command.number("position"))
-        "next" -> if (player?.canNext == true) player.move(1)
-        "previous" -> if (player?.canPrevious == true) player.move(-1)
-        "shuffle" -> player?.shuffle()
-        "repeat" -> player?.cycleRepeat()
-    }
-}
-
-internal class RemoteDevice(
-    json: JsonObject,
-) {
-    val id = json.text("id")
-    val transferable = json["supports_transfer"]?.jsonPrimitive?.boolean == true
-    val name = json.text("name")
-    val playback = json["playback"] as? JsonObject
-    val playing = playback?.text("status") == "Playing"
-    val title = playback?.text("title")
-
-    fun track(loadCover: suspend (Long) -> ByteArray?): PlayerTrack {
-        val state = checkNotNull(playback)
-        return PlayerTrack(
-            state.text("title"),
-            state.text("artist"),
-            state.text("album"),
-            cover = { state.number("cover").takeIf { it > 0 }?.let { loadCover(it) } },
-        )
-    }
-
-    fun controls(send: (JsonObject) -> Unit): PlayerControls {
-        val state = checkNotNull(playback)
-
-        fun command(
-            action: String,
-            position: Long = 0,
-        ) {
-            send(
-                buildJsonObject {
-                    put("target", id)
-                    put("revision", state.number("revision"))
-                    put("action", action)
-                    put("position", position)
-                },
-            )
-        }
-        val queue =
-            object : QueueControls {
-                override val shuffled = state.getValue("shuffle").jsonPrimitive.boolean
-                override val repeatMode = RepeatMode.valueOf(state.text("repeat"))
-                override val canNext = state.getValue("next").jsonPrimitive.boolean
-                override val canPrevious = state.getValue("previous").jsonPrimitive.boolean
-
-                override fun move(step: Int) = command(if (step > 0) "next" else "previous")
-
-                override fun cycleRepeat() = command("repeat")
-
-                override fun shuffle() = command("shuffle")
-            }
-        val status = PlaybackStatus.valueOf(state.text("status"))
-        return PlayerControls(
-            status,
-            PlaybackProgress(state.number("position"), state.number("duration")),
-            if (status == PlaybackStatus.Failed) "Ошибка воспроизведения" else null,
-            toggle = { command(if (playing) "pause" else "play") },
-            seek = { command("seek", it) },
-            player = queue,
-            deviceName = name,
-        )
-    }
-}
 
 internal class Devices(
     private val api: SessionApi,
@@ -162,10 +53,9 @@ internal class Devices(
     private val commands = Mutex()
     private val transfer =
         PlaybackTransfer { queue, source ->
-            if ("preview" in queue) {
-                listOf(previewTrack(previewFromQueue(queue, source)))
-            } else {
-                api.transferQueue(queue.getValue("tracks").jsonArray).map(libraryTrack)
+            when (queue) {
+                is QueueOffer.Preview -> listOf(previewTrack(queue.track(source)))
+                is QueueOffer.Library -> api.devices.queue(queue.tracks).map(libraryTrack)
             }
         }
     var self by mutableStateOf<String?>(null)
@@ -178,19 +68,13 @@ internal class Devices(
         player: PlayerState,
     ) {
         val source = remote?.id ?: self ?: return
-        val revision = remote?.playback?.number("revision") ?: player.request?.revision ?: return
-        val request =
-            buildJsonObject {
-                put("source", source)
-                put("target", target)
-                put("revision", revision)
-                put("id", Random.nextLong())
-            }
+        val revision = remote?.playback?.revision ?: player.request?.revision ?: return
+        val request = TransferRequest(Random.nextLong(), source, target, revision)
         transferring = true
         error = null
         scope.launch {
             try {
-                api.deviceRequest("transfer", request)
+                api.devices.transfer(request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SessionExpired) {
@@ -224,12 +108,15 @@ internal class Devices(
         }
     }
 
-    fun send(command: JsonObject) {
+    fun send(
+        target: String,
+        command: DeviceCommand,
+    ) {
         scope.launch {
             try {
                 val sent =
                     withTimeoutOrNull(4500) {
-                        commands.withLock { api.deviceRequest("command", command) }
+                        commands.withLock { api.devices.send(target, command) }
                         true
                     }
                 error = if (sent == true) null else "Нет подтверждения команды."
@@ -265,19 +152,14 @@ internal class Devices(
                     } else {
                         local
                     }
-                val body =
-                    buildJsonObject {
-                        put("name", name)
-                        transfer.report(this)
-                        put("playback", if (request != null && sampled?.player != null) playbackState(request, sampled) else JsonNull)
-                    }
-                val result = checkNotNull(api.deviceRequest("sync", body))
+                val playback = if (request != null && sampled?.player != null) playbackState(request, sampled) else null
+                val result = api.devices.sync(name, playback, transfer.report())
                 connected = true
-                self = result["self"]?.jsonPrimitive?.content
-                peers = result.getValue("devices").jsonArray.map { RemoteDevice(it.jsonObject) }
+                self = result.self
+                peers = result.devices
                 if (selected == null && player.request == null) selected = peers.firstOrNull { it.playing }?.id
                 if (!selected.isNullOrEmpty() && remote == null) selected = null
-                val event = result["transfer"] as? JsonObject
+                val event = result.transfer
                 try {
                     transfer.update(event, peers, self, player, controls().takeIf { request === player.request }, ::select)
                 } catch (cancelled: CancellationException) {
@@ -289,10 +171,10 @@ internal class Devices(
                     error = (failure as? SetupError)?.message ?: "Не удалось перенести воспроизведение."
                 }
                 transferring = transfer.active != null
-                val incoming = result.getValue("commands").jsonArray
+                val incoming = result.commands
                 incoming.forEach {
-                    if (request != null && request === player.request && it.jsonObject.number("revision") == request.revision) {
-                        controls()?.applyCommand(it.jsonObject)
+                    if (request != null && request === player.request) {
+                        controls()?.applyCommand(it, request)
                     }
                 }
                 // Publish changes promptly, and poll less often when there is no remote player.
@@ -354,7 +236,7 @@ internal fun DeviceDialog(
                 val source = devices.remote
                 val canTransfer =
                     if (source != null) {
-                        source.transferable && source.playback?.text("status") in listOf("Playing", "Paused")
+                        source.transferable && source.playback?.status in listOf(PlaybackStatus.Playing, PlaybackStatus.Paused)
                     } else {
                         player.request != null && local?.canSeek == true && devices.peers.any { it.transferable }
                     }

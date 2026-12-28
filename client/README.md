@@ -6,6 +6,20 @@ This is a Kotlin Multiplatform project targeting Android, Desktop (JVM), built w
 
 The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root are self-bootstrapping wrappers for the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required. Build the whole project with `./kotlin build`.
 
+### Architecture and checks
+
+[SetupApi](shared/src/SetupApi.kt) owns the HTTP client. Sign-in creates a [SessionApi](shared/src/SessionApi.kt) for one endpoint and token. [AccessState](shared/src/AccessState.kt) manages the lifetime of the session and its background work. [AppStorage](shared/src/AppStorage.kt) connects the session vault, preferences, offline tracks, temporary previews and the shared media cache.
+
+[PlaybackQueue](shared/src/PlaybackQueue.kt) keeps the original list and a permutation of its positions. Turning shuffle off restores the selected occurrence even if a playlist contains the same track twice. [PlayerTracks](shared/src/PlayerTracks.kt) binds an entry to its audio source. [Playback](shared/src/Playback.kt) owns prefetch jobs and decoder slots. Disposing a slot closes its decoder and removes its preview file. [PlaybackTransfer](shared/src/PlaybackTransfer.kt) handles transfer events. [DeviceApi](shared/src/DeviceApi.kt) and [DeviceJson](shared/src/DeviceJson.kt) handle HTTP and JSON.
+
+Run these checks in `client/` with the Android SDK installed. The build and JVM tests run independently of the server.
+
+```sh
+ktlint '**/*.{kt,kts}' '!**/build/**' '!**/.kotlin/**'
+./kotlin build
+JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED ./kotlin test -p jvm
+```
+
 ### Running
 
 Use the run configurations provided by the run widget in your IDE's toolbar. You can also run each module from the command line:

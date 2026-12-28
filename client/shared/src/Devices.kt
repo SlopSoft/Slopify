@@ -91,7 +91,6 @@ internal class RemoteDevice(
             state.text("title"),
             state.text("artist"),
             state.text("album"),
-            load = { _, _ -> error("Remote audio stays on its device") },
             cover = { state.number("cover").takeIf { it > 0 }?.let { loadCover(it) } },
         )
     }

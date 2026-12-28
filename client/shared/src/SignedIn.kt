@@ -130,49 +130,12 @@ internal fun SignedIn(
         adding = null
     }
 
-    suspend fun albumCover(release: LibraryAlbum): ByteArray? {
-        if (!release.hasCover) return null
-        return storage.cache.albumCover(endpoint, username, release.id, release.revision) { api.cover(release.id) }
-    }
+    val playerTracks = remember(api, username) { PlayerTracks(api, storage, username) }
 
     val artistImages =
         remember(albums, api, thumbnails) {
-            ArtistImages(albums.orEmpty(), { api.artistPhoto(it) }, ::albumCover)
+            ArtistImages(albums.orEmpty(), { api.artistPhoto(it) }, playerTracks::albumCover)
         }
-
-    fun albumTrack(
-        release: LibraryAlbum,
-        track: LibraryTrack,
-    ): PlayerTrack {
-        val id = storage.trackId(endpoint, username, track.id)
-        return PlayerTrack(
-            title = track.title,
-            artist = track.credit(release.artist),
-            artists = track.artists.ifEmpty { release.artists },
-            collection = release.title,
-            album = release,
-            libraryId = track.id,
-            cacheId = id,
-            load = { _, _ -> api.audio(track.id) },
-            cover = { albumCover(release) },
-            cache = { storage.cache.store(id, it) { write -> api.download(it, write) } },
-        )
-    }
-
-    fun previewTrack(track: SearchTrack): PlayerTrack =
-        PlayerTrack(
-            title = track.title,
-            artist = track.artist,
-            collection = track.source,
-            previewId = track.ref as RecordingRef,
-            fallbackId = track.fallback,
-            cover = { api.search.cover(track) },
-            load = { file, progress ->
-                storage.previews.load(checkNotNull(file)) { write ->
-                    api.search.downloadPreview(track, progress, write)
-                }
-            },
-        )
 
     val devices =
         remember(api) {
@@ -182,8 +145,8 @@ internal fun SignedIn(
                 if (desktop) "Компьютер" else "Телефон",
                 scope,
                 onSessionExpired,
-                libraryTrack = { albumTrack(it.album, it.track) },
-                previewTrack = ::previewTrack,
+                libraryTrack = { playerTracks.library(it.album, it.track) },
+                previewTrack = playerTracks::preview,
             )
         }
     val pins = remember(endpoint, username) { PlaylistPins(storage.playlistPinsFile(endpoint, username), scope) }
@@ -213,7 +176,7 @@ internal fun SignedIn(
 
     val wave =
         remember(player, api) {
-            WaveState(player, { api.wave().map { albumTrack(it.album, it.track) } }, onSessionExpired)
+            WaveState(player, { api.wave().map { playerTracks.library(it.album, it.track) } }, onSessionExpired)
         }
 
     LaunchedEffect(devices.connected) {
@@ -231,7 +194,7 @@ internal fun SignedIn(
         songs: List<Song>,
         index: Int,
     ) {
-        player.start(songs.map { albumTrack(it.album, it.track) }, index)
+        player.start(songs.map { playerTracks.library(it.album, it.track) }, index)
     }
 
     LaunchedEffect(catalog.revision, player.request == null) { wave.prepare() }
@@ -307,7 +270,7 @@ internal fun SignedIn(
                             ratings = ratings,
                             state = search,
                             albums = albums.orEmpty(),
-                            albumCover = ::albumCover,
+                            albumCover = playerTracks::albumCover,
                             artistImages = artistImages,
                             onArtist = { openLibrary(LibraryRoute.Artist(it)) },
                             playSongs = { songs, index -> playSongs(songs, index) },
@@ -318,7 +281,7 @@ internal fun SignedIn(
                                     ?.previewId
                                     ?.path,
                             onPlay = { track ->
-                                player.play(previewTrack(track))
+                                player.play(playerTracks.preview(track))
                             },
                             onOpen = { openLibrary(LibraryRoute.Album(it)) },
                             onSessionExpired = onSessionExpired,
@@ -339,7 +302,7 @@ internal fun SignedIn(
                                     onSelect = { route = LibraryRoute.Playlists(it) },
                                     onAdded = ::finishAdding,
                                     onAdd = { adding = it },
-                                    loadCover = ::albumCover,
+                                    loadCover = playerTracks::albumCover,
                                     isSaved = ::isSaved,
                                     onPlay = { songs, index -> playSongs(songs, index) },
                                     onSave = { saves.save(it.asFlow(), savedIds) },
@@ -381,13 +344,15 @@ internal fun SignedIn(
                                         },
                                     onArtist = { openLibrary(LibraryRoute.Artist(it)) },
                                     loadTracks = { api.tracks(selectedAlbum.id) },
-                                    loadCover = { albumCover(selectedAlbum) },
+                                    loadCover = { playerTracks.albumCover(selectedAlbum) },
                                     isSaved = ::isSaved,
                                     saving = saves.saving,
                                     downloadError = saves.error,
                                     onSave = { saves.save(it.asFlow(), savedIds) },
                                     onAdd = { adding = it },
-                                    onPlay = { tracks, index -> player.start(tracks.map { albumTrack(selectedAlbum, it) }, index) },
+                                    onPlay = { tracks, index ->
+                                        player.start(tracks.map { playerTracks.library(selectedAlbum, it) }, index)
+                                    },
                                     onSessionExpired = onSessionExpired,
                                 )
                             }
@@ -400,7 +365,7 @@ internal fun SignedIn(
                                     catalog.error,
                                     thumbnails,
                                     artistImages,
-                                    loadCover = ::albumCover,
+                                    loadCover = playerTracks::albumCover,
                                     onSessionExpired = onSessionExpired,
                                     onRetry = { catalog.refresh() },
                                     onArtist = { openLibrary(LibraryRoute.Artist(it)) },
@@ -504,19 +469,6 @@ internal fun GuestDownloads(
         }
     }
 }
-
-private fun DownloadedTrack.playerTrack(inAccount: (DownloadedTrack) -> Boolean = { false }): PlayerTrack =
-    PlayerTrack(
-        track.title,
-        track.credit(artist),
-        album,
-        artists = track.artists.ifEmpty { listOf(artist) },
-        albumArtist = artist,
-        load = { _, _ -> audio },
-        libraryId = track.id.takeIf { inAccount(this) },
-        downloadId = id,
-        downloadedAlbumId = albumId,
-    )
 
 @Composable
 private fun ScreenBody(

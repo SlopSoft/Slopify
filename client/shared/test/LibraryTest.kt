@@ -96,7 +96,7 @@ class LibraryTest {
                 song.track.title,
                 song.track.credit(song.artist),
                 song.album,
-                load = { _, _ -> song.audio },
+                source = TrackSource.Offline(song.audio),
                 artists = artists,
                 albumArtist = song.artist,
                 downloadedAlbumId = song.albumId,
@@ -117,7 +117,14 @@ class LibraryTest {
     @Test
     fun downloadLinksScopeAlbumsToTheirArtist() {
         val track =
-            PlayerTrack("Лето", "Artist", "Сезоны", load = { _, _ -> download.audio }, downloadId = download.id, downloadedAlbumId = 1)
+            PlayerTrack(
+                "Лето",
+                "Artist",
+                "Сезоны",
+                source = TrackSource.Offline(download.audio),
+                downloadId = download.id,
+                downloadedAlbumId = 1,
+            )
         val album = track.downloadPage(PlayerDestination.Album)
         val artist = track.downloadPage(PlayerDestination.Artist(track.artist))
         assertTrue(album.includes(download))

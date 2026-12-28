@@ -11,7 +11,7 @@ class WaveTest {
         vararg artists: String,
     ): PlayerTrack {
         val album = LibraryAlbum(id, "Album", artists.joinToString(), 2026, false, artists.toList())
-        return PlayerTrack("$id", album.artist, album.title, { _, _ -> error("unexpected load") }, libraryId = id, album = album)
+        return PlayerTrack("$id", album.artist, album.title, libraryId = id, album = album)
     }
 
     @Test

@@ -13,7 +13,7 @@ class DeviceControlsTest {
         val player = PlayerState()
         val tracks =
             listOf("First", "Second").map { title ->
-                PlayerTrack(title, "Artist", "Album", load = { _, _ -> error("Remote playback must not load audio") })
+                PlayerTrack(title, "Artist", "Album")
             }
         player.start(tracks)
         var toggles = 0
@@ -64,7 +64,7 @@ class DeviceControlsTest {
         val target = PlayerState()
         val tracks =
             (1L..5L).map { id ->
-                PlayerTrack("Track $id", "Artist", "Album", { _, _ -> error("unexpected load") }, libraryId = id)
+                PlayerTrack("Track $id", "Artist", "Album", libraryId = id)
             }
         source.start(tracks, 2)
         source.shuffle()

@@ -91,16 +91,19 @@ class CacheTest {
                             "$id",
                             "",
                             "",
-                            cacheId = "$id",
-                            load = { _, _ ->
-                                loads++
-                                TrackAudio.Remote(url, "token", payload.size.toLong(), "revision") { _, _ -> byteArrayOf(42) }
-                            },
-                            cache = { storage.cache.store("$id", it) { write -> api.download(it, write) } },
+                            source =
+                                TrackSource.Library(
+                                    "$id",
+                                    open = {
+                                        loads++
+                                        TrackAudio.Remote(url, "token", payload.size.toLong(), "revision") { _, _ -> byteArrayOf(42) }
+                                    },
+                                    store = { storage.cache.store("$id", it) { write -> api.download(it, write) } },
+                                ),
                         )
                     }
                 player.start(songs, 2)
-                val entries = player.bufferTracks.map { BufferedTrack(it, storage) }
+                val entries = player.bufferTracks.map { BufferedTrack(it.source as TrackSource.Library, storage.cache) }
                 val active = entries.first().audio() as TrackAudio.Remote
                 for (entry in entries) entry.prefetch()
                 server.stop(0)

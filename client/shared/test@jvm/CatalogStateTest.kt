@@ -14,8 +14,8 @@ class CatalogStateTest {
     fun lateWaveNeverReplacesManualPlayback() =
         runBlocking {
             val player = PlayerState()
-            val manual = PlayerTrack("Manual", "", "", { _, _ -> error("unused") })
-            val suggestion = PlayerTrack("Wave", "", "", { _, _ -> error("unused") })
+            val manual = PlayerTrack("Manual", "", "")
+            val suggestion = PlayerTrack("Wave", "", "")
             val started = CompletableDeferred<Unit>()
             val response = CompletableDeferred<List<PlayerTrack>>()
             val wave =

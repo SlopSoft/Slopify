@@ -10,14 +10,14 @@ class PlayerStateTest {
     private val player = PlayerState()
     private val tracks =
         listOf("a", "b", "c").map {
-            PlayerTrack(it, "Artist", "Album", load = { _, _ -> error("Unexpected audio request") }, downloadId = it)
+            PlayerTrack(it, "Artist", "Album", downloadId = it)
         }
 
     @Test
     fun buffersOnlyDistinctLibraryNeighborsInPlaybackOrder() {
         val songs =
             (1..5).map { id ->
-                PlayerTrack("$id", "", "", load = { _, _ -> error("Unexpected load") }, cacheId = "$id")
+                PlayerTrack("$id", "", "", source = TrackSource.Library("$id", { error("Unexpected load") }, {}))
             }
 
         fun ids() = player.bufferTracks.map { it.cacheId }

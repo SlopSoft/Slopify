@@ -44,7 +44,8 @@ class SaveTracksTest {
                 SaveTracks(
                     this,
                     TrackDownloads(),
-                    storage,
+                    storage.offline,
+                    storage.cache,
                     Long::toString,
                     {
                         requests++
@@ -85,7 +86,8 @@ class SaveTracksTest {
                 SaveTracks(
                     this,
                     slots,
-                    storage,
+                    storage.offline,
+                    storage.cache,
                     Long::toString,
                     { remote() },
                     { _, write, _ ->
@@ -116,7 +118,8 @@ class SaveTracksTest {
                 SaveTracks(
                     this,
                     TrackDownloads(),
-                    storage,
+                    storage.offline,
+                    storage.cache,
                     Long::toString,
                     { remote() },
                     { _, write, _ -> write(byteArrayOf(42), 1) },

@@ -35,19 +35,6 @@ internal class AppStorage(
     val previews = PreviewFiles(audioDir)
     val cache =
         MediaCache(audioDir, cacheDir.resolve("covers"), dataDir.resolve("cache-settings.json"), audioMutex, offline::findSavedAudio)
-
-    suspend fun loadPlaybackSettings() {
-        cache.loadLimit()
-        settings.loadPlaybackSettings()
-    }
-
-    suspend fun save(
-        id: String,
-        album: LibraryAlbum,
-        track: LibraryTrack,
-        audio: TrackAudio.Remote,
-        download: suspend ((ByteArray, Int) -> Unit) -> Unit,
-    ) = offline.save(id, album, track, audio, { cache.copyAudio(id, audio, it) }, download)
 }
 
 internal expect class AppFile {

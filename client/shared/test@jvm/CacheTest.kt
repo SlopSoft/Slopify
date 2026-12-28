@@ -39,7 +39,7 @@ class CacheTest {
     fun sharedLimitPersistsAndShrinkingItEvictsOldestFiles() =
         withStorage { storage, root ->
             val mib = 1024L * 1024
-            storage.loadPlaybackSettings()
+            storage.cache.loadLimit()
             assertEquals(1024 * mib, storage.cache.limit)
             val dir = root.resolve("cache/audio").apply { mkdirs() }
             val oldest = dir.resolve("old.mp3")
@@ -53,16 +53,16 @@ class CacheTest {
             assertTrue(recent.exists() && !oldest.exists())
             assertEquals("playing", preview.readText())
             val restored = openStorage(root)
-            restored.loadPlaybackSettings()
+            restored.cache.loadLimit()
             assertEquals(128 * mib, restored.cache.limit)
             restored.cache.saveLimit(8 * 1024 * mib)
-            storage.loadPlaybackSettings()
+            storage.cache.loadLimit()
             assertEquals(8 * 1024 * mib, storage.cache.limit)
             root.resolve("data/cache-settings.json").writeText("""{"audioBytes":268435456}""")
-            storage.loadPlaybackSettings()
+            storage.cache.loadLimit()
             assertEquals(256 * mib, storage.cache.limit)
             root.resolve("data/cache-settings.json").writeText("""{"totalBytes":-1}""")
-            storage.loadPlaybackSettings()
+            storage.cache.loadLimit()
             assertEquals(1024 * mib, storage.cache.limit)
         }
 
@@ -147,15 +147,15 @@ class CacheTest {
     @Test
     fun lyricsPreferencesDefaultToCenteredAndSurviveRestart() =
         withStorage { storage, root ->
-            storage.loadPlaybackSettings()
+            storage.settings.loadPlaybackSettings()
             assertEquals(LyricsPreferences(100, true), storage.settings.lyricsPreferences)
             storage.settings.saveLyricsPreferences(LyricsPreferences(130, false))
             storage.settings.saveCrossfade(3)
             val restored = openStorage(root)
-            restored.loadPlaybackSettings()
+            restored.settings.loadPlaybackSettings()
             assertEquals(LyricsPreferences(130, false), restored.settings.lyricsPreferences)
             root.resolve("data/lyrics-settings.json").writeText("""{"fontPercent":999,"centered":"invalid"}""")
-            restored.loadPlaybackSettings()
+            restored.settings.loadPlaybackSettings()
             assertEquals(LyricsPreferences(100, true), restored.settings.lyricsPreferences)
             assertEquals(3, restored.settings.crossfadeSeconds)
         }
@@ -163,14 +163,14 @@ class CacheTest {
     @Test
     fun restoresLocalCrossfadeAndRejectsInvalidDurations() =
         withStorage { storage, root ->
-            storage.loadPlaybackSettings()
+            storage.settings.loadPlaybackSettings()
             assertEquals(1, storage.settings.crossfadeSeconds)
             storage.settings.saveCrossfade(0)
             val restored = openStorage(root)
-            restored.loadPlaybackSettings()
+            restored.settings.loadPlaybackSettings()
             assertEquals(0, restored.settings.crossfadeSeconds)
             root.resolve("data/playback.json").writeText("""{"crossfadeSeconds":99}""")
-            restored.loadPlaybackSettings()
+            restored.settings.loadPlaybackSettings()
             assertEquals(1, restored.settings.crossfadeSeconds)
         }
 
@@ -203,7 +203,9 @@ class CacheTest {
                     val audio = TrackAudio.Remote(url, "token", 1, null) { _, _ -> error("Unexpected range request") }
                     val artists = if (id == 2) listOf("Artist", "Guest, Jr.") else emptyList()
                     val track = LibraryTrack(id.toLong(), "Track $id", id, artists = artists)
-                    storage.save("$id", album, track, audio) { write -> api.download(audio, write, DownloadProgress()) }
+                    storage.offline.save("$id", album, track, audio, storage.cache::copyAudio) { write ->
+                        api.download(audio, write, DownloadProgress())
+                    }
                 }
                 val downloads = storage.offline.downloads()
                 assertEquals(listOf("1", "2"), downloads.map { it.id })
@@ -380,7 +382,7 @@ class CacheTest {
             val album = LibraryAlbum(1, "Album", "Artist", 2026, false)
             val audio = TrackAudio.Remote(endpoint, "token", 3, "v1") { _, _ -> error("Offline") }
             storage.cache.store("one", audio) { write -> write(cover, cover.size) }
-            storage.save("one", album, LibraryTrack(1, "First", 1), audio) { error("Expected cache hit") }
+            storage.offline.save("one", album, LibraryTrack(1, "First", 1), audio, storage.cache::copyAudio) { error("Expected cache hit") }
             val preview = storage.previews.create()
             storage.previews.load(preview) { write -> write(cover, cover.size) }
             val started = CompletableDeferred<Unit>()
@@ -388,7 +390,7 @@ class CacheTest {
             kotlinx.coroutines.withTimeout(5000) {
                 val save =
                     async {
-                        storage.save("two", album, LibraryTrack(2, "Second", 2), audio) { write ->
+                        storage.offline.save("two", album, LibraryTrack(2, "Second", 2), audio, storage.cache::copyAudio) { write ->
                             started.complete(Unit)
                             finish.await()
                             write(cover, cover.size)

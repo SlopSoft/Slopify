@@ -111,7 +111,8 @@ internal fun SignedIn(
             SaveTracks(
                 scope,
                 trackDownloads,
-                storage,
+                storage.offline,
+                storage.cache,
                 { storage.trackId(endpoint, username, it) },
                 api::audio,
                 api::download,

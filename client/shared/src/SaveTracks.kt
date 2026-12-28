@@ -22,7 +22,8 @@ internal class SavingTrack(
 internal class SaveTracks(
     private val scope: CoroutineScope,
     private val downloads: TrackDownloads,
-    private val storage: AppStorage,
+    private val offline: OfflineTracks,
+    private val cache: MediaCache,
     private val key: (Long) -> String,
     private val audio: suspend (Long) -> TrackAudio.Remote,
     private val download: suspend (TrackAudio.Remote, (ByteArray, Int) -> Unit, DownloadProgress) -> Unit,
@@ -72,14 +73,14 @@ internal class SaveTracks(
                 saving.add(current)
                 try {
                     val remote = audio(track.id)
-                    storage.save(id, album, track, remote) { write -> download(remote, write, current.progress) }
+                    offline.save(id, album, track, remote, cache::copyAudio) { write -> download(remote, write, current.progress) }
                     saveLyrics(id, track.id)
                 } finally {
                     saving.remove(current)
                 }
             }
         } finally {
-            reload.withLock { onDownloadsChanged(storage.offline.downloads()) }
+            reload.withLock { onDownloadsChanged(offline.downloads()) }
         }
     }
 
@@ -88,7 +89,7 @@ internal class SaveTracks(
         trackId: Long,
     ) {
         try {
-            storage.offline.lyrics(id) { lyrics(trackId) }
+            offline.lyrics(id) { lyrics(trackId) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (expired: SessionExpired) {

@@ -101,7 +101,8 @@ fun App(
     LaunchedEffect(storage) {
         colors = storage.settings.theme()
         onAccentChanged(colors.accent)
-        storage.loadPlaybackSettings()
+        storage.cache.loadLimit()
+        storage.settings.loadPlaybackSettings()
     }
     LaunchedEffect(storage, offline, step) {
         downloads = storage.offline.downloads()

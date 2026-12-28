@@ -20,7 +20,7 @@ internal class OfflineTracks(
         album: LibraryAlbum,
         track: LibraryTrack,
         audio: TrackAudio.Remote,
-        copyCached: suspend (AppFile) -> Boolean,
+        copyCached: suspend (String, TrackAudio.Remote, AppFile) -> Boolean,
         download: suspend ((ByteArray, Int) -> Unit) -> Unit,
     ) {
         withContext(Dispatchers.IO) {
@@ -28,7 +28,7 @@ internal class OfflineTracks(
             val copied =
                 mutex.withLock {
                     if (readDownload(id) != null) return@withContext
-                    copyCached(target)
+                    copyCached(id, audio, target)
                 }
             // Each track has its own atomic temporary file. Only cache access needs the shared lock.
             if (!copied) target.write(download)

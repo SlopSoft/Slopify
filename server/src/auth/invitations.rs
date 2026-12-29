@@ -2,22 +2,24 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
+    extract::State,
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
     routing::post,
 };
 use sqlx::PgPool;
 
-use crate::{session::bearer, setup};
+use super::{
+    bearer, check_admin,
+    credentials::{Credentials, hash_password},
+};
 
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 
-pub(crate) fn routes() -> Router<PgPool> {
+pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/invitations", post(create))
         .route("/accounts", post(register))
-        .layer(DefaultBodyLimit::max(4096))
 }
 
 async fn create(
@@ -26,18 +28,7 @@ async fn create(
 ) -> Result<impl IntoResponse, StatusCode> {
     let token = bearer(&headers)?;
     let mut tx = pool.begin().await.map_err(|_| INTERNAL)?;
-    let is_admin: bool = sqlx::query_scalar(
-        "SELECT a.is_admin FROM accounts a JOIN sessions s ON s.account_id = a.id
-         WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()",
-    )
-    .bind(token)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| INTERNAL)?
-    .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !is_admin {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    check_admin(&mut *tx, token).await?;
 
     sqlx::query("DELETE FROM invitations WHERE expires_at <= now()")
         .execute(&mut *tx)
@@ -67,7 +58,8 @@ async fn register(
     let code = fields
         .remove("code")
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
-    let (username, password) = setup::credentials(fields)?;
+    let Credentials { username, password } =
+        Credentials::registration(fields).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     if code.len() != 36 {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -82,7 +74,7 @@ async fn register(
     if !valid {
         return Err(StatusCode::FORBIDDEN);
     }
-    let hash = setup::hash_password(password).await?;
+    let hash = hash_password(password).await?;
     let mut tx = pool.begin().await.map_err(|_| INTERNAL)?;
     let consumed = sqlx::query(
         "DELETE FROM invitations

@@ -4,7 +4,7 @@ use axum::{Router, extract::State, http::StatusCode, routing::get};
 use sqlx::PgPool;
 use tokio::time::timeout;
 
-use crate::{devices, invitations, library, logging, playlists, ratings, session, setup};
+use crate::{auth, devices, library, logging, playlists, ratings};
 
 pub(crate) fn routes(
     pool: PgPool,
@@ -14,12 +14,10 @@ pub(crate) fn routes(
 ) -> Router {
     let app = Router::new()
         .route("/health", get(health))
-        .merge(setup::routes())
-        .merge(session::routes())
+        .merge(auth::routes())
         .merge(devices::routes(devices))
         .merge(playlists::routes())
         .merge(ratings::routes())
-        .merge(invitations::routes())
         .merge(library::routes(roots))
         .merge(library::imports::routes(imports))
         .with_state(pool);

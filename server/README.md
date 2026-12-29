@@ -82,7 +82,9 @@ Compose Watch синхронизирует исходники API, миграц�
 
 [config.rs](src/config.rs) читает окружение и файл пароля. [main.rs](src/main.rs) запускает миграции, восстановление, сканирование и фоновые задачи. [app.rs](src/app.rs) собирает маршруты из готовых компонентов. Сборку можно повторять без запуска дополнительных задач и очистки файлов.
 
-[session.rs](src/session.rs) проверяет сессию, [ratings.rs](src/ratings.rs) разделяет HTTP-обработчики, действия над оценками и запросы к PostgreSQL для личных оценок и «Волны», [playlists.rs](src/playlists.rs) отвечает за совместные плейлисты.
+[Модуль авторизации](src/auth.rs) проверяет сессии и права. [Правила регистрации и входа](src/auth/credentials.rs) используют общий лимит двух операций Argon2. При создании приглашения роль администратора проверяется внутри транзакции, при правке альбома — до чтения тела запроса. Для устройств и входа к провайдерам сохраняются разные идентификаторы одной сессии.
+
+[ratings.rs](src/ratings.rs) отделяет действия над оценками от SQL и HTTP. Здесь же находятся выборки «Мне нравится» и «Волна». [playlists.rs](src/playlists.rs) отвечает за совместные плейлисты.
 
 [Подготовка записи](src/library/imports/prepare.rs) объединяет одновременные запросы и позволяет повторно использовать превью. [Публикация](src/library/imports/publish.rs) координирует резервирование, установку файла и индексацию. В загрузчике [sources.py](downloader/sources.py) получает исходник, [media.py](downloader/media.py) обрабатывает MP3 и теги, [worker.py](downloader/worker.py) обслуживает gRPC. Форматы описаны в [OpenAPI](src/openapi.json) и [downloader.proto](proto/downloader.proto).
 
@@ -95,6 +97,7 @@ Compose Watch синхронизирует исходники API, миграц�
   cargo +stable build --locked &&
   cargo +stable build --locked --features swagger &&
   cargo +stable clippy --locked --all-targets -- -D warnings &&
+  cargo +stable clippy --locked --all-targets --features swagger -- -D warnings &&
   DATABASE_URL="${SLOPIFY_TEST_DATABASE_URL:?}" cargo +stable test --locked -- --include-ignored
 )
 docker build --target lint -f server/downloader/Dockerfile server
@@ -110,7 +113,7 @@ uv run --isolated --locked --project downloader --only-group dev ruff check --co
 uv run --isolated --locked --project downloader --only-group build python tests/api.py target/release/slopify-server
 ```
 
-[Результаты общего рефакторинга](../docs/refactoring.md) включают проверку совместимости с исходной версией. [Отдельный серверный план](REFACTORING.md) охватывает дополнительные изменения внутренних модулей.
+[Результаты общего рефакторинга](../docs/refactoring.md) включают проверку совместимости с исходной версией. В [серверном плане](REFACTORING.md) завершён блок 1 (этапы 0–3). Следующая задача — завершить разделение ID каталога, ключей импорта и адаптера gRPC на этапе 4.
 
 ## Журналы запросов и действий
 

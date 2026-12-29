@@ -31,7 +31,7 @@ use super::{
     media::{MAX_COVER_BYTES, open},
     scan::{check_cover, check_mp3},
 };
-use crate::session::{SessionUse, authenticated_username, session_identity};
+use crate::auth::{SessionUse, authenticated_username, session_identity};
 
 mod accounts;
 mod artists;

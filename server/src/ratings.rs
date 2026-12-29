@@ -7,7 +7,7 @@ use axum::{
 };
 use sqlx::{PgPool, types::JsonValue};
 
-use crate::session::authenticated_username;
+use crate::auth::authenticated_username;
 
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 

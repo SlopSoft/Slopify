@@ -20,7 +20,7 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 
 use super::MediaRoots;
-use crate::session::authenticated_username;
+use crate::auth::authenticated_username;
 
 pub(super) const MAX_COVER_BYTES: u64 = 5 * 1024 * 1024;
 

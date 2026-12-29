@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::{DOWNLOAD_PREFIX, MediaRoots, PUBLICATION, STAGING_DIR};
-use crate::session::bearer;
+use crate::auth::require_admin;
 
 mod files;
 pub(crate) use files::recover;
@@ -36,18 +36,7 @@ pub(super) async fn save(
     Path(id): Path<i64>,
     request: Request,
 ) -> Result<StatusCode, StatusCode> {
-    let admin: bool = sqlx::query_scalar(
-        "SELECT a.is_admin FROM sessions s JOIN accounts a ON a.id=s.account_id
-        WHERE s.token_hash=sha256(convert_to($1,'UTF8')) AND s.expires_at>now()",
-    )
-    .bind(bearer(request.headers())?)
-    .fetch_optional(&pool)
-    .await
-    .map_err(db)?
-    .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !admin {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    require_admin(&pool, request.headers()).await?;
     let root = roots.local.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let Json(body) = <Json<Value> as axum::extract::FromRequest<()>>::from_request(request, &())
         .await

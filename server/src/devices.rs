@@ -13,7 +13,7 @@ use axum::{
 };
 use sqlx::{PgPool, types::JsonValue as Value};
 
-use crate::session::{SessionUse, session_identity};
+use crate::auth::{SessionUse, session_identity};
 
 mod transfer;
 

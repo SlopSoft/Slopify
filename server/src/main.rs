@@ -10,17 +10,15 @@ compile_error!("Swagger requires a dev build with debug assertions enabled");
 mod swagger;
 
 mod app;
+mod auth;
 #[cfg(test)]
 mod catalog_fixture;
 mod config;
 mod devices;
-mod invitations;
 mod library;
 mod logging;
 mod playlists;
 mod ratings;
-mod session;
-mod setup;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -46,7 +44,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .await?;
     let imports =
         library::imports::start(pool.clone(), config.downloader, roots.local.clone()).await?;
-    setup::log_pending_code(&pool).await?;
+    auth::log_pending_code(&pool).await?;
     let app = app::routes(pool, roots, imports, devices::start());
     println!(
         "timestamp={} service=api Listening on {}",

@@ -10,7 +10,7 @@ use axum::{
 };
 use sqlx::{PgPool, types::JsonValue};
 
-use crate::session::authenticated_username;
+use crate::auth::authenticated_username;
 
 mod edit;
 pub(crate) mod external;

@@ -151,6 +151,11 @@ class Client:
         self.token = None
 
     def request(self, method, path, status=200, data=None, headers=None):
+        actual, fields, body = self.send(method, path, data, headers)
+        assert actual == status, (method, path, actual, status)
+        return fields, body
+
+    def send(self, method, path, data=None, headers=None):
         fields = {"User-Agent": "contract", **(headers or {})}
         if self.token:
             fields["Authorization"] = f"Bearer {self.token}"
@@ -161,21 +166,7 @@ class Client:
         try:
             connection.request(method, path, data, fields)
             response = connection.getresponse()
-            body = response.read()
-            if status is None:
-                assert response.status in (200, 400, 401, 415, 422), (
-                    method,
-                    path,
-                    response.status,
-                )
-            else:
-                assert response.status == status, (
-                    method,
-                    path,
-                    response.status,
-                    status,
-                )
-            return response.headers, body
+            return response.status, response.headers, response.read()
         finally:
             connection.close()
 
@@ -194,8 +185,49 @@ def check_routes(client):
     # Probe without credentials. A missing route/method yields 404/405.
     for path, spec in paths.items():
         for method in methods.intersection(spec):
-            client.request(method.upper(), path.replace("{id}", "1"), None)
+            status, _, _ = client.send(method.upper(), path.replace("{id}", "1"))
+            assert status in (200, 400, 401, 415, 422), (method, path, status)
     client.request("GET", "/openapi.json", 404)
+
+
+def check_auth(client, setup_code):
+    def race(path, data, rejected):
+        with ThreadPoolExecutor(2) as threads:
+            results = threads.map(lambda _: client.send("POST", path, data)[0], range(2))
+            assert sorted(results) == [201, rejected]
+
+    credentials = {"username": "alice", "password": secrets.token_hex(16)}
+    client.request("POST", "/setup", 422, {**credentials, "code": "", "username": "a"})
+    client.request("POST", "/setup", 403, {**credentials, "code": ""})
+    race("/setup", {**credentials, "code": setup_code}, 409)
+    client.request("POST", "/session", 401, {**credentials, "username": "unknown"})
+    client.request("POST", "/session", 401, {**credentials, "password": "wrong"})
+    client.request("POST", "/session", 422, {**credentials, "extra": "unexpected"})
+    client.request("POST", "/library/albums/1/edit", 401)
+    _, body = client.request("POST", "/session", 201, credentials)
+    client.token = json.loads(body)["token"]
+    _, body = client.request("POST", "/invitations", 201)
+    invitation = json.loads(body)["code"]
+    # The name conflict rolls back consumption. Two subsequent requests share one code.
+    client.request("POST", "/accounts", 409, {**credentials, "code": invitation})
+    guest = {"username": "guest", "password": secrets.token_hex(16)}
+    race("/accounts", {**guest, "code": invitation}, 403)
+    other = Client(client.port)
+    _, body = other.request("POST", "/session", 201, guest)
+    other.token = json.loads(body)["token"]
+    other.request("POST", "/invitations", 403)
+    other.request("POST", "/library/albums/1/edit", 403)
+    _, body = client.request("POST", "/session/qr", 201)
+    qr = json.loads(body)
+    race("/session/qr/redeem", qr, 401)
+    return (
+        credentials["password"],
+        guest["password"],
+        client.token,
+        other.token,
+        invitation,
+        qr["code"],
+    )
 
 
 def check_media(client):
@@ -307,15 +339,12 @@ def check(binary, work, endpoint, downloader):
             assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success") == str(
                 len(list((SERVER / "migrations").glob("*.sql")))
             )
-            code = sql("SELECT code FROM admin_setup")
-            credentials = {"username": "alice", "password": secrets.token_hex(16)}
-            client.request("POST", "/setup", 201, {**credentials, "code": code})
-            _, body = client.request("POST", "/session", 201, credentials)
-            token = client.token = json.loads(body)["token"]
+            private = check_auth(client, sql("SELECT code FROM admin_setup"))
+            token = client.token
             check_media(client)
         log = (work / "api.log").read_text()
         assert 'action=login ip_address=127.0.0.1 user_agent="contract" user_id=1' in log
-        assert token not in log and credentials["password"] not in log
+        assert all(secret not in log for secret in private)
 
         # Reserve a port without listening. Local routes must still serve requests.
         with socket.socket() as offline:

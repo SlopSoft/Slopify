@@ -113,7 +113,7 @@ uv run --isolated --locked --project downloader --only-group dev ruff check --co
 uv run --isolated --locked --project downloader --only-group build python tests/api.py target/release/slopify-server
 ```
 
-[Результаты общего рефакторинга](../docs/refactoring.md) включают проверку совместимости с исходной версией. В [серверном плане](REFACTORING.md) завершён блок 1 (этапы 0–3). Следующая задача — завершить разделение ID каталога, ключей импорта и адаптера gRPC на этапе 4.
+[Результаты общего рефакторинга](../docs/refactoring.md) включают проверку совместимости с исходной версией. В [серверном плане](REFACTORING.md) завершён [блок 1 «Архитектурная основа»](REFACTORING.md#блок-1-архитектурная-основа) (этапы 0–3). [Блок 2 «Провайдеры и медиатека»](REFACTORING.md#блок-2-провайдеры-и-медиатека) начинается с разделения ID каталога, ключей импорта и адаптера gRPC на этапе 4.
 
 ## Журналы запросов и действий
 

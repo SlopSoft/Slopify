@@ -30,7 +30,7 @@ pub(super) async fn start(
     if source == target || id == revision {
         return Err(INVALID);
     }
-    let mut accounts = devices.lock().map_err(|_| INTERNAL)?;
+    let mut accounts = devices.rooms.lock().map_err(|_| INTERNAL)?;
     let room = accounts.get_mut(&account).ok_or(StatusCode::NOT_FOUND)?;
     let online = |key: &str| {
         room.peers

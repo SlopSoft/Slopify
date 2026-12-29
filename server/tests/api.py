@@ -3,6 +3,7 @@
 import json
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -286,7 +287,20 @@ def check(binary, work, endpoint, downloader):
     album.mkdir(parents=True)
     for i in range(1, 11):
         (album / f"[{i:02}] Track {i}.mp3").write_bytes(AUDIO)
+    empty = work / "empty"
+    empty.write_bytes(b"\r\n")
+    for settings, reason in [
+        ({}, "POSTGRES_PASSWORD_FILE is required"),
+        ({"POSTGRES_PASSWORD_FILE": str(empty)}, "PostgreSQL password is empty"),
+    ]:
+        result = subprocess.run([binary], env=settings, capture_output=True, text=True, timeout=5)
+        assert result.returncode != 0 and reason in result.stderr
+
     with database(work) as (env, sql):
+        with api(binary, work, env, endpoint=endpoint) as client:
+            client.request("GET", "/health")
+            client.request("POST", "/search/online", 404)
+
         with api(binary, work, env, root) as client:
             client.request("GET", "/health")
             client.request("POST", "/search/online", 404)
@@ -302,6 +316,15 @@ def check(binary, work, endpoint, downloader):
         log = (work / "api.log").read_text()
         assert 'action=login ip_address=127.0.0.1 user_agent="contract" user_id=1' in log
         assert token not in log and credentials["password"] not in log
+
+        # Reserve a port without listening. Local routes must still serve requests.
+        with socket.socket() as offline:
+            offline.bind(("127.0.0.1", 0))
+            unavailable = f"http://127.0.0.1:{offline.getsockname()[1]}"
+            with api(binary, work, env, root, unavailable) as client:
+                client.token = token
+                client.request("POST", "/search/online", 502, {"query": "Example"})
+                check_media(client)
 
         with api(binary, work, env, root, endpoint) as client:
             check_routes(client)

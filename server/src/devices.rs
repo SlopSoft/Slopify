@@ -37,11 +37,15 @@ struct Room {
     peers: Peers,
     transfer: Option<transfer::Transfer>,
 }
-type Devices = Arc<Mutex<HashMap<i64, Room>>>;
 
-pub fn routes() -> Router<PgPool> {
+#[derive(Clone, Default)]
+pub(crate) struct Devices {
+    rooms: Arc<Mutex<HashMap<i64, Room>>>,
+}
+
+pub(crate) fn start() -> Devices {
     let devices = Devices::default();
-    let cleanup = devices.clone();
+    let cleanup = devices.rooms.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(ONLINE).await;
@@ -61,6 +65,10 @@ pub fn routes() -> Router<PgPool> {
             }
         }
     });
+    devices
+}
+
+pub(crate) fn routes(devices: Devices) -> Router<PgPool> {
     Router::new()
         .route(
             "/player/sync",
@@ -123,7 +131,7 @@ async fn sync(
     if name.is_empty() || !valid_text(&body["name"], 48) || !valid_playback(playback) {
         return Err(INVALID);
     }
-    let mut accounts = devices.lock().map_err(|_| INTERNAL)?;
+    let mut accounts = devices.rooms.lock().map_err(|_| INTERNAL)?;
     let room = accounts.entry(account).or_default();
     let peers = &mut room.peers;
     if peers.len() >= 32 && !peers.contains_key(&id) {
@@ -197,7 +205,7 @@ async fn command(
     if target == id || !body["revision"].is_i64() {
         return Err(INVALID);
     }
-    let mut accounts = devices.lock().map_err(|_| INTERNAL)?;
+    let mut accounts = devices.rooms.lock().map_err(|_| INTERNAL)?;
     let peer = accounts
         .get_mut(&account)
         .and_then(|room| room.peers.get_mut(target))
@@ -316,6 +324,7 @@ mod tests {
         cmd["position"] = 21000.into();
         send('b', cmd.clone()).await.unwrap();
         devices
+            .rooms
             .lock()
             .unwrap()
             .get_mut(&1)

@@ -80,7 +80,7 @@ Compose Watch синхронизирует исходники API, миграц�
 
 ## Архитектура и проверки
 
-[main.rs](src/main.rs) запускает миграции, восстановление и сканирование. [session.rs](src/session.rs) проверяет сессию, [ratings.rs](src/ratings.rs) обслуживает личные оценки и «Волну», [playlists.rs](src/playlists.rs) отвечает за совместные плейлисты.
+[main.rs](src/main.rs) запускает миграции, восстановление и сканирование. [session.rs](src/session.rs) проверяет сессию, [ratings.rs](src/ratings.rs) разделяет HTTP-обработчики, действия над оценками и запросы к PostgreSQL для личных оценок и «Волны», [playlists.rs](src/playlists.rs) отвечает за совместные плейлисты.
 
 [Подготовка записи](src/library/imports/prepare.rs) объединяет одновременные запросы и позволяет повторно использовать превью. [Публикация](src/library/imports/publish.rs) координирует резервирование, установку файла и индексацию. В загрузчике [sources.py](downloader/sources.py) получает исходник, [media.py](downloader/media.py) обрабатывает MP3 и теги, [worker.py](downloader/worker.py) обслуживает gRPC. Форматы описаны в [OpenAPI](src/openapi.json) и [downloader.proto](proto/downloader.proto).
 

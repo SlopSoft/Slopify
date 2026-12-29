@@ -24,20 +24,40 @@ fn response(items: Vec<JsonValue>) -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], Json(items))
 }
 
+#[derive(Debug, PartialEq)]
+enum RatingChange {
+    Like,
+    Dislike,
+    Clear,
+}
+
+impl From<Option<bool>> for RatingChange {
+    fn from(value: Option<bool>) -> Self {
+        match value {
+            Some(true) => Self::Like,
+            Some(false) => Self::Dislike,
+            None => Self::Clear,
+        }
+    }
+}
+
 async fn ratings(
     State(pool): State<PgPool>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     let user = authenticated_username(&pool, &headers).await?;
-    let rows = sqlx::query_scalar(
+    let rows = list_ratings(&pool, &user).await.map_err(|_| INTERNAL)?;
+    Ok(response(rows))
+}
+
+async fn list_ratings(pool: &PgPool, user: &str) -> Result<Vec<JsonValue>, sqlx::Error> {
+    sqlx::query_scalar(
         "SELECT jsonb_build_object('id', track_id, 'liked', liked)
          FROM track_ratings WHERE account_id=(SELECT id FROM accounts WHERE username=$1)",
     )
     .bind(user)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
-    .map_err(|_| INTERNAL)?;
-    Ok(response(rows))
 }
 
 async fn rate(
@@ -47,20 +67,12 @@ async fn rate(
     Json(rating): Json<Option<bool>>,
 ) -> Result<StatusCode, StatusCode> {
     let user = authenticated_username(&pool, &headers).await?;
-    if let Some(liked) = rating {
-        sqlx::query(
-            "INSERT INTO track_ratings(account_id,track_id,liked)
-             SELECT id,$2,$3 FROM accounts WHERE username=$1
-             ON CONFLICT (account_id,track_id) DO UPDATE SET liked=excluded.liked, rated_at=now()
-             WHERE track_ratings.liked <> excluded.liked",
-        )
-        .bind(user)
-        .bind(id)
-        .bind(liked)
-        .execute(&pool)
+    let change = RatingChange::from(rating);
+    apply_rating(&pool, &user, id, change)
         .await
-        .map_err(|e| {
-            if e.as_database_error()
+        .map_err(|error| {
+            if error
+                .as_database_error()
                 .is_some_and(|db| db.is_foreign_key_violation())
             {
                 StatusCode::NOT_FOUND
@@ -68,18 +80,42 @@ async fn rate(
                 INTERNAL
             }
         })?;
-    } else {
-        sqlx::query(
-            "DELETE FROM track_ratings WHERE account_id=(SELECT id FROM accounts WHERE username=$1)
-             AND track_id=$2",
-        )
-        .bind(user)
-        .bind(id)
-        .execute(&pool)
-        .await
-        .map_err(|_| INTERNAL)?;
-    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn apply_rating(
+    pool: &PgPool,
+    user: &str,
+    id: i64,
+    change: RatingChange,
+) -> Result<(), sqlx::Error> {
+    let liked = match change {
+        RatingChange::Like => true,
+        RatingChange::Dislike => false,
+        RatingChange::Clear => {
+            sqlx::query(
+                "DELETE FROM track_ratings WHERE account_id=(SELECT id FROM accounts WHERE username=$1)
+                 AND track_id=$2",
+            )
+            .bind(user)
+            .bind(id)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+    };
+    sqlx::query(
+        "INSERT INTO track_ratings(account_id,track_id,liked)
+         SELECT id,$2,$3 FROM accounts WHERE username=$1
+         ON CONFLICT (account_id,track_id) DO UPDATE SET liked=excluded.liked, rated_at=now()
+         WHERE track_ratings.liked <> excluded.liked",
+    )
+    .bind(user)
+    .bind(id)
+    .bind(liked)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn liked(
@@ -87,16 +123,19 @@ async fn liked(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     let user = authenticated_username(&pool, &headers).await?;
-    let rows = sqlx::query_scalar(
+    let rows = liked_tracks(&pool, &user).await.map_err(|_| INTERNAL)?;
+    Ok(response(rows))
+}
+
+async fn liked_tracks(pool: &PgPool, user: &str) -> Result<Vec<JsonValue>, sqlx::Error> {
+    sqlx::query_scalar(
         "SELECT song FROM track_ratings r JOIN library_songs s ON s.id=r.track_id
          WHERE r.account_id=(SELECT id FROM accounts WHERE username=$1) AND r.liked
          ORDER BY r.rated_at DESC, r.track_id DESC",
     )
     .bind(user)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
-    .map_err(|_| INTERNAL)?;
-    Ok(response(rows))
 }
 
 async fn wave(
@@ -104,8 +143,13 @@ async fn wave(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, StatusCode> {
     let user = authenticated_username(&pool, &headers).await?;
+    let rows = wave_tracks(&pool, &user).await.map_err(|_| INTERNAL)?;
+    Ok(response(rows))
+}
+
+async fn wave_tracks(pool: &PgPool, user: &str) -> Result<Vec<JsonValue>, sqlx::Error> {
     // Exponential races sample without replacement, with 25% more weight for likes.
-    let rows = sqlx::query_scalar(
+    sqlx::query_scalar(
         "SELECT song FROM (
             SELECT t.id, -ln(1 - random()) / CASE WHEN r.liked THEN 1.25 ELSE 1 END AS rank
             FROM tracks t LEFT JOIN track_ratings r ON r.track_id=t.id
@@ -116,16 +160,44 @@ async fn wave(
          JOIN library_songs USING (id) ORDER BY sample.rank",
     )
     .bind(user)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
-    .map_err(|_| INTERNAL)?;
-    Ok(response(rows))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog_fixture::{headers, seed};
+
+    #[test]
+    fn rating_actions() {
+        for (body, expected) in [
+            ("true", RatingChange::Like),
+            ("false", RatingChange::Dislike),
+            ("null", RatingChange::Clear),
+        ] {
+            let Json(value) = Json::<Option<bool>>::from_bytes(body.as_bytes()).unwrap();
+            assert_eq!(RatingChange::from(value), expected);
+        }
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
+    async fn wave_samples_at_most_100_distinct_tracks(pool: PgPool) {
+        seed(&pool).await;
+        sqlx::query(
+            "INSERT INTO tracks(album_id,title,track_number,audio_path)
+             SELECT 1,'Track '||i,i,'path'||i FROM generate_series(4,120) i",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut sample = ids(wave(State(pool), headers("1")).await.unwrap()).await;
+        assert_eq!(sample.len(), 100);
+        sample.sort_unstable();
+        sample.dedup();
+        assert_eq!(sample.len(), 100);
+    }
 
     #[sqlx::test]
     #[ignore = "requires a disposable PostgreSQL instance via DATABASE_URL"]
@@ -179,6 +251,11 @@ mod tests {
             send("POST /me/ratings/99", "true", '1')
                 .await
                 .starts_with("HTTP/1.1 404 ")
+        );
+        assert!(
+            send("POST /me/ratings/99", "null", '1')
+                .await
+                .starts_with("HTTP/1.1 204 ")
         );
         server.abort();
     }

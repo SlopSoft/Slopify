@@ -100,6 +100,14 @@ docker build --target test -f server/downloader/Dockerfile server
 docker build --target release -f server/downloader/Dockerfile server
 ```
 
+Для сквозной проверки API нужны Docker и uv. Из каталога `server/` выполните команды ниже. [Стенд](tests/api.py) создаёт отдельный PostgreSQL 18 на случайном порту loopback, временную библиотеку и имитацию загрузчика из локального protobuf. Адрес рабочей БД и ключи провайдеров не нужны.
+
+```sh
+cargo +stable build --locked --release
+uv run --isolated --locked --project downloader --only-group dev ruff check --config downloader/pyproject.toml tests
+uv run --isolated --locked --project downloader --only-group build python tests/api.py target/release/slopify-server
+```
+
 [Результаты общего рефакторинга](../docs/refactoring.md) включают проверку совместимости с исходной версией. [Отдельный серверный план](REFACTORING.md) охватывает дополнительные изменения внутренних модулей.
 
 ## Журналы запросов и действий

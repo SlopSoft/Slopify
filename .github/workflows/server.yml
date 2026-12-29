@@ -31,8 +31,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Clippy
-        run: rustup component add clippy --toolchain stable
+      - name: Install Clippy and rustfmt
+        run: rustup component add clippy rustfmt --toolchain stable
+
+      - name: Check formatting
+        run: cargo +stable fmt --all -- --check
 
       - name: Install Protocol Buffers compiler
         run: sudo apt-get install -y protobuf-compiler
@@ -49,6 +52,13 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: cargo +stable test --locked -- --ignored
+
+      - name: Check release HTTP and gRPC contracts
+        run: |
+          cargo +stable build --locked --release
+          python3 -m pip install 'uv==0.*'
+          uv run --isolated --locked --project downloader --only-group dev ruff check --config downloader/pyproject.toml tests
+          uv run --isolated --locked --project downloader --only-group build python tests/api.py target/release/slopify-server
 
   downloader:
     name: Python checks
